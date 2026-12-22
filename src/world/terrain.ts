@@ -154,7 +154,7 @@ float bf = clamp(1.0 - dist / 110.0, 0.0, 1.0) * (1.0 - puddle);
 wn = normalize(wn + gN * 1.15 * bf);
 vec3 normal = normalize((viewMatrix * vec4(wn, 0.0)).xyz); vec3 nonPerturbedNormal = normal;`)
         .replace('#include <normal_fragment_maps>', '')
-        .replace('#include <dithering_fragment>', '#include <dithering_fragment>\ngl_FragColor.a = 1.0 + gPud * 0.8;');
+        .replace('#include <dithering_fragment>', '#include <dithering_fragment>\ngl_FragColor.a = 1.0 + gPud * 0.3;');
     };
     m.customProgramCacheKey = () => 'terrain';
     return m;

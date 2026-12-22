@@ -9,7 +9,7 @@ await p.goto('http://127.0.0.1:5199/?manual');
 await p.waitForFunction(() => window.bu, null, { timeout: 60000 });
 await p.evaluate(() => {
   const g = bu.game, i = bu.input; bu.world.scene.updateMatrixWorld(true);
-  window.fresh = () => { bu.menu.h.play(bu.missions.find((m) => m.kind === 'free')); i.poll = () => {}; i.update = () => {}; i.back = i.brake = i.steer = 0; i.boost = i.hand = false; g.freeT = 1e9; };
+  window.fresh = () => { bu.menu.h.play(bu.missions.find((m) => m.kind === 'free')); i.poll = () => {}; i.update = () => {}; i.back = i.brake = i.steer = 0; i.boost = i.hand = false; g.freeT = 1e9; if (!window.opening) g.openT = 9; };
   window.clear = () => { const e = new bu.THREE.Vector3(g.truck.p.x, g.truck.p.y + 1.25, g.truck.p.z); return bu.world.sight(e, g.cam.position, 0); };
   window.tick = () => { g.update(1 / 60); bu.world.debris.update(1 / 60); };
   // Lines the truck up a run-up away from a building, tail or nose first.
@@ -55,7 +55,7 @@ if (process.argv[2] === 'hits') {
   }
 } else {
   const r = await p.evaluate((seed) => {
-    fresh(); const g = bu.game, i = bu.input, t = g.truck; let x = seed * 7919 + 1; const rnd = () => ((x = (x * 16807) % 2147483647) / 2147483647);
+    window.opening = true; fresh(); const g = bu.game, i = bu.input, t = g.truck; let x = seed * 7919 + 1; const rnd = () => ((x = (x * 16807) % 2147483647) / 2147483647);
     const shops = bu.world.structures.filter((q) => ['shop', 'house', 'shed', 'trailer', 'barn', 'church', 'gas', 'silo'].includes(q.kind));
     let wins = 0, stuck = 0, worst = 0, blocked = 0, frames = 0, nan = 0, air = 0, hits = 0; const o = g.ui.pop; g.ui.pop = (m) => { if (/Winched/.test(m)) wins++; };
     const oh = t.onHit; t.onHit = (h) => { hits++; oh(h); };

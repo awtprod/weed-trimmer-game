@@ -47,7 +47,8 @@ export class Hud {
 <div id="balance" hidden>Steer to hold her down<div><i></i></div></div>
 <div id="dash"><div><span class="gear">R</span><span class="spd"><span></span><small>mph</small></span></div>
 <div class="meter scream"><span>Scream</span><div><i></i></div></div><div class="meter hull"><span>Truck</span><div><i></i></div></div></div>
-<div id="pads"></div>`;
+<div id="pads"></div>
+<div class="bars" aria-hidden="true"><i></i><i></i></div><div id="card" hidden><span></span><b></b></div>`;
     const q = (s: string) => root.querySelector(s) as HTMLElement;
     this.pip = q('#pip');
     this.face = q('#face');
@@ -58,6 +59,21 @@ export class Hud {
     this.guide = (q('#pip canvas') as HTMLCanvasElement).getContext('2d')!;
     this.rad = (q('#radar canvas') as HTMLCanvasElement).getContext('2d')!;
     this.pads(q('#pads'), input);
+  }
+
+  /** Letterbox on or off. Speech stays, everything else fades. */
+  cine(on: boolean) {
+    this.root.classList.toggle('cine', on);
+  }
+  /** Opening title, or nothing. */
+  card(m: { exit: string; title: string } | null) {
+    const c = this.root.querySelector('#card') as HTMLElement;
+    c.hidden = true;
+    if (!m) return;
+    c.querySelector('span')!.textContent = `Exit ${m.exit}`;
+    c.querySelector('b')!.textContent = m.title;
+    void c.offsetWidth;
+    c.hidden = false;
   }
 
   private pads(box: HTMLElement, input: Input) {

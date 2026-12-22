@@ -67,7 +67,9 @@ float H = 0.34; vec3 c0 = vec3(0.10, 0.125, 0.04), c1 = vec3(0.25, 0.27, 0.10); 
 float dry = smoothstep(0.35, 0.75, sin(wp.x * 0.021 + 1.3 * sin(wp.y * 0.017)) * sin(wp.y * 0.026 + 1.1 * sin(wp.x * 0.013)) * 0.5 + 0.5 + (aRnd.z - 0.5) * 0.3);
 if (ty == 0) { H = 0.30 + 0.38 * aRnd.z; c1 = mix(vec3(0.21, 0.27, 0.085), vec3(0.43, 0.37, 0.17), aRnd.w * aRnd.z * 1.6); }
 else if (ty == 1) { H = 0.92 + 0.14 * aRnd.z; c0 = vec3(0.23, 0.165, 0.065); c1 = vec3(0.70, 0.52, 0.225) * (0.85 + 0.3 * aRnd.w); wd = 1.25; }
-else if (ty == 2) { H = 1.75 + 0.55 * aRnd.z; c0 = vec3(0.05, 0.08, 0.02); c1 = vec3(0.21, 0.30, 0.085); wd = 3.0; keep *= step(aRnd.w, 0.8); }
+else if (ty == 2) { H = 1.75 + 0.55 * aRnd.z; c0 = vec3(0.028, 0.042, 0.014); c1 = mix(vec3(0.095, 0.145, 0.042), vec3(0.17, 0.205, 0.065), aRnd.w * aRnd.w); wd = 3.0; keep *= step(aRnd.w, 0.86);
+  // Planted in rows, with leaves that arch out from the stalk.
+  float rw = ld.a > 0.5 ? wp.x : wp.y; float snap = (floor(rw / 0.95) + 0.5) * 0.95 - rw + (aRnd.x - 0.5) * 0.2; if (ld.a > 0.5) wp.x += snap; else wp.y += snap; }
 else if (ty == 3) { H = 0.0; keep = 0.0; }
 else if (ty == 4) { H = 0.13; c0 = vec3(0.25, 0.2, 0.09); c1 = vec3(0.47, 0.40, 0.19); }
 else { H = 0.13 + 0.10 * aRnd.z + 0.16 * smoothstep(4.0, 8.0, hr.y); c1 = vec3(0.21, 0.225, 0.088); }
@@ -76,6 +78,7 @@ if (aRnd.w > 0.985 && ty == 0) { c1 = aRnd.x > 0.5 ? vec3(0.75, 0.6, 0.12) : vec
 float a = aRnd.z * 6.283;
 vec3 q = position; q.xz *= wd; q.xz = mat2(cos(a), -sin(a), sin(a), cos(a)) * q.xz;
 if (ty == 1) q.xz *= 1.0 + 0.9 * smoothstep(0.72, 0.86, aT.x) * (1.0 - smoothstep(0.98, 1.0, aT.x));
+if (ty == 2) { float up = aT.x; q.xz += normalize(q.xz + 0.001) * up * up * 0.34; q.y -= up * up * up * 0.26 * step(0.2, aT.y); }
 q.y *= H;
 vec2 w = stormWind(wp);
 float sp = length(w);
@@ -86,6 +89,7 @@ float bt = aT.x * aT.x * bend * H;
 q.xz += normalize(w + 0.001) * bt * 1.05;
 q.y -= bt * bend * 0.55;
 vec3 transformed = vec3(wp.x, hr.x - 0.02, wp.y) + q * keep;
+if (ty == 2 && aT.x > 0.9 && aT.y < 0.2) c1 = vec3(0.34, 0.27, 0.12);
 vCol = mix(c0, c1, aT.x * (0.75 + 0.35 * gw)) * (0.8 + 0.4 * aRnd.w); vTip = aT.x;`);
       s.fragmentShader = s.fragmentShader
         .replace('#include <common>', '#include <common>\nvarying vec3 vCol; varying float vTip;')

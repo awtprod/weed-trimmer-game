@@ -223,7 +223,7 @@ async function main() {
     u.uLens.value = on ? Math.min(1, wx.rainAmount * 1.3) * (game.mode === 'cab' ? 0.9 : 0.4) : 0;
     u.uCrack.value = game.mode === 'cab' ? game.crack : 0;
     view.present(m.look, null);
-    if (!$('hud').hidden) {
+    if (!$('hud').hidden && !game.cine) {
       if (frame % tier.pipEvery === 0) {
         game.pipCam.updateMatrixWorld(true);
         game.pipCam.getWorldDirection(dir);

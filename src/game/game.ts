@@ -28,14 +28,25 @@ const MPH = 2.23694;
 const _v = new THREE.Vector3();
 const _u = new THREE.Vector3();
 const _s = new THREE.Vector3();
+const _q1 = new THREE.Quaternion();
 
 interface Pickup { on: boolean; kind: 'drink' | 'wrench'; x: number; y: number; z: number; mesh: THREE.Group }
 interface Probe { x: number; z: number; min: number; done: boolean; mesh: THREE.Object3D }
 interface Drop { cow: Cow; x0: number; z0: number; x: number; y: number; z: number; t: number; T: number; ring: THREE.Mesh }
 
+/** Fallback camera spots for tight places: turn round the truck, height above it. */
+const NOOKS: [number, number][] = [[0, 2], [0, 1.8], [0, 1.6], [0, 2.8], [0.6, 2], [-0.6, 2], [1.3, 2], [-1.3, 2], [0.6, 1.6], [-0.6, 1.6], [1.3, 1.6], [-1.3, 1.6], [2.2, 2], [-2.2, 2], [Math.PI, 2]];
+
 /** Runs one chase: rules, director, camera and score. Rendering is left to main. */
 export class Game {
   phase: Phase = 'title';
+  /** Seconds of slow motion left after a big smash, and when the next one is allowed. */
+  private slowT = 0;
+  private slowAt = 0;
+  /** Progress of the opening crane shot, in seconds. */
+  private openT = 9;
+  /** Letterboxed: the HUD and its cameras are off. */
+  cine = false;
   readonly truck: Truck;
   readonly hero: Hero;
   readonly tornado: Tornado;
@@ -286,6 +297,9 @@ export class Game {
     this.music.station = this.radio === 2 ? 2 : m.mood === 'night' ? 1 : this.radio;
     this.fillRoad(true);
     this.ui.reset();
+    this.openT = this.save.shake ? 0 : 9;
+    this.slowT = this.slowAt = 0;
+    this.ui.card(this.save.shake ? m : null);
     for (let i = 0; i < 3; i++) this.chat('idle');
   }
 
@@ -318,6 +332,7 @@ export class Game {
 
   /** Idle scene behind the menus. */
   title() {
+    this.ui.cine((this.cine = false));
     this.clean();
     this.phase = 'title';
     this.voice.stop();
@@ -387,6 +402,10 @@ export class Game {
       const l = Math.hypot(nx, nz) || 1;
       nx /= l;
       nz /= l;
+    }
+    if (this.save.shake && this.phase === 'play' && this.truck.speed > 11 && (kind === 'brick' || kind === 'wood' || kind === 'tree') && this.time > this.slowAt) {
+      this.slowT = kind === 'tree' ? 0.4 : 0.75;
+      this.slowAt = this.time + 9;
     }
     if (!soft && speed > 3.5) {
       this.hero.root.updateMatrixWorld(true);
@@ -486,6 +505,7 @@ export class Game {
     let k = 1;
     if (this.phase === 'caught') k = this.endT < 1.2 ? 0.45 : 0.8;
     if (this.phase === 'lost' && this.endT < 0.8) k = 0.4;
+    if ((this.slowT -= dt) > 0) k *= 0.32 + 0.68 * (1 - sat(this.slowT / 0.25));
     dt *= k;
     this.time += dt;
     this.input.poll();
@@ -1187,6 +1207,8 @@ export class Game {
     this.snd.clunk();
   }
 
+  private nook = NOOKS[0];
+
   /** Pulls the camera in, and up, when a wall or roof would come between it and the truck. */
   private clearView(dt: number, x: number, y: number, z: number) {
     const tr = this.truck;
@@ -1203,11 +1225,24 @@ export class Game {
     const back = Math.hypot(_v.x - eye.x, _v.z - eye.z);
     if (back < 3.3 && _v.y < tr.p.y + 2) {
       const d = Math.hypot(x - tr.p.x, z - tr.p.z) || 1;
-      for (const up of [2, 1.8, 1.6]) {
-        _v.set(tr.p.x + ((x - tr.p.x) / d) * 1.9, tr.p.y + up, tr.p.z + ((z - tr.p.z) / d) * 1.9);
-        if (this.world.sight(eye, _v, 0.2) === 1) break;
+      const ux = (x - tr.p.x) / d, uz = (z - tr.p.z) / d;
+      const spot = (turn: number, up: number) => {
+        const c = Math.cos(turn), n = Math.sin(turn);
+        _v.set(tr.p.x + (ux * c + uz * n) * 1.9, tr.p.y + up, tr.p.z + (uz * c - ux * n) * 1.9);
+        return this.world.sight(eye, _v, 0.2);
+      };
+      // Keep to the last clear spot while it lasts, so the view does not hop about; otherwise look round, then higher.
+      let best = spot(this.nook[0], this.nook[1]), pick = this.nook;
+      if (best < 1 || this.nook !== NOOKS[0]) {
+        for (const q of NOOKS) {
+          const f = spot(q[0], q[1]);
+          if (f > best || (f === 1 && q === NOOKS[0])) { best = f; pick = q; }
+          if (f === 1) break;
+        }
       }
-    }
+      this.nook = pick;
+      spot(pick[0], pick[1]);
+    } else this.nook = NOOKS[0];
     this.camPos.copy(_v);
   }
 
@@ -1270,6 +1305,31 @@ export class Game {
       const tilt = look ? -0.13 : this.lookUp + 0.035 + 0.1 * sat(1 - gap / 380) * this.tornado.strength - lift * 0.03 - (1 - sat(this.camK)) * 0.62;
       cam.lookAt(cam.position.x - sx * 10, cam.position.y + tilt * 10, cam.position.z - cz * 10);
     }
+    // Every mission opens on the ground by the back wheel, looking up at it, and cranes into the driving view.
+    const OPEN = 3.1;
+    if (this.openT < OPEN && this.phase === 'play') {
+      this.openT += dt * (1 + sat((tr.speed - 4) / 8));
+      const u = sat((this.openT - 0.5) / (OPEN - 0.5)), k = u * u * u * (u * (u * 6 - 15) + 10);
+      const c = Math.cos(h), s = Math.sin(h), tow = this.trailer.on, lx = tow ? -5.2 : -2.7, lz = tow ? -9 : -5.4;
+      const at = _s.set(tr.p.x + c * lx + s * lz, 0, tr.p.z - s * lx + c * lz);
+      at.y = Math.max(tr.p.y - 0.15, this.world.land.ground(at.x, at.z) + 0.42) + this.openT * 0.05;
+      // Anything solid in the way ends the shot there and then.
+      const shut = this.world.sight(_u.set(tr.p.x, tr.p.y + 1.25, tr.p.z), at) < 1;
+      if (shut) this.openT = OPEN;
+      _q1.copy(cam.quaternion);
+      const to = cam.position.clone();
+      if (!shut) {
+        cam.position.copy(at);
+        cam.lookAt(this.tornado.x * 0.7 + tr.p.x * 0.3, tr.p.y + (tow ? 9 : 24), this.tornado.z * 0.7 + tr.p.z * 0.3);
+        cam.quaternion.slerp(_q1, k);
+        cam.position.lerp(to, k);
+        cam.position.y = Math.max(cam.position.y, this.world.land.ground(cam.position.x, cam.position.z) + 0.4);
+        fov = 44 + (fov - 44) * k;
+        if (this.openT < 0.3) cam.fov = fov;
+      }
+    }
+    const cine = (this.openT < 2.3 && this.phase === 'play') || this.phase === 'caught' || this.phase === 'won' || this.phase === 'lost';
+    if (this.phase !== 'paused' && cine !== this.cine) this.ui.cine((this.cine = cine));
     cam.position.x += n(31, 0) * sk * 0.5;
     cam.position.y += n(37, 2) * sk * 0.4;
     cam.rotateZ(n(27, 4) * sk * 0.07);
