@@ -1,4 +1,5 @@
 export type Quality = 'low' | 'medium' | 'high' | 'ultra';
+export type Help = 'full' | 'some' | 'off';
 export type Upgrade = 'gear' | 'engine' | 'tyres' | 'armor' | 'scream';
 export interface Save {
   v: 1;
@@ -11,12 +12,14 @@ export interface Save {
   vol: { master: number; sfx: number; music: number; voice: number };
   shake: boolean;
   steerByScreen: boolean;
+  /** How much the truck helps you stay on the road. */
+  help: Help;
   seenHelp: boolean;
 }
 const KEY = 'back-up-save';
 const fresh = (): Save => ({
   v: 1, cash: 0, best: {}, up: { gear: 0, engine: 0, tyres: 0, armor: 0, scream: 0 }, paint: 'gunmetal', owned: ['gunmetal'], quality: 'high',
-  vol: { master: 0.9, sfx: 0.85, music: 0.5, voice: 1 }, shake: true, steerByScreen: true, seenHelp: false,
+  vol: { master: 0.9, sfx: 0.85, music: 0.5, voice: 1 }, shake: true, steerByScreen: true, help: 'full', seenHelp: false,
 });
 const num = (v: unknown, a: number, b: number, d: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(b, Math.max(a, v)) : d);
 
@@ -35,6 +38,7 @@ export function load(): Save {
     if (typeof raw.paint === 'string' && s.owned.includes(raw.paint)) s.paint = raw.paint;
     if (['low', 'medium', 'high', 'ultra'].includes(raw.quality as string)) s.quality = raw.quality as Quality;
     s.shake = raw.shake !== false;
+    if (['full', 'some', 'off'].includes(raw.help as string)) s.help = raw.help as Help;
     s.steerByScreen = raw.steerByScreen !== false;
     s.seenHelp = raw.seenHelp === true;
   } catch {

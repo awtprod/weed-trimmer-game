@@ -2,7 +2,7 @@ import script from '../../tools/voice/lines.json';
 import type { Sound } from './engine';
 
 export type Who = 'weed' | 'dana' | 'earl';
-export interface Line { id: string; who: Who; text: string; scream: number }
+export interface Line { id: string; who: Who; text: string; scream: number; /** Caption, where he draws the words out. */ cap?: string }
 const LINES = new Map((script.lines as Line[]).map((l) => [l.id, l]));
 /** Lines that fit a different moment than their name suggests. */
 const MOVED: Record<string, string> = { backup_11: 'stuck', title_01: 'boost' };

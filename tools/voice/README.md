@@ -14,7 +14,9 @@ Local CPU TTS, no real person's voice used anywhere.
     $VOICE_BUILD/venv2/bin/python tools/voice/generate.py weed --seeds 2          # -> $VOICE_BUILD/cand_qwen/<id>.json + wavs
     $VOICE_BUILD/venv2/bin/python tools/voice/generate.py weed --seeds 4 --only id1,id2 --redo   # redo stubborn ids
     $VOICE_BUILD/venv2/bin/python tools/voice/generate.py finalize                # weed mp3s + manifest.json
-    tools/voice/touchup.sh   # straight after finalize, once: hurries and lifts five slow takes
+    tools/voice/touchup.sh   # straight after a full finalize, once: hurries and lifts four slow takes
+    $VOICE_BUILD/venv2/bin/python tools/voice/drawl.py                            # holds the vowels of every "back up" (HOLD has the lengths)
+    $VOICE_BUILD/venv2/bin/python tools/voice/generate.py finalize --only drawl   # writes just those lines
     # dana/earl only if ever needed (old venv: torch==2.6.0 chatterbox-tts faster-whisper kokoro pyloudnorm scipy):
     $VOICE_BUILD/venv/bin/python tools/voice/generate.py refs
     $VOICE_BUILD/venv/bin/python tools/voice/generate.py synth --shard 0/1 --threads 5

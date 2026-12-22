@@ -15,6 +15,8 @@ export const U = {
   uTShape: { value: new THREE.Vector4(0, 0, 60, 70) },
   /** x accumulated spin, y profile power, z condensation reaching the ground 0..1, w sub-vortices */
   uTRot: { value: new THREE.Vector4(0, 1.6, 1, 0) },
+  /** The parent storm: x wall cloud radius, y base height, z base radius, w tail cloud length */
+  uCell: { value: new THREE.Vector4(240, 400, 1000, 620) },
   /** 0..1, hollows out the funnel for the finale. */
   uEye: { value: 0 },
   uWind: { value: new THREE.Vector2(3, 1) },
@@ -39,7 +41,7 @@ export const U = {
 export function funnelCenter(h: number, out: { x: number; z: number }) {
   const { uTPos, uTTop, uTR, uTShape } = U;
   const t = clamp(h / uTR.value.z, 0, 1);
-  const k = Math.pow(t, 1.4);
+  const k = Math.pow(t, 1.1);
   const w = Math.sin(t * 3.14159) * uTShape.value.x;
   const p = uTShape.value.y;
   out.x = uTPos.value.x + uTTop.value.x * k + w * Math.sin(t * 5 + p);
@@ -62,7 +64,7 @@ uniform float uEye;
 uniform vec2 uWind;
 vec2 funnelCenter(float h){
   float t = clamp(h / uTR.z, 0.0, 1.0);
-  float k = pow(t, 1.4);
+  float k = pow(t, 1.1);
   float w = sin(t * 3.14159) * uTShape.x;
   return uTPos.xz + uTTop * k + w * vec2(sin(t * 5.0 + uTShape.y), cos(t * 4.2 + uTShape.y * 0.83));
 }

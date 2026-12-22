@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Music, Sound } from '../audio/engine';
 import type { Voice } from '../audio/voice';
 import type { Action, Input } from '../core/input';
-import { clamp, damp, sat, TAU, wrapAngle } from '../core/math';
+import { lerp, clamp, damp, sat, TAU, wrapAngle } from '../core/math';
 import type { Save } from '../core/save';
 import type { Weather } from '../storm/fx';
 import type { Lighting } from '../storm/moods';
@@ -265,6 +265,7 @@ export class Game {
     this.s = m.s;
     this.light.set(m.mood);
     if (m.kind === 'free') {
+      Object.assign(this.tornado.seen, { x: this.truck.p.x, z: this.truck.p.z });
       this.tornado.place(a.x + 500, a.z - 900, 'cone', 0);
       this.freeT = 8;
     } else {
@@ -272,6 +273,7 @@ export class Game {
       const q = this.world.land.roads.at(this.road, ts);
       // Near the end of an open road the storm starts out past it, in the field.
       const over = this.road.closed ? 0 : ts < 0 ? ts : Math.max(0, ts - this.road.length);
+      Object.assign(this.tornado.seen, { x: this.truck.p.x, z: this.truck.p.z });
       this.tornado.place(q.x + q.tx * over, q.z + q.tz * over, m.shape, 1);
       this.tornado.follow({ road: this.road, dir: m.dir, gap: m.gap, min: m.min, max: m.max, lunge: m.lunge, sway: m.kind === 'probes' ? 34 : m.kind === 'trailer' ? 9 : 18 }, ts);
     }
@@ -323,7 +325,7 @@ export class Game {
       p.mesh.visible = false;
     }
     Object.assign(this, {
-      t: 0, prog: 0, feet: 0, score: 0, mult: 1, near: 0, top: 0, scream: 1, viewers: 4, peak: 4, caughtT: 0, endT: 0, reason: '', stillT: 0, pinT: 0, camK: 1, fwdT: 0, chatT: 2, spawnT: 0, drops: [], probes: [], probeHits: 0, probeStock: 9,
+      t: 0, prog: 0, feet: 0, score: 0, mult: 1, near: 0, top: 0, scream: 1, viewers: 4, peak: 4, caughtT: 0, endT: 0, reason: '', stillT: 0, pinT: 0, camK: 1, fwdT: 0, hold: 0, help: 0, edgeT: 0, chatT: 2, spawnT: 0, drops: [], probes: [], probeHits: 0, probeStock: 9,
       roof: [], missed: 0, dropT: 5, endless: 0, stage: 0, strain: 0, strainV: 0, insideT: 0, rocket: null, freeT: 0, filmed: 0, crack: 0, trauma: 0, hitAt: -9, hitch: 0, holdT: 0,
     });
     this.hud.balance = null;
@@ -345,6 +347,7 @@ export class Game {
     this.truck.reset(a.x - a.tz * 2.4, a.z + a.tx * 2.4, head);
     this.light.set('supercell');
     const q = this.world.land.roads.at(this.road, 1020);
+    Object.assign(this.tornado.seen, { x: this.truck.p.x, z: this.truck.p.z });
     this.tornado.place(q.x, q.z, 'stovepipe', 1);
     this.tornado.aim = { x: q.x, z: q.z, v: 0 };
     this.trailer.detach();
@@ -565,7 +568,7 @@ export class Game {
     }
     tr.anchored = clamp(tr.anchored + (wantAnchor || (this.stage >= 2 && this.phase !== 'lost') ? dt * 2.2 : -dt * 2), 0, 1);
 
-    let steer = this.steerIn;
+    let steer = this.assist(dt, live ? inp.steer * flip : 0);
     if (this.trailer.on) {
       // The wheel asks for a hitch angle and the truck works out how to get it. Hold it too long and it folds.
       const lock = live ? inp.steer : 0;
@@ -681,7 +684,7 @@ export class Game {
       h.big = `${fmt(Math.max(0, left * FT))} ft to go`;
       h.progress = this.prog / m.length;
       if (m.kind === 'trailer') h.hint = `Radar condition ${Math.round(this.trailer.health)}%${this.trailer.jack > 0.05 ? '. Let go of the wheel!' : '. Steer left to go right.'}`;
-      else if (this.t < 14) h.hint = this.input.usingTouch ? 'Hold Back up. Steer with Left and Right.' : 'Hold S or Down to back up. Space to scream.';
+      else if (this.t < 14) h.hint = this.input.usingTouch ? 'Hold Back up to speed up, let go to slow down. Brake for bends.' : 'Hold S to speed up, let go to slow down, W to brake. Space to scream.';
       if (left < m.length / 2 && left > m.length / 2 - 40) this.voice.say('dana_half', 4, 60);
       if (left <= 0) this.win();
     } else if (m.kind === 'film') {
@@ -1180,6 +1183,57 @@ export class Game {
     }
   }
 
+  /** Where across the road the truck is being held, metres right of the road's own direction. */
+  private hold = 0;
+  private help = 0;
+
+  /**
+   * Steering help. Hands off, the truck follows the road at the spot you left it. Steering swings it to a sensible angle across the road and
+   * stops at the edge line unless you keep pushing. Far from a road, or turning off one, the wheel is all yours.
+   */
+  private assist(dt: number, want: number) {
+    const tr = this.truck, set = this.save.help;
+    const raw = this.steerIn;
+    if (set === 'off' || this.trailer.on || tr.lofted) return raw;
+    const free = this.mission.kind === 'free';
+    const n = this.world.land.roads.nearest(tr.p.x, tr.p.z, 24, free ? undefined : this.road);
+    const v = Math.max(Math.abs(tr.long), 3), way = tr.long < 0.8 ? -1 : 1;
+    let k = 0, auto = 0;
+    if (n) {
+      const half = n.road.half, f = tr.forward(_v);
+      // Direction of travel, and the road running the same way.
+      const tx = f.x * way, tz = f.z * way, run = tx * n.tx + tz * n.tz < 0 ? -1 : 1;
+      const rx = n.tx * run, rz = n.tz * run;
+      const lat = n.side * run;
+      // Positive when pointing toward greater `lat`.
+      const off = Math.atan2(rx * tz - rz * tx, tx * rx + tz * rz);
+      k = (1 - sat((n.dist - half - 5) / 14)) * (1 - sat((Math.abs(off) - 0.75) / 0.5)) * sat((Math.abs(tr.long) - 1) / 3) * (set === 'full' ? 1 : 0.82);
+      if (free && Math.abs(want) > 0.05) k *= 0.25;
+      // The way the wheel is asking to go across the road, in the same sense as `lat`.
+      const side = -way * this.steerIn;
+      const push = Math.abs(want) > 0.05;
+      if (push) this.hold = lat;
+      this.hold = clamp(this.hold, -half + 1.35, half - 1.35);
+      let aim: number;
+      if (push) {
+        const out = sat((lat * Math.sign(side) - (half - 2.1)) / 1.6);
+        this.edgeT = out > 0.5 ? this.edgeT + dt : 0;
+        aim = side * (0.3 - 0.13 * sat(v / 26)) * (1 - out * (1 - 0.8 * sat((this.edgeT - 0.9) / 0.6)));
+      } else {
+        this.edgeT = 0;
+        aim = clamp((this.hold - lat) * 1.15 / Math.max(v, 7), -0.3, 0.3);
+      }
+      const bend = this.world.land.roads.curvature(n.road, n.s + run * v * 0.32) * run;
+      // Bicycle model backwards: what wheel angle turns the truck this fast? Right of travel is a negative turn about the vertical.
+      const rate = v * bend + (aim - off) * 3.4;
+      const lock = 0.62 / (1 + Math.abs(tr.long) * 0.066);
+      auto = clamp(Math.atan((rate * 3.34) / v) / lock, -1, 1) * -way;
+    }
+    this.help = damp(this.help, k, 6, dt);
+    return lerp(raw, auto, this.help);
+  }
+  private edgeT = 0;
+
   /** If the truck truly cannot move, the winch puts it back on the road for a small price. */
   private rescue(dt: number, throttle: number) {
     const tr = this.truck;
@@ -1249,6 +1303,9 @@ export class Game {
   private camera(dt: number, gap: number) {
     const tr = this.truck;
     const cam = this.cam;
+    // Pose the model first: cameras bolted to it would otherwise sit one frame behind, inside the tailgate at speed.
+    this.hero.root.position.copy(tr.p);
+    this.hero.root.quaternion.copy(tr.q);
     const h = tr.heading;
     const sh = this.save.shake ? 1 : 0;
     this.trauma = Math.max(0, this.trauma - dt * 1.3);
@@ -1257,7 +1314,7 @@ export class Game {
     const T = this.time;
     const n = (a: number, b: number) => Math.sin(T * a + b) * 0.6 + Math.sin(T * a * 1.9 + b * 2) * 0.4;
     this.speedBlur = damp(this.speedBlur, sat((tr.speed - 18) / 22) * 0.04 + (tr.boosting ? 0.05 : 0), 4, dt);
-    let fov = 60 + sat(tr.speed / 34) * 10 + (tr.boosting ? 8 : 0);
+    let fov = 58 + sat(tr.speed / 34) * 15 + (tr.boosting ? 8 : 0);
     cam.up.set(0, 1, 0);
 
     if (this.phase === 'caught' || (this.phase === 'lost' && tr.lofted)) {
@@ -1292,17 +1349,17 @@ export class Game {
       if (Math.abs(this.camYaw) < 7) this.camYaw += wrapAngle(target - this.camYaw) * (1 - Math.exp(-5.5 * dt));
       this.camYaw = wrapAngle(this.camYaw);
       const lift = this.trailer.on ? 1.5 : this.hero.pad.visible ? 1.3 : 0;
-      const dist = (look ? 7.4 : 7.6) + tr.speed * 0.045 + (this.trailer.on && !look ? 6 : 0);
+      const dist = (look ? 7.4 : 8.6) + tr.speed * 0.07 + (this.trailer.on && !look ? 6 : 0);
       const dir = look ? 1 : -1;
       const sx = Math.sin(this.camYaw) * dir;
       const cz = Math.cos(this.camYaw) * dir;
-      const y = tr.p.y + (look ? 3.1 : 2.35) + lift;
+      const y = tr.p.y + (look ? 3.1 : 2.15) + lift;
       this.camY = damp(this.camY, Math.max(y, this.world.land.ground(tr.p.x + sx * dist, tr.p.z + cz * dist) + 0.7), 7, dt);
       this.clearView(dt, tr.p.x + sx * dist, this.camY, tr.p.z + cz * dist);
       cam.position.copy(this.camPos);
       // Facing the storm, tilt up as it nears so the funnel towers.
       this.lookUp = damp(this.lookUp, this.rocket ? clamp((this.rocket.mesh.position.y - tr.p.y - 3) / 9, 0.2, 3.2) : U.uEye.value * 0.25, this.rocket ? 5 : 1.3, dt);
-      const tilt = look ? -0.13 : this.lookUp + 0.035 + 0.1 * sat(1 - gap / 380) * this.tornado.strength - lift * 0.03 - (1 - sat(this.camK)) * 0.62;
+      const tilt = look ? -0.13 : this.lookUp + 0.13 + 0.05 * sat(1 - gap / 380) * this.tornado.strength - lift * 0.03 - (1 - sat(this.camK)) * 0.62;
       cam.lookAt(cam.position.x - sx * 10, cam.position.y + tilt * 10, cam.position.z - cz * 10);
     }
     // Every mission opens on the ground by the back wheel, looking up at it, and cranes into the driving view.

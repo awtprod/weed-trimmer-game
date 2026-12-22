@@ -7,7 +7,7 @@ import type { Structure } from '../world/parts';
 import type { World } from '../world/world';
 
 export interface TruckSpec { reverse: number; forward: number; power: number; grip: number; armor: number; mass: number }
-export const BASE_SPEC: TruckSpec = { reverse: 29, forward: 24, power: 11, grip: 1.05, armor: 1, mass: 4600 };
+export const BASE_SPEC: TruckSpec = { reverse: 29, forward: 24, power: 7.4, grip: 1.12, armor: 1, mass: 4600 };
 
 export interface Controls { throttle: number; steer: number; brake: number; boost: boolean; anchor: boolean }
 
@@ -150,12 +150,14 @@ export class Truck {
       const lat = clamp(-vs * m * 0.25 * 11, -mu * N * 1.15, mu * N * 1.15);
       let lon = 0;
       if (!this.lofted && this.anchored < 0.5) {
-        const lim = 1 - sat((Math.abs(vl) - top * 0.72) / (top * 0.28));
+        // Strong off the line, then a long climb, so there is always more speed to ask for. A half-pressed trigger holds about half speed.
+        const u = Math.abs(vl) / (top * (0.25 + 0.75 * Math.abs(c.throttle)));
+        const lim = sat((1.03 - u) * 4) * (1 - 0.68 * sat(u));
         const same = Math.sign(c.throttle) === Math.sign(vl) || Math.abs(vl) < 1;
         lon += c.throttle * this.spec.power * (c.boost ? 1.9 : 1) * m * 0.25 * (same ? lim : 1.6);
       }
       const rr = wh.surface === 'grass' ? 0.9 : wh.surface === 'dirt' ? 0.35 : 0.16;
-      lon -= clamp(vf * 4, -1, 1) * (rr + (c.throttle === 0 ? 1.1 : 0)) * m * 0.25;
+      lon -= clamp(vf * 4, -1, 1) * (rr + (c.throttle === 0 ? 2.3 + 0.045 * Math.abs(vl) : 0)) * m * 0.25;
       lon -= clamp(vf * 3, -1, 1) * c.brake * mu * N;
       const mag = Math.hypot(lat, lon);
       const cap = mu * N * 1.25;

@@ -30,6 +30,7 @@ export class Hud {
   private rad: CanvasRenderingContext2D;
   private last = new Map<HTMLElement, string>();
   private sayT = 0;
+  private cardT = 0;
   private sayScream = 0;
 
   constructor(readonly root: HTMLElement, input: Input) {
@@ -64,10 +65,13 @@ export class Hud {
   /** Letterbox on or off. Speech stays, everything else fades. */
   cine(on: boolean) {
     this.root.classList.toggle('cine', on);
+    // The title belongs to the opening shot only, not to the crash or the win.
+    if (!on) this.cardT = window.setTimeout(() => ((this.root.querySelector('#card') as HTMLElement).hidden = true), 400);
   }
   /** Opening title, or nothing. */
   card(m: { exit: string; title: string } | null) {
     const c = this.root.querySelector('#card') as HTMLElement;
+    clearTimeout(this.cardT);
     c.hidden = true;
     if (!m) return;
     c.querySelector('span')!.textContent = `Exit ${m.exit}`;
@@ -138,7 +142,7 @@ export class Hud {
     n.turn.hidden = !s.turn;
     if (s.turn) {
       n.turn.className = s.turn === 'right' ? 'r' : '';
-      this.text(n.turnN, `Steer ${s.turn} ${Math.max(0, Math.round(s.turnFt / 50) * 50)} ft`);
+      this.text(n.turnN, `${s.turn === 'right' ? 'Right' : 'Left'} bend ${Math.max(0, Math.round(s.turnFt / 50) * 50)} ft`);
     }
     n.bal.hidden = s.balance === null;
     if (s.balance !== null) n.balN.style.left = `${50 + clamp(s.balance, -1, 1) * 48}%`;
@@ -300,8 +304,8 @@ export class Hud {
     if (l.who === 'weed') {
       e.className = 'scream';
       this.sayScream = l.scream;
-      e.style.fontSize = `clamp(26px, ${l.scream > 2 ? (l.text.length < 26 ? 4.6 : 3.2) : 2.4}vw, 84px)`;
-      e.textContent = l.text;
+      e.style.fontSize = `clamp(26px, ${l.scream > 2 ? ((l.cap ?? l.text).length < 26 ? 4.6 : 3.2) : 2.4}vw, 84px)`;
+      e.textContent = l.cap ?? l.text;
     } else {
       e.className = 'radio';
       e.style.fontSize = '';

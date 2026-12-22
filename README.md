@@ -43,4 +43,8 @@ These drive the real game in Chrome with a GPU. Start the dev server first.
     node tools/ui.mjs d                         # walks every menu; SIZE=390x844 for a phone
     URL=http://… node tools/careless.mjs        # corrupt save, key mashing, resize, pause, fail, retry
     node tools/perf.mjs high,medium             # real-time frame rate
+    node tools/human.mjs backup 60 full,off ok  # late, clumsy key presses: share of time on the road per steering help
+    node tools/speed.mjs                        # speed and storm distance for each pedal
+    node tools/mirror.mjs out.png               # flicker in the mirror over a long drive
+    node tools/sky.mjs sky backup:300:low       # stills of the storm at a set distance
     node tools/listen.mjs backup 20 out.webm    # records the sound

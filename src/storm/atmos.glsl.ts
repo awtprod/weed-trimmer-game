@@ -51,69 +51,102 @@ vec3 worldAt(vec2 uv, float d){
   return p.xyz / p.w;
 }
 
-const float BASE = 720.0;
+// The supercell, built from parts and marched as a distance field: a flat rain-free base stacked in spiral ledges, barrel sides curling up at
+// its rim, a rotating wall cloud hanging from the middle with the funnel under it, and a tail cloud reaching out of the rain. Metres above ground.
+uniform vec4 uCell; // x wall cloud radius, y height of the base, z radius of the base, w tail length
+const float LEDGE = 185.0;
+float smin(float a, float b, float k){ float h = max(k - abs(a - b), 0.0) / k; return min(a, b) - h * h * k * 0.25; }
+vec2 turn(vec2 d, float a){ float c = cos(a), s = sin(a); return vec2(c * d.x - s * d.y, s * d.x + c * d.y); }
 
-// Cloud deck density. Noise turns around the mesocyclone, which is what makes the storm read as rotating.
-float deck(vec3 p, vec2 c, out float lower){
-  vec2 d = p.xz - c;
-  float r = length(d);
-  float swirl = 2.6 * exp(-r / 1500.0) + 0.5;
-  float a = swirl * (uTime * 0.045) + 900.0 / (r + 500.0);
-  float ca = cos(a), sa = sin(a);
-  vec2 q = mat2(ca, -sa, sa, ca) * d;
-  float n = texture(uNoise3, vec3(q * 0.00042, p.y * 0.0006 + 0.2)).r;
-  float n2 = texture(uNoise3, vec3(q * 0.0019, p.y * 0.0021 - uTime * 0.004)).r;
-  float bands = sin(r * 0.0105 - atan(q.y, q.x) * 2.0 + n * 7.0) * 0.5 + 0.5;
-  lower = exp(-r * r / 640000.0);
-  float wall = exp(-r * r / 150000.0);
-  float base = BASE - lower * 150.0 - wall * 130.0 * clamp(uCover, 0.0, 1.0) + (n - 0.55) * 760.0 + (n2 - 0.5) * 230.0 - bands * 70.0 * (0.25 + lower);
-  float edge = 1.0 - smoothstep(uStormR * 0.62, uStormR, r + (n - 0.5) * 2600.0);
-  float cover = smoothstep(0.0, 0.25, uCover - (1.0 - n) * 0.95 * (1.0 - uCover));
-  float dn = smoothstep(0.0, 130.0, p.y - base) * edge * cover;
-  // Fine torn edges, only looked up where the cloud is thin enough to show them.
-  if (dn > 0.01 && dn < 0.97){ float e = texture(uNoise3, vec3(q * 0.0062, p.y * 0.0075 - uTime * 0.012)).r * 0.65 + texture(uNoise3, vec3(q * 0.017, p.y * 0.019 - uTime * 0.02)).r * 0.35; dn = clamp(dn - (1.0 - dn) * (e - 0.36) * 1.9, 0.0, 1.0); }
-  return dn;
+/** Signed distance to the cloud surface, negative inside. safe is how far a ray climbing at up may go; form is x wall cloud, y ledge lip, z distance out. */
+float cell(vec3 p, vec2 c, float up, bool fine, out float safe, out vec3 form){
+  float y = p.y - uTPos.y, H = uTR.z;
+  vec2 d = p.xz - c; float r = length(d), k = r / uCell.z;
+  // Rigid rotation for each part, so hours of play never wind the noise into threads.
+  vec2 qb = turn(d, uTime * 0.022);
+  float n = texture(uNoise3, vec3(qb * 0.00071, y * 0.0009 + 0.2)).r;
+  float x = r / LEDGE + atan(qb.y, qb.x) * 0.15915494 + (n - 0.5) * 2.4, f = fract(x);
+  float out1 = max(0.0, r - uCell.x * 0.8);
+  float edge = smoothstep(0.72, 1.28, k + (n - 0.5) * 0.3);
+  float rise = 34.0 * smoothstep(0.0, 260.0, out1);
+  float B = uCell.y + out1 * 0.12 + rise * (smoothstep(0.5, 0.95, f) - f) + (n - 0.55) * 95.0 + edge * edge * 1500.0;
+  float sB = B - y;
+  // Wall cloud: a lowered, lopsided drum with a torn underside.
+  vec2 qw = turn(d, uTime * 0.085);
+  float nw = texture(uNoise3, vec3(qw * 0.0021, y * 0.0024 + 0.6)).r;
+  float hy = clamp((y - H) / (uCell.y - H), 0.0, 1.4), th = atan(qw.y, qw.x);
+  float RW = uCell.x * (0.9 + 0.09 * sin(th + 0.6) + (nw - 0.5) * 0.75) + 70.0 * hy * hy * hy + 11.0 * sin(y * 0.105 + th + nw * 5.0);
+  float bot = H - 14.0 + (nw - 0.55) * 120.0 + 26.0 * r / uCell.x;
+  float sW = max(r - RW, bot - y);
+  // Tail cloud: a ragged low arm fed from the rain side.
+  vec2 e = normalize(uRainDir); float al = dot(d, e), u = clamp((al - uCell.x * 0.6) / uCell.w, 0.0, 1.0);
+  float sd = dot(d, vec2(-e.y, e.x)) + 210.0 * u * u, thick = mix(105.0, 46.0, u);
+  float nt = texture(uNoise3, vec3((p.xz - e * uTime * -9.0) * 0.0043, y * 0.006)).r;
+  float sT = max((length(vec2(sd / mix(1.9, 3.2, u), y - mix(H + 60.0, H + 105.0, u))) - thick) * 0.8 + (nt - 0.5) * 52.0, max(uCell.x * 0.4 - al, al - uCell.x * 0.6 - uCell.w));
+  float s = smin(smin(sB, sW, 60.0), sT, 30.0);
+  if (fine){
+    float m = smoothstep(1.3, 0.7, r / uCell.x), e2 = texture(uNoise3, vec3(mix(qb, qw, step(0.5, m)) * 0.0063, y * 0.0085 - uTime * 0.006)).r;
+    s += (e2 - 0.5) * mix(62.0, 96.0, m);
+    if (abs(s) < 45.0) s += (texture(uNoise3, vec3(mix(qb, qw, step(0.5, m)) * 0.019, y * 0.024 - uTime * 0.018)).r - 0.5) * mix(34.0, 52.0, m);
+  }
+  // Under the finale the middle opens onto the sky.
+  if (uEye > 0.01) s = mix(s, max(s, 70.0 + 0.16 * y - r + (nw - 0.5) * 60.0), uEye);
+  safe = min(sB / (up + 0.3), min(max(sW, 0.0), max(sT, 0.0) + 8.0) / 1.05);
+  form = vec3(smoothstep(20.0, -20.0, sW - max(sB, 0.0) * 0.2), rise / 34.0 * (smoothstep(0.35, 0.62, f) * smoothstep(1.0, 0.8, f) - 0.75 * smoothstep(0.86, 1.0, f) - 0.75 * smoothstep(0.16, 0.0, f)), k);
+  return s;
 }
 
 vec4 clouds(vec3 ro, vec3 rd, float j){
   if (rd.y < 0.006) return vec4(0.0, 0.0, 0.0, 1.0);
-  float t0 = (250.0 - ro.y) / rd.y;
-  float t1 = (1080.0 - ro.y) / rd.y;
-  t0 = max(t0, 0.0);
-  t1 = min(t1, 16000.0);
-  if (t1 <= t0) return vec4(0.0, 0.0, 0.0, 1.0);
   vec2 c = uTPos.xz + uTTop;
-  float n = uSkySteps;
-  float dt = (t1 - t0) / n;
-  float T = 1.0;
-  vec3 L = vec3(0.0);
-  vec2 sunH = normalize(uSunDir.xz);
-  for (float i = 0.0; i < n; i++){
-    float t = t0 + (i + j) * dt;
-    vec3 p = ro + rd * t;
-    float low;
-    float d = deck(p, c, low);
-    if (d > 0.01){
-      float x;
-      float toSun = deck(p + vec3(sunH.x * 190.0, -70.0, sunH.y * 190.0), c, x);
-      float lit = clamp(d - toSun, -0.45, 1.0) * 1.15 + 0.46;
-      // Light leaks in under the edge of the storm, so the rim glows and the middle is dark.
-      float rim = smoothstep(uStormR * 0.12, uStormR * 0.95, length(p.xz - c));
-      float up = smoothstep(420.0, 900.0, p.y);
-      vec3 col = mix(uCloudDark * 0.8, uCloudLight, clamp(lit * lit * (0.55 + 1.5 * rim), 0.0, 1.0));
-      col += uHorizon * 0.42 * rim * rim * clamp(lit, 0.0, 1.0);
-      col *= (1.0 - low * 0.45) * (0.72 + 0.5 * up);
-      float fl = uFlash * exp(-pow(length(p.xz - (ro.xz + uFlashDir.xz * 2600.0)) / 1700.0, 2.0));
-      col += vec3(0.75, 0.8, 1.1) * fl * 0.55 * (0.15 + lit);
-      float a = 1.0 - exp(-d * dt * 0.013);
-      vec3 hz = haze(vec3(rd.x, 0.0, rd.z));
-      col = mix(col, hz, 1.0 - exp(-pow(t * 0.00012, 1.6)));
-      L += T * a * col;
-      T *= 1.0 - a;
-      if (T < 0.02) break;
-    }
+  float t0 = max(0.0, (uTPos.y + uTR.z - 95.0 - ro.y) / rd.y), t1 = (uTPos.y + 1750.0 - ro.y) / rd.y;
+  // Nothing outside the storm's own cylinder.
+  { vec2 o = ro.xz - c; float R = max(uCell.z * 1.45, uCell.x + uCell.w + 60.0), a = dot(rd.xz, rd.xz), b = dot(o, rd.xz), q = b * b - a * (dot(o, o) - R * R);
+    if (q < 0.0) return vec4(0.0, 0.0, 0.0, 1.0); q = sqrt(q); t0 = max(t0, (-b - q) / a); t1 = min(t1, (-b + q) / a); }
+  if (t1 <= t0) return vec4(0.0, 0.0, 0.0, 1.0);
+  float T = 1.0, t = t0; vec3 L = vec3(0.0), hz = haze(vec3(rd.x, 0.02, rd.z));
+  // Low light reaching in under the storm from the open side.
+  vec3 l1 = normalize(vec3(uSunDir.x, -0.32, uSunDir.z));
+  bool hit = false;
+  for (float i = 0.0; i < uSkySteps; i++){
+    if (t > t1 || T < 0.02) break;
+    vec3 p = ro + rd * t; float safe, sf2; vec3 fm, f2;
+    float s = cell(p, c, rd.y, true, safe, fm), mn = 9.0 + t * 0.011;
+    if (s > 0.0){ t += max(mn, min(safe * 0.8, 520.0)) * (hit ? 1.0 : 0.75 + 0.35 * j); continue; }
+    hit = true;
+    float dn = smoothstep(0.0, 34.0, -s), st = mn * (0.75 + 0.5 * j);
+    float s0 = cell(p, c, rd.y, false, sf2, f2), nl = clamp((cell(p + l1 * 42.0, c, rd.y, false, sf2, f2) - s0) / 42.0 + 0.0, -1.0, 1.0);
+    float y = p.y - uTPos.y, rim = smoothstep(0.35, 1.25, fm.z), lit = nl * 0.5 + 0.5; lit *= lit;
+    vec3 col = mix(uCloudDark * 0.6, uCloudLight * 0.9, clamp(lit * (0.22 + 0.85 * rim) + 0.03, 0.0, 1.0));
+    col += uHorizon * (0.015 + 0.22 * rim) * lit;
+    // Creases go dark and billows catch the light.
+    col *= clamp(1.0 - (s - s0) * 0.021, 0.45, 1.6);
+    col *= 1.0 + fm.y * 0.5 * (1.0 - fm.x);
+    // Darkest up under the base, where the wall cloud meets it.
+    col *= mix(1.0, 0.55 + 0.5 * lit, fm.x) * mix(1.0, 0.72, smoothstep(0.6, 0.0, fm.z) * (1.0 - fm.x));
+    float fl = uFlash * exp(-pow(length(p.xz - (ro.xz + uFlashDir.xz * 1300.0)) / 900.0, 2.0));
+    col += vec3(0.75, 0.8, 1.1) * fl * (0.12 + 0.6 * lit);
+    col = mix(col, hz, 1.0 - exp(-pow(t * 0.00026, 1.5)));
+    float a = 1.0 - exp(-dn * st * 0.045);
+    L += T * a * col; T *= 1.0 - a; t += st;
   }
   return vec4(L, T);
+}
+
+// The anvil, a mile and a half up: smooth streaks near the storm, hanging mammatus pouches further out, open sky past its edge.
+vec4 anvil(vec3 ro, vec3 rd){
+  if (rd.y < 0.03) return vec4(0.0);
+  float t = 2300.0 / rd.y; vec2 q = ro.xz + rd.xz * t, c = uTPos.xz + uTTop, d = q - c; float r = length(d);
+  vec2 g = q + vec2(uTime * 9.0, uTime * 3.0);
+  float n = texture(uNoise3, vec3(g * 0.00013, 0.35)).r, cov = 1.0 - smoothstep(uStormR * 0.5, uStormR * 1.05, r + (n - 0.5) * 3600.0);
+  if (cov < 0.01) return vec4(0.0);
+  vec2 sh = normalize(uSunDir.xz);
+  float a0 = texture(uNoise3, vec3(g * 0.00055, 0.8)).r, m0 = texture(uNoise3, vec3(g * 0.00042, 0.11)).g, m1 = texture(uNoise3, vec3((g + sh * 150.0) * 0.00042, 0.11)).g;
+  float pouch = smoothstep(0.42, 0.62, n + 0.06), lit = clamp(0.42 + (m1 - m0) * 2.6 * pouch + (a0 - 0.5) * 0.9, 0.0, 1.0);
+  vec3 col = mix(uCloudDark * 1.35, uCloudLight * 1.05, lit) + uHorizon * 0.16 * lit * smoothstep(0.2, 1.0, r / uStormR);
+  col *= 1.0 - 0.3 * pouch * (1.0 - m0);
+  col += vec3(0.7, 0.78, 1.05) * uFlash * 0.25 * (0.3 + max(0.0, dot(rd, uFlashDir)));
+  return vec4(mix(col, haze(rd), 1.0 - exp(-pow(t * 0.00012, 1.7))), cov);
 }
 
 // Density of the condensation funnel and of the debris cloud, plus the local normal for shading.
@@ -141,6 +174,7 @@ vec2 funnel(vec3 p, out float rel, out vec2 nrm, out float detail){
   float cond = 1.0 - smoothstep(0.80, 1.06, rel);
   // Funnels that have not fully condensed fade out above the ground.
   cond *= smoothstep(0.0, 0.16, h / uTR.z - (1.0 - uTRot.z) * 0.75 + 0.16 * uTRot.z);
+  cond *= 1.0 - 0.85 * smoothstep(0.9, 1.0, h / uTR.z);
   // Suction vortices orbiting inside the wedge.
   if (uTRot.w > 0.01){
     for (int k = 0; k < 4; k++){
@@ -181,7 +215,7 @@ vec4 tornado(vec3 ro, vec3 rd, float maxT, float j){
   float T = 1.0;
   vec3 L = vec3(0.0);
   float n = uFunnelSteps;
-  float minStep = max((t1 - t0) / n * 0.55, 1.2);
+  float minStep = clamp((t1 - t0) / n * 0.55, 1.2, (4.0 + t0 * 0.012 + uTR.x * 0.09) * 48.0 / n);
   float t = t0 + minStep * j;
   vec2 sunH = normalize(uSunDir.xz);
   for (float i = 0.0; i < n; i++){
@@ -193,7 +227,7 @@ vec4 tornado(vec3 ro, vec3 rd, float maxT, float j){
     float dist = length(p.xz - funnelCenter(h));
     float gap = min(dist - funnelRadius(h) * 1.35, dist - uTShape.z * 1.4 + max(0.0, h - uTShape.w) * 10.0);
     float stp = max(minStep, gap * 0.6);
-    float dens = d.x * 0.15 + d.y * 0.046;
+    float dens = d.x * 0.15 + d.y * 0.036;
     if (dens > 0.0004){
       float th = clamp(h / H, 0.0, 1.0);
       float fine = texture(uNoise3, gFine).r * 0.6 + texture(uNoise3, gFine * 2.7 + 0.2).r * 0.4;
@@ -203,10 +237,10 @@ vec4 tornado(vec3 ro, vec3 rd, float maxT, float j){
       vec3 cc = mix(uCloudDark * 0.75, uCloudLight * 0.95 + uHorizon * 0.16, lam * lam * lam * 0.9 + 0.05);
       cc *= 0.24 + 2.7 * pow(det, 2.4);
       cc += uHorizon * 0.10 * edge * (1.0 - th);
-      cc = mix(cc, uCloudDark * 0.9 + uCloudLight * 0.12, smoothstep(0.55, 1.0, th) * 0.7);
+      cc = mix(cc, uCloudDark * 0.9 + uCloudLight * 0.12, smoothstep(0.5, 0.95, th) * 0.85);
       vec3 dc = uDust * (0.30 + 0.85 * lam * lam) * (0.35 + 1.1 * det);
-      cc = mix(cc, mix(cc, uDust * 1.3, 0.6), (1.0 - smoothstep(0.0, 0.3, th)) * 0.45);
-      vec3 col = mix(cc, dc, d.y * 0.046 / max(dens, 1e-5));
+      cc = mix(cc, mix(cc, uDust * 1.3, 0.6), (1.0 - smoothstep(0.0, 0.17, th)) * 0.45);
+      vec3 col = mix(cc, dc, d.y * 0.036 / max(dens, 1e-5));
       col += vec3(0.7, 0.78, 1.05) * uFlash * (0.25 + 0.75 * max(0.0, dot(nrm, normalize(uFlashDir.xz)))) * 0.16;
       float al = 1.0 - exp(-dens * stp);
       vec3 hz = haze(vec3(rd.x, 0.0, rd.z));
@@ -234,17 +268,12 @@ void main(){
   if (sky){
     vec4 cl = T > 0.02 ? clouds(uCam, rd, j) : vec4(0.0);
     vec3 bg = haze(rd);
-    // Faint high streaks in the clear air.
-    if (rd.y > 0.02){
-      vec2 hp = rd.xz / (rd.y + 0.08);
-      float ci = texture(uNoise3, vec3(hp * vec2(0.05, 0.13) + uTime * 0.0006, 0.6)).r;
-      bg += uHorizon * 0.22 * smoothstep(0.5, 0.8, ci) * smoothstep(0.02, 0.2, rd.y);
-    }
+    { vec4 an = anvil(uCam, rd); bg = mix(bg, an.rgb, an.a); }
     // Rain shafts under the deck.
-    float az = atan(rd.x, rd.z);
-    float shaft = texture(uNoise3, vec3(az * 1.7, 0.31, uTime * 0.004)).r * texture(uNoise3, vec3(az * 7.0, rd.y * 0.35, 0.7)).r;
-    float core = smoothstep(0.1, 0.9, dot(normalize(rd.xz), uRainDir)) * uRain;
-    bg = mix(bg, uCloudDark * 1.3 + uHorizon * 0.07, clamp(core * (0.45 + shaft * 1.4), 0.0, 0.94) * smoothstep(0.5, 0.0, rd.y));
+    float az = atan(rd.x, rd.z), lean = rd.y * 0.35;
+    float shaft = texture(uNoise3, vec3((az + lean) * 1.7, 0.31, uTime * 0.004)).r * 0.6 + texture(uNoise3, vec3((az + lean) * 6.0, rd.y * 0.3 + uTime * 0.02, 0.7)).r * 0.5;
+    float core = smoothstep(0.15, 0.8, dot(normalize(rd.xz), uRainDir) + (shaft - 0.55) * 0.55) * uRain;
+    bg = mix(bg, uCloudDark * 1.5 + uHorizon * 0.10 + uZenith * 0.12, clamp(core * (0.55 + shaft * 0.7), 0.0, 0.95) * smoothstep(0.62, 0.12, rd.y));
     L += T * (cl.rgb + cl.a * bg);
     T = 0.0;
   }

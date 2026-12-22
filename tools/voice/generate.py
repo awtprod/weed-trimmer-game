@@ -152,9 +152,10 @@ def world_widen(x, sr, gain=1.3, lift=0.0, crack=2.0):
     return pw.synthesize(np.clip(f2, 0, 950), sp, ap, sr, 5.0).astype(np.float32)
 
 
-def process_weed(raw, sr, cfg, stretch=None):
+def process_weed(raw, sr, cfg, stretch=None, widen=True):
     x = resample(raw, sr, SR)
-    x = world_widen(x, SR, cfg["gain"], cfg["lift"], cfg["crack"])
+    if widen:
+        x = world_widen(x, SR, cfg["gain"], cfg["lift"], cfg["crack"])
     tempo = stretch if stretch else cfg["tempo"]
     x = ff_filter(x, SR, f"rubberband=tempo={tempo}:formant=preserved:pitchq=quality")
     x = ff_filter(x, SR, "highpass=f=140,acompressor=threshold=0.05:ratio=8:attack=3:release=60:makeup=4,"
@@ -408,7 +409,10 @@ def cmd_rescore(a):
 
 
 def pick_weed(lid):
-    res = json.load(open(WCAND / f"{lid}.json"))
+    held = BUILD / "cand_drawl" / f"{lid}.json"      # drawn-out "back up" takes, see drawl.py
+    res = json.load(open(held)) if held.exists() else {"cands": []}
+    if not any(c["ok"] for c in res["cands"]):
+        res = json.load(open(WCAND / f"{lid}.json"))
     pool = [c for c in res["cands"] if c["ok"]] or res["cands"]
     return max(pool, key=lambda c: (c["ok"], c["score"] if c["ok"] else c["match"]))
 
@@ -422,6 +426,10 @@ def cmd_finalize(a):
         report = json.load(open(BUILD / "report.json"))
     for line in load_lines():
         lid, who = line["id"], line["who"]
+        only = getattr(a, "only", None)
+        if only and lid not in (([p.stem for p in (BUILD / "cand_drawl").glob("*.json")]) if only == "drawl" else only.split(",")):
+            manifest[lid] = old_manifest[lid]
+            continue
         if who != "weed" and not a.all:      # dana/earl mp3s are left byte-identical
             manifest[lid] = old_manifest[lid]
             continue
@@ -478,6 +486,6 @@ if __name__ == "__main__":
     w.add_argument("--asr", default="base"); w.add_argument("--only", default=""); w.add_argument("--redo", action="store_true")
     rr = sp.add_parser("rescore"); rr.set_defaults(f=cmd_rescore); rr.add_argument("--sim-min", type=float, default=0.65)
     sp.add_parser("design-weed").set_defaults(f=cmd_design_weed)
-    f = sp.add_parser("finalize"); f.set_defaults(f=cmd_finalize); f.add_argument("--all", action="store_true")
+    f = sp.add_parser("finalize"); f.set_defaults(f=cmd_finalize); f.add_argument("--all", action="store_true"); f.add_argument("--only", default="", help="ids, or \"drawl\" for every held back-up line")
     a = ap.parse_args()
     a.f(a)

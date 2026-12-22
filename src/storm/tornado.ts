@@ -6,12 +6,12 @@ import { U } from './shared';
 /** A funnel's look and size. */
 export interface Shape { name: string; r0: number; r1: number; h: number; rope: number; debris: number; dh: number; power: number; ground: number; sub: number; spin: number }
 export const SHAPES = {
-  rope: { name: 'Rope', r0: 9, r1: 34, h: 620, rope: 70, debris: 34, dh: 55, power: 1.3, ground: 1, sub: 0, spin: 3.4 },
-  cone: { name: 'Cone', r0: 20, r1: 120, h: 620, rope: 22, debris: 62, dh: 75, power: 1.5, ground: 1, sub: 0, spin: 2.5 },
-  stovepipe: { name: 'Stovepipe', r0: 32, r1: 78, h: 620, rope: 24, debris: 84, dh: 100, power: 1.9, ground: 1, sub: 0, spin: 2.1 },
-  drill: { name: 'Drillbit', r0: 14, r1: 58, h: 620, rope: 34, debris: 58, dh: 90, power: 1.2, ground: 1, sub: 0, spin: 3.8 },
-  multi: { name: 'Multi-vortex', r0: 62, r1: 175, h: 600, rope: 8, debris: 130, dh: 110, power: 1.5, ground: 0.75, sub: 1, spin: 1.5 },
-  wedge: { name: 'Wedge', r0: 118, r1: 270, h: 560, rope: 6, debris: 205, dh: 130, power: 1.4, ground: 1, sub: 0.7, spin: 1.05 },
+  rope: { name: 'Rope', r0: 9, r1: 62, h: 290, rope: 70, debris: 34, dh: 46, power: 1.3, ground: 1, sub: 0, spin: 3.4 },
+  cone: { name: 'Cone', r0: 20, r1: 178, h: 280, rope: 22, debris: 62, dh: 58, power: 1.5, ground: 1, sub: 0, spin: 2.5 },
+  stovepipe: { name: 'Stovepipe', r0: 32, r1: 128, h: 285, rope: 24, debris: 84, dh: 74, power: 1.9, ground: 1, sub: 0, spin: 2.1 },
+  drill: { name: 'Drillbit', r0: 14, r1: 98, h: 290, rope: 34, debris: 58, dh: 66, power: 1.2, ground: 1, sub: 0, spin: 3.8 },
+  multi: { name: 'Multi-vortex', r0: 62, r1: 235, h: 275, rope: 8, debris: 130, dh: 84, power: 1.5, ground: 0.75, sub: 1, spin: 1.5 },
+  wedge: { name: 'Wedge', r0: 118, r1: 330, h: 270, rope: 6, debris: 205, dh: 100, power: 1.4, ground: 1, sub: 0.7, spin: 1.05 },
 } satisfies Record<string, Shape>;
 export type ShapeId = keyof typeof SHAPES;
 
@@ -51,6 +51,9 @@ export class Tornado {
   /** Fixed destination, for storms that pass over a spot. */
   aim: { x: number; z: number; v: number } | null = null;
   onLunge: () => void = () => {};
+  /** Where the truck is, and the smoothed direction from it to the storm. */
+  seen = { x: 0, z: 1 };
+  private away = { x: 0, z: -1 };
 
   constructor(private world: World) {}
 
@@ -93,6 +96,8 @@ export class Tornado {
   /** `s` is the truck's place on the chased road, or null when it has left it. */
   update(dt: number, truck: { x: number; z: number; v: number; s?: number | null }) {
     this.t += dt;
+    this.seen.x = truck.x;
+    this.seen.z = truck.z;
     this.strength = damp(this.strength, this.want, 0.7, dt);
     const k = 1 - Math.exp(-0.35 * dt);
     for (const f of ['r0', 'r1', 'h', 'rope', 'debris', 'dh', 'power', 'ground', 'sub', 'spin'] as const) this.shape[f] = lerp(this.shape[f], this.target[f], k);
@@ -113,7 +118,8 @@ export class Tornado {
       const g = this.lunging > 0 ? c.gap * 0.32 : c.gap;
       // It keeps up with a clean run, sprints in a lunge, and only closes for good on mistakes.
       const cap = this.lunging > 0 ? Math.max(c.max, truck.v + 9) : c.max + clamp((gap - g) * 0.16, 0, 9);
-      const v = clamp(truck.v + (gap - g) * 0.16, c.min, cap);
+      // It has a pace of its own, so speeding up opens the gap and slowing down closes it.
+      const v = clamp(lerp(c.max * 0.8, truck.v, this.lunging > 0 ? 0.8 : 0.35) + (gap - g) * 0.14, c.min, cap);
       let ahead = truck.s == null ? -1 : (truck.s - this.s) * c.dir;
       if (c.road.closed && truck.s != null) ahead = ((((ahead + c.road.length / 2) % c.road.length) + c.road.length) % c.road.length) - c.road.length / 2;
       // Leaving the road or slipping past it does not get you out of this.
@@ -167,12 +173,26 @@ export class Tornado {
     const s = this.shape;
     const y = this.world.land.terrain(this.x, this.z);
     U.uTPos.value.set(this.x, y, this.z);
-    U.uTR.value.set(s.r0, s.r1, s.h, this.strength);
-    // The top trails behind the base while it moves, and sways a little on its own.
-    const tx = clamp(-vx * 5, -170, 170) + Math.sin(this.t * 0.17) * 60 + 40;
-    const tz = clamp(-vz * 5, -170, 170) + Math.cos(this.t * 0.13) * 60;
-    U.uTTop.value.x = dt ? damp(U.uTTop.value.x, tx, 0.4, dt) : tx;
-    U.uTTop.value.y = dt ? damp(U.uTTop.value.y, tz, 0.4, dt) : tz;
+    // Close to the truck the funnel leans back under its parent storm, so the wall cloud and base stand in view behind it instead of straight overhead.
+    const eye = U.uEye.value;
+    const dx = this.x - this.seen.x, dz = this.z - this.seen.z, d = Math.hypot(dx, dz);
+    if (d > 20) {
+      const q = dt ? 1 - Math.exp(-0.55 * dt) : 1;
+      this.away.x = lerp(this.away.x, dx / d, q);
+      this.away.z = lerp(this.away.z, dz / d, q);
+    }
+    const al = Math.hypot(this.away.x, this.away.z) || 1, ax = this.away.x / al, az = this.away.z / al;
+    const wall = clamp(s.r1 * 1.05 + 110, 190, 440);
+    const h = s.h + eye * 260;
+    U.uTR.value.set(s.r0, s.r1, h, this.strength);
+    U.uCell.value.set(wall, h + 165, 780 + wall, 620);
+    const lean = Math.max(60, wall + 620 - d) * clamp((d - 15) / 90, 0, 1) * (1 - eye);
+    const tx = ax * lean + clamp(-vx * 1.5, -50, 50) + Math.sin(this.t * 0.17) * 30;
+    const tz = az * lean + clamp(-vz * 1.5, -50, 50) + Math.cos(this.t * 0.13) * 30;
+    U.uTTop.value.x = dt ? damp(U.uTTop.value.x, tx, 0.7, dt) : tx;
+    U.uTTop.value.y = dt ? damp(U.uTTop.value.y, tz, 0.7, dt) : tz;
+    // Rain falls to the right of the storm as the truck sees it, leaving a bright slot behind the funnel.
+    U.uRainDir.value.set(ax * 0.2 - az * 0.98, az * 0.2 + ax * 0.98).normalize();
     U.uTShape.value.set(s.rope, this.t * 0.35, s.debris * (0.6 + 0.4 * this.strength), s.dh);
     U.uTRot.value.x += dt * s.spin;
     U.uTRot.value.y = s.power;
