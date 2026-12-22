@@ -151,6 +151,21 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`);
     this.rev = em('#ffffff', 0);
     this.tail = em('#ff2412', 0.7);
     this.tail.color.set('#5a0c08');
+    // Moulded lenses over rows of bulbs: bright spots, a dimmer glow between them and a dark rim, instead of a flat glowing block.
+    const lens = (m: THREE.MeshStandardMaterial, y: number, h: number) => {
+      m.onBeforeCompile = (q) => {
+        q.vertexShader = q.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vLp;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvLp = position;');
+        q.fragmentShader = q.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vLp;').replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+{ vec2 a = vec2(abs(vLp.x) - 0.965, vLp.y - ${y.toFixed(3)}), hf = vec2(0.065, ${(h / 2).toFixed(3)}); float k = 1.0, rim = 1.0;
+ if (vLp.y < 1.0) { vec2 n = floor(hf * 2.0 / 0.034 + 0.5), c = fract((a / hf * 0.5 + 0.5) * n) - 0.5; float fl = 0.75 + 0.25 * sin(a.x * 1400.0);
+  k = 0.22 * fl + 1.5 * exp(-dot(c, c) * 26.0); rim = smoothstep(0.0, 0.006, min(hf.x - abs(a.x), hf.y - abs(a.y))); }
+ else { float rr = length(vec2(abs(vLp.x) - 0.72, vLp.y - 1.45)); k = 0.35 + 0.35 * sin(rr * 900.0) + 1.5 * exp(-rr * rr * 1400.0); rim = smoothstep(0.075, 0.068, rr); }
+ totalEmissiveRadiance *= k * rim; diffuseColor.rgb *= (0.45 + 0.55 * min(k, 1.0)) * (0.25 + 0.75 * rim); }`);
+      };
+      m.customProgramCacheKey = () => `lens-${y}`;
+    };
+    lens(this.tail, 0.46, 0.17);
+    lens(this.rev, 0.14, 0.12);
     const add = (g: THREE.BufferGeometry, mat: THREE.Material) => {
       const q = new THREE.Mesh(g, mat);
       this.body.add(q);
@@ -166,6 +181,11 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`);
     const tl = new Mesher();
     for (const s of [-1, 1]) tl.box(s * 0.965, 0.46, -2.462, 0.13, 0.17, 0.03, '#fff');
     add(tl.build(), this.tail);
+    const bz = new Mesher();
+    for (const s of [-1, 1]) for (const [y, h] of [[0.46, 0.17], [0.14, 0.12]]) {
+      for (const e of [-1, 1]) bz.box(s * 0.965 + e * 0.073, y, -2.47, 0.016, h + 0.032, 0.05, '#fff').box(s * 0.965, y + e * (h / 2 + 0.008), -2.47, 0.13, 0.016, 0.05, '#fff');
+    }
+    add(bz.build(), new THREE.MeshStandardMaterial({ color: '#141514', roughness: 0.55 }));
     const am = new Mesher();
     for (const s of [-1, 1]) am.cyl(s * 0.72, 1.48, -0.16, 0.055, 0.12, '#fff', [0, 0, 0], 0.045, 18);
     add(am.build(), this.amber);
@@ -291,8 +311,8 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`);
     for (const s of [-1, 1]) {
       put(name, 1.72, 0.2, [s * 1.118, 0.16, -0.045], [0, (s * Math.PI) / 2, 0]);
     }
-    put(spons, 0.5, 0.17, [-0.42, 1.51, -1.885], [0, Math.PI, 0]);
-    put(decal(['BACKUP'], '#15324f', 256, 96, '#efece0'), 0.46, 0.17, [-0.1, -0.0, -2.556], [0, Math.PI, 0]);
+    put(spons, 0.41, 0.15, [-0.42, 1.51, -1.9], [0, Math.PI, 0]);
+    put(decal(['BACKUP'], '#15324f', 256, 96, '#efece0'), 0.46, 0.17, [-0.1, 0.035, -2.572], [0, Math.PI, 0]);
     put(decal(['IF YOU CAN READ THIS', 'KEEP GOING'], '#f3efe2', 512, 128), 0.95, 0.24, [-0.22, 0.29, -2.548], [0, Math.PI, 0]);
   }
 
