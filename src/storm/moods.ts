@@ -1,0 +1,106 @@
+import * as THREE from 'three';
+import { U } from './shared';
+import type { Look } from '../render/pipeline';
+import { NIGHT } from '../world/parts';
+
+export interface Mood {
+  horizon: string; zenith: string; dark: string; light: string; dust: string;
+  sun: [number, number, number]; sunCol: string; sunPow: number;
+  hemiSky: string; hemiGround: string; hemiPow: number;
+  cover: number; stormR: number; fog: number; rain: number; wet: number; wind: [number, number];
+  look: Look;
+}
+const lin = (h: string) => new THREE.Color(h);
+
+/** Lighting presets. Colours are picked as screen colours and converted to linear by three. */
+export const MOODS = {
+  /** Late-afternoon plains light sneaking in under a dark base. */
+  supercell: {
+    horizon: '#d6cc94', zenith: '#5d7a80', dark: '#28343a', light: '#8a9a94', dust: '#8a6446', sun: [0.75, 0.2, 0.45], sunCol: '#ffdfa6', sunPow: 2.6,
+    hemiSky: '#93a6a4', hemiGround: '#6a5b41', hemiPow: 1.5, cover: 1, stormR: 5200, fog: 0.00021, rain: 0.85, wet: 0.25, wind: [5, 2],
+    look: { exposure: 1.02, saturation: 1.08, tint: [1, 1, 0.98], night: 0, bloom: 0.45 },
+  },
+  /** The sick green sky that means hail. */
+  green: {
+    horizon: '#a9b98a', zenith: '#3f6560', dark: '#1c2e2e', light: '#6f8d7e', dust: '#6d5640', sun: [-0.6, 0.24, 0.5], sunCol: '#e6f0c0', sunPow: 1.5,
+    hemiSky: '#86a899', hemiGround: '#4c5138', hemiPow: 1.5, cover: 1, stormR: 5600, fog: 0.0003, rain: 1, wet: 0.8, wind: [8, -3],
+    look: { exposure: 1.08, saturation: 1.05, tint: [0.96, 1.03, 0.97], night: 0, bloom: 0.45 },
+  },
+  /** Low sun, long shadows, orange dust. */
+  golden: {
+    horizon: '#f0b063', zenith: '#6d7d95', dark: '#3a3338', light: '#b68d74', dust: '#a86a40', sun: [0.85, 0.12, -0.35], sunCol: '#ffb868', sunPow: 4.2,
+    hemiSky: '#a598a0', hemiGround: '#7a5a3b', hemiPow: 1.25, cover: 0.95, stormR: 4600, fog: 0.00019, rain: 0.5, wet: 0.1, wind: [4, 4],
+    look: { exposure: 1, saturation: 1.1, tint: [1.03, 1, 0.94], night: 0, bloom: 0.6 },
+  },
+  /** Flat steel daylight for the convoy. */
+  steel: {
+    horizon: '#c3cbc8', zenith: '#66797f', dark: '#333d42', light: '#98a5a6', dust: '#7d6a55', sun: [0.3, 0.4, 0.7], sunCol: '#f2f3ea', sunPow: 1.9,
+    hemiSky: '#a6b6b8', hemiGround: '#6d6450', hemiPow: 1.6, cover: 1, stormR: 5600, fog: 0.00026, rain: 0.8, wet: 0.55, wind: [7, 1],
+    look: { exposure: 1.02, saturation: 0.98, tint: [0.99, 1, 1.02], night: 0, bloom: 0.4 },
+  },
+  night: {
+    horizon: '#1d2a38', zenith: '#0c141d', dark: '#070b10', light: '#1c2831', dust: '#2b231c', sun: [0.4, 0.5, -0.5], sunCol: '#8fb0d8', sunPow: 0.22,
+    hemiSky: '#33475c', hemiGround: '#1c1c1e', hemiPow: 0.55, cover: 1, stormR: 9000, fog: 0.0004, rain: 0.9, wet: 1, wind: [9, 3],
+    look: { exposure: 1.35, saturation: 0.95, tint: [0.95, 1, 1.08], night: 1, bloom: 0.9 },
+  },
+} satisfies Record<string, Mood>;
+export type MoodId = keyof typeof MOODS;
+
+export class Lighting {
+  readonly hemi = new THREE.HemisphereLight();
+  readonly sun = new THREE.DirectionalLight();
+  readonly bolt = new THREE.DirectionalLight('#c9d8ff', 0);
+  mood: Mood = MOODS.supercell;
+  private base = 1;
+
+  constructor(scene: THREE.Scene, shadow: number) {
+    scene.add(this.hemi, this.sun, this.sun.target, this.bolt, this.bolt.target);
+    if (shadow > 0) {
+      this.sun.castShadow = true;
+      this.sun.shadow.mapSize.set(shadow, shadow);
+      const c = this.sun.shadow.camera;
+      c.left = c.bottom = -62;
+      c.right = c.top = 62;
+      c.near = 1;
+      c.far = 420;
+      this.sun.shadow.normalBias = 0.05;
+      this.sun.shadow.bias = -0.0004;
+    }
+  }
+
+  set(id: MoodId) {
+    const m = (this.mood = MOODS[id]);
+    U.uHorizon.value.copy(lin(m.horizon));
+    U.uZenith.value.copy(lin(m.zenith));
+    U.uCloudDark.value.copy(lin(m.dark));
+    U.uCloudLight.value.copy(lin(m.light));
+    U.uDust.value.copy(lin(m.dust));
+    U.uSunDir.value.set(...(m.sun as [number, number, number])).normalize();
+    U.uSunCol.value.copy(lin(m.sunCol));
+    U.uCover.value = m.cover;
+    U.uStormR.value = m.stormR;
+    U.uFog.value = m.fog;
+    U.uRain.value = m.rain;
+    U.uWet.value = m.wet;
+    U.uWind.value.set(...(m.wind as [number, number]));
+    this.sun.color.copy(lin(m.sunCol));
+    this.sun.intensity = m.sunPow;
+    this.hemi.color.copy(lin(m.hemiSky));
+    this.hemi.groundColor.copy(lin(m.hemiGround));
+    this.base = m.hemiPow * 1.35;
+    NIGHT.value = m.look.night;
+  }
+
+  update(focus: THREE.Vector3) {
+    // Snap to shadow-map texels so shadows do not shimmer as the truck moves.
+    const t = this.sun.target.position;
+    t.set(Math.round(focus.x / 2) * 2, focus.y, Math.round(focus.z / 2) * 2);
+    this.sun.position.copy(t).addScaledVector(U.uSunDir.value, 200);
+    this.bolt.target.position.copy(focus);
+    this.bolt.position.copy(focus).addScaledVector(U.uFlashDir.value, 300);
+    this.bolt.position.y += 160;
+    const f = U.uFlash.value;
+    this.bolt.intensity = f * 1.5;
+    this.hemi.intensity = this.base + f * 0.55;
+  }
+}

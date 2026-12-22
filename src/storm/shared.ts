@@ -1,0 +1,139 @@
+import * as THREE from 'three';
+import { clamp, lerp } from '../core/math';
+
+/** Uniforms shared by every storm-aware shader (sky, funnel, grass, trees, rain). */
+export const U = {
+  uTime: { value: 0 },
+  uNoise3: { value: null as THREE.Data3DTexture | null },
+  /** Ground contact point. */
+  uTPos: { value: new THREE.Vector3(0, 0, -900) },
+  /** Horizontal offset of the funnel top from its base. */
+  uTTop: { value: new THREE.Vector2() },
+  /** x ground radius, y top radius, z cloud-base height, w visibility 0..1 */
+  uTR: { value: new THREE.Vector4(25, 90, 620, 0) },
+  /** x rope amplitude, y rope phase, z debris radius, w debris height */
+  uTShape: { value: new THREE.Vector4(0, 0, 60, 70) },
+  /** x accumulated spin, y profile power, z condensation reaching the ground 0..1, w sub-vortices */
+  uTRot: { value: new THREE.Vector4(0, 1.6, 1, 0) },
+  uWind: { value: new THREE.Vector2(3, 1) },
+  uFlash: { value: 0 },
+  uFlashDir: { value: new THREE.Vector3(0, 0.3, -1) },
+  uSunDir: { value: new THREE.Vector3(0.5, 0.25, 0.4).normalize() },
+  uSunCol: { value: new THREE.Color(1, 0.9, 0.7) },
+  uHorizon: { value: new THREE.Color(0.8, 0.78, 0.55) },
+  uZenith: { value: new THREE.Color(0.2, 0.32, 0.4) },
+  uCloudDark: { value: new THREE.Color(0.06, 0.09, 0.1) },
+  uCloudLight: { value: new THREE.Color(0.42, 0.47, 0.44) },
+  uDust: { value: new THREE.Color(0.32, 0.22, 0.14) },
+  uCover: { value: 1 },
+  uStormR: { value: 6500 },
+  uFog: { value: 0.00022 },
+  uRain: { value: 0 },
+  uRainDir: { value: new THREE.Vector2(0.4, -0.9) },
+  uWet: { value: 0 },
+};
+
+/** Funnel centreline and radius, mirrored in GLSL below. */
+export function funnelCenter(h: number, out: { x: number; z: number }) {
+  const { uTPos, uTTop, uTR, uTShape } = U;
+  const t = clamp(h / uTR.value.z, 0, 1);
+  const k = Math.pow(t, 1.4);
+  const w = Math.sin(t * 3.14159) * uTShape.value.x;
+  const p = uTShape.value.y;
+  out.x = uTPos.value.x + uTTop.value.x * k + w * Math.sin(t * 5 + p);
+  out.z = uTPos.value.z + uTTop.value.y * k + w * Math.cos(t * 4.2 + p * 0.83);
+  return out;
+}
+export function funnelRadius(h: number) {
+  const t = clamp(h / U.uTR.value.z, 0, 1);
+  return lerp(U.uTR.value.x, U.uTR.value.y, Math.pow(t, U.uTRot.value.y)) + U.uTR.value.y * 0.9 * Math.pow(t, 9);
+}
+
+export const GLSL_STORM = /* glsl */ `
+uniform float uTime;
+uniform vec3 uTPos;
+uniform vec2 uTTop;
+uniform vec4 uTR;
+uniform vec4 uTShape;
+uniform vec4 uTRot;
+uniform vec2 uWind;
+vec2 funnelCenter(float h){
+  float t = clamp(h / uTR.z, 0.0, 1.0);
+  float k = pow(t, 1.4);
+  float w = sin(t * 3.14159) * uTShape.x;
+  return uTPos.xz + uTTop * k + w * vec2(sin(t * 5.0 + uTShape.y), cos(t * 4.2 + uTShape.y * 0.83));
+}
+float funnelRadius(float h){
+  float t = clamp(h / uTR.z, 0.0, 1.0);
+  return mix(uTR.x, uTR.y, pow(t, uTRot.y)) + uTR.y * 0.9 * pow(t, 9.0);
+}
+// Horizontal wind in m/s at a ground position: ambient plus the vortex.
+vec2 stormWind(vec2 p){
+  vec2 d = p - uTPos.xz;
+  float r = length(d) + 0.01;
+  float rc = uTR.x * 1.4 + 12.0;
+  float v = r < rc ? r / rc : pow(rc / r, 0.75);
+  vec2 dir = d / r;
+  return uWind + (vec2(-dir.y, dir.x) * 70.0 - dir * 28.0) * v * uTR.w;
+}
+`;
+
+/** Adds the storm uniforms to a built-in material's shader. */
+export function linkStorm(shader: { uniforms: Record<string, THREE.IUniform> }) {
+  Object.assign(shader.uniforms, {
+    uTime: U.uTime, uTPos: U.uTPos, uTTop: U.uTTop, uTR: U.uTR, uTShape: U.uTShape, uTRot: U.uTRot, uWind: U.uWind, uWet: U.uWet,
+  });
+}
+
+/** Tiling 64^3 noise: R = billowy fbm, G = fine worley. */
+export function buildNoise3() {
+  const N = 64;
+  const data = new Uint8Array(N * N * N * 2);
+  const h3 = (x: number, y: number, z: number, s: number) => {
+    let h = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(z, 2147483647 - 1274126177) ^ Math.imul(s, 1442695040);
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    h = Math.imul(h ^ (h >>> 15), 2246822519);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  };
+  const val = (x: number, y: number, z: number, P: number) => {
+    const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
+    const f = (t: number) => t * t * (3 - 2 * t);
+    const u = f(x - xi), v = f(y - yi), w = f(z - zi);
+    const g = (a: number, b: number, c: number) => h3((xi + a) % P, (yi + b) % P, (zi + c) % P, P);
+    return lerp(
+      lerp(lerp(g(0, 0, 0), g(1, 0, 0), u), lerp(g(0, 1, 0), g(1, 1, 0), u), v),
+      lerp(lerp(g(0, 0, 1), g(1, 0, 1), u), lerp(g(0, 1, 1), g(1, 1, 1), u), v), w);
+  };
+  const worley = (x: number, y: number, z: number, P: number) => {
+    const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
+    let m = 9;
+    for (let a = -1; a <= 1; a++)
+      for (let b = -1; b <= 1; b++)
+        for (let c = -1; c <= 1; c++) {
+          const cx = (xi + a + P) % P, cy = (yi + b + P) % P, cz = (zi + c + P) % P;
+          const dx = xi + a + h3(cx, cy, cz, 11) - x;
+          const dy = yi + b + h3(cx, cy, cz, 23) - y;
+          const dz = zi + c + h3(cx, cy, cz, 37) - z;
+          m = Math.min(m, dx * dx + dy * dy + dz * dz);
+        }
+    return 1 - Math.min(1, Math.sqrt(m));
+  };
+  let o = 0;
+  for (let z = 0; z < N; z++)
+    for (let y = 0; y < N; y++)
+      for (let x = 0; x < N; x++) {
+        const s = (P: number) => [(x / N) * P, (y / N) * P, (z / N) * P] as const;
+        const v = val(...s(4), 4) * 0.5 + val(...s(8), 8) * 0.27 + val(...s(16), 16) * 0.15 + val(...s(32), 32) * 0.08;
+        const w = worley(...s(4), 4);
+        data[o++] = Math.round(clamp(v * 0.62 + w * 0.42, 0, 1) * 255);
+        data[o++] = Math.round(clamp(worley(...s(12), 12), 0, 1) * 255);
+      }
+  const t = new THREE.Data3DTexture(data, N, N, N);
+  t.format = THREE.RGFormat;
+  t.type = THREE.UnsignedByteType;
+  t.minFilter = t.magFilter = THREE.LinearFilter;
+  t.wrapS = t.wrapT = t.wrapR = THREE.RepeatWrapping;
+  t.unpackAlignment = 1;
+  t.needsUpdate = true;
+  U.uNoise3.value = t;
+}

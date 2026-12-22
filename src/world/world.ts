@@ -1,0 +1,550 @@
+import * as THREE from 'three';
+import { clamp, hash2, noise2, Rng, SpatialHash } from '../core/math';
+import { U } from '../storm/shared';
+import { Debris, windAt } from './debris';
+import { Forest, Grass, Tree } from './flora';
+import * as Kit from './kit';
+import { Field, Land } from './land';
+import { Builder, Collider, PartField, partMaterial, Structure } from './parts';
+import { HALF, Road } from './roads';
+import { BILLBOARDS, SHOPS, Sign, Signs } from './signs';
+import { buildRiver, buildRoads, TerrainMesh } from './terrain';
+import { bakeSurfaces, Tex } from './textures';
+
+export interface BreakEvent { kind: string; x: number; y: number; z: number; by: 'storm' | 'car' }
+interface Span { a: Structure; b: Structure; start: number; n: number; on: boolean }
+
+const _w = new THREE.Vector3();
+const _d = new THREE.Vector3();
+
+/** The whole of Mulch County: ground, roads, everything built on it, and how it comes apart. */
+export class World {
+  readonly scene = new THREE.Scene();
+  readonly land = new Land();
+  readonly forest = new Forest();
+  readonly debris: Debris;
+  readonly signs = new Signs();
+  readonly structures: Structure[] = [];
+  readonly colliders = new SpatialHash<Collider>(24);
+  onBreak: (e: BreakEvent) => void = () => {};
+  private field: PartField;
+  private terrain: TerrainMesh;
+  private grass: Grass;
+  private near = new SpatialHash<Structure>(64);
+  private treeHash = new SpatialHash<Tree>(48);
+  private signAt = new Map<Structure, Sign>();
+  private occupied: { x: number; z: number; r: number }[] = [];
+  private wires!: THREE.LineSegments;
+  private spans: Span[] = [];
+  private spansOf = new Map<Structure, Span[]>();
+  private brokenSpans: Span[] = [];
+  private wakeT = 0;
+  destroyed = 0;
+  /** Gas station on Highway 9 where the first mission ends, and other named places. */
+  readonly places: Record<string, { x: number; z: number }> = {};
+
+  constructor(renderer: THREE.WebGLRenderer, grassDensity: number) {
+    const mat = partMaterial(bakeSurfaces(renderer));
+    this.field = new PartField(mat);
+    this.town();
+    this.farms();
+    this.roadside();
+    this.vegetation();
+    this.land.commit();
+    this.field.build();
+    this.forest.build();
+    this.signs.build();
+    this.buildWires();
+    this.terrain = new TerrainMesh(this.land);
+    this.grass = new Grass(this.land, grassDensity);
+    this.debris = new Debris(this.land, mat, this.forest.nearGeo, this.forest.mats);
+    this.scene.add(this.terrain.group, buildRoads(this.land), buildRiver(this.land), this.field.group, this.forest.group, this.signs.mesh, this.grass.group, this.debris.group, this.wires);
+  }
+
+  get partCount() {
+    return this.field.count;
+  }
+
+  private reg(s: Structure, pad = 0) {
+    this.structures.push(s);
+    this.near.add(s.x, s.z, s);
+    for (const c of s.colliders) this.colliders.add(c.x, c.z, c, Math.hypot(c.hx, c.hz));
+    if (pad) this.occupied.push({ x: s.x, z: s.z, r: pad });
+    return s;
+  }
+  private free(x: number, z: number, r: number) {
+    return Math.abs(x) < HALF - 60 && Math.abs(z) < HALF - 60 && this.occupied.every((o) => Math.hypot(o.x - x, o.z - z) > o.r + r);
+  }
+  private clearOfRoad(x: number, z: number, r: number) {
+    const h = this.land.roads.nearest(x, z, r + 8);
+    return !h || h.dist > r + h.road.half;
+  }
+
+  private town() {
+    const r = new Rng(2024);
+    const L = this.land;
+    const f = this.field;
+    const gy = (x: number, z: number) => L.terrain(x, z);
+    // Main Street storefronts, shoulder to shoulder.
+    let si = 0;
+    for (const side of [-1, 1])
+      for (const [a, b] of [[-228, -131], [-109, -13], [13, 109], [131, 228]]) {
+        let x = a;
+        while (x < b - 7) {
+          const w = Math.min(b - x, r.range(9, 14));
+          const d = r.range(14, 19);
+          const cx = x + w / 2;
+          const z = side * (12.4 + d / 2);
+          const y = gy(cx, side * 14);
+          const rot = side > 0 ? Math.PI : 0;
+          const s = this.reg(Kit.shop(f, r, cx, y, z, rot, w - 0.15, d), 10);
+          const [name, bg, fg] = SHOPS[si++ % SHOPS.length];
+          this.signAt.set(s, this.signs.shop(cx, y + 3.95, side * 12.05, rot, name, bg, fg, Math.min(w - 1.2, 8)));
+          x += w;
+        }
+      }
+    // Pavements, lamps, benches and bins.
+    for (const side of [-1, 1])
+      for (const [a, b] of [[-228, -127], [-113, -8], [8, 113], [127, 228]]) {
+        const w = b - a;
+        const n = Math.round(w / 8);
+        const bd = new Builder(f, 'pavement', (a + b) / 2, gy((a + b) / 2, side * 9), side * 9.05, 0, 60);
+        for (let i = 0; i < n; i++) bd.box(-w / 2 + ((i + 0.5) / n) * w, 0.1, 0, w / n - 0.03, 0.22, 7, Tex.Concrete, '#aca79b', { hold: 400 });
+        this.reg(bd.st);
+        for (let i = 0; i < 3; i++) this.reg(Kit.streetLight(f, a + 14 + i * 34, gy(a + 14 + i * 34, side * 7) + 0.2, side * 6.9, side > 0 ? Math.PI : 0));
+        this.reg(Kit.bench(f, a + 24, gy(a + 24, side * 10) + 0.2, side * 11.2, side > 0 ? Math.PI : 0));
+        this.reg(Kit.bench(f, a + 60, gy(a + 60, side * 10) + 0.2, side * 11.2, side > 0 ? Math.PI : 0));
+        this.reg(Kit.parkedDumpster(f, a + 40, gy(a + 40, side * 38), side * 39, 0));
+      }
+    for (let x = -250; x <= 250; x += 5) for (const z of [-8, 8]) L.paint(x, z, 6, Field.Yard, 0.9);
+    // Houses on the back streets.
+    for (const z of [-250, -125, 125, 250])
+      for (const side of [-1, 1])
+        for (let x = -222; x <= 222; x += 27) {
+          if (Math.min(...[-240, -120, 0, 120, 240].map((q) => Math.abs(q - x))) < 15) continue;
+          const zz = z + side * 21;
+          if (Math.abs(zz) < 62 || !this.free(x, zz, 12) || r.chance(0.1)) continue;
+          const y = gy(x, zz);
+          const rot = side > 0 ? Math.PI : 0;
+          this.reg(r.chance(0.55) ? Kit.ranch(f, r, x, y, zz, rot) : Kit.farmhouse(f, r, x, y, zz, rot), 11);
+          this.reg(Kit.mailbox(f, r, x + 5, gy(x + 5, z + side * 6), z + side * 5.6, rot));
+          if (r.chance(0.5)) this.forest.plant(x + r.range(9, 13), gy(x + 11, zz + side * 6), zz + side * r.range(2, 9), r.pick([0, 0, 1, 2]), r.range(0.6, 1.05), r.range(0, 6));
+          if (r.chance(0.4)) this.forest.plant(x - 7, gy(x - 7, z + side * 9), z + side * 9.4, r.pick([0, 2]), r.range(0.5, 0.8), r.range(0, 6));
+        }
+    this.reg(Kit.church(f, -60, gy(-60, 62), 66, 0), 18);
+    this.reg(Kit.waterTower(f, -182, gy(-182, -62), -62), 10);
+    this.signs.shop(-182 + 6.98, gy(-182, -62) + 29.3, -62, Math.PI / 2, 'MULCH', '#cfe3e0', '#9c2f26', 8.4);
+    this.signs.shop(-182, gy(-182, -62) + 29.3, -62 + 6.98, 0, 'MULCH', '#cfe3e0', '#9c2f26', 8.4);
+    this.reg(Kit.elevator(f, 330, gy(330, 78), 78, 0.05), 34);
+    this.reg(Kit.gasStation(f, 306, gy(306, -34), -36, 0), 24);
+    this.land.paint(306, -34, 21, Field.Yard, 0.8);
+    this.places.gas = { x: 306, z: -30 };
+    this.places.town = { x: 0, z: 0 };
+    // Trailer park on the west edge.
+    for (let i = 0; i < 12; i++) {
+      const x = -330 - (i % 3) * 26;
+      const z = 60 + Math.floor(i / 3) * 24;
+      this.reg(Kit.mobileHome(f, r, x, gy(x, z), z, 0.12), 9);
+      this.reg(Kit.propane(f, x + 3, gy(x + 3, z - 5), z - 5, 0));
+      this.land.paint(x, z, 13, Field.Yard, 0.35);
+    }
+    this.signs.highway(-305, gy(-305, 40) + 1.8, 46, Math.PI, ['Whispering Winds', 'Mobile Estates'], '#7b4a2a', '#ffeec9', 1.3);
+  }
+
+  private farm(x: number, z: number, r: Rng, road: { x: number; z: number }) {
+    const L = this.land;
+    const f = this.field;
+    const y = L.flatten(x, z, 46);
+    const face = Math.atan2(road.x - x, road.z - z);
+    const at = (lx: number, lz: number) => ({ x: x + lx * Math.cos(face) + lz * Math.sin(face), z: z - lx * Math.sin(face) + lz * Math.cos(face) });
+    L.paint(x, z, 50, Field.Yard);
+    L.paint(at(12, -8).x, at(12, -8).z, 17, Field.Yard, 0.7);
+    this.occupied.push({ x, z, r: 62 });
+    let p = at(-16, 12);
+    this.reg(Kit.farmhouse(f, r, p.x, y, p.z, face));
+    p = at(16, -14);
+    this.reg(Kit.barn(f, r, p.x, y, p.z, face + r.range(-0.1, 0.1)));
+    const n = r.int(1, 3);
+    for (let i = 0; i < n; i++) {
+      p = at(29 + (i % 2) * 6.5, -22 + i * 7);
+      this.reg(Kit.silo(f, r, p.x, y, p.z));
+    }
+    if (r.chance(0.7)) {
+      p = at(-20, -18);
+      this.reg(Kit.shed(f, r, p.x, y, p.z, face));
+    }
+    if (r.chance(0.75)) {
+      p = at(2, -30);
+      this.reg(Kit.windmill(f, p.x, y, p.z, r.range(0, 6)));
+    }
+    p = at(-26, 2);
+    this.reg(Kit.propane(f, p.x, y, p.z, face));
+    for (let i = 0; i < r.int(3, 8); i++) {
+      p = at(r.range(-8, 34), r.range(8, 30));
+      this.reg(Kit.hayBale(f, p.x, y, p.z, r.range(0, 6)));
+    }
+    for (let i = 0; i < 7; i++) {
+      p = at(-34 + r.range(-4, 4), -30 + i * 9);
+      this.forest.plant(p.x, y, p.z, r.pick([0, 1, 1, 2]), r.range(0.75, 1.25), r.range(0, 6));
+    }
+    // White fence along the front.
+    for (let i = -8; i < 8; i++) {
+      if (i === 1 || i === 2) continue;
+      p = at(i * 4 + 2, 34);
+      this.reg(Kit.fence(f, p.x, L.terrain(p.x, p.z), p.z, face + Math.PI / 2, true));
+    }
+    // Gravel drive back to the road.
+    const D = Math.hypot(road.x - x, road.z - z);
+    for (let d = 8; d < D - 2; d += 3) L.paint(x + ((road.x - x) * d) / D, z + ((road.z - z) * d) / D, 4, Field.Yard, 0.9);
+  }
+
+  private farms() {
+    const r = new Rng(77);
+    const roads = this.land.roads.roads.filter((q) => q.kind !== 'street');
+    let made = 0;
+    for (let i = 0; i < 700 && made < 46; i++) {
+      const road = r.pick(roads);
+      const s = r.pick(road.samples);
+      const side = r.chance(0.5) ? 1 : -1;
+      const off = r.range(66, 92);
+      const x = s.x - s.tz * off * side;
+      const z = s.z + s.tx * off * side;
+      if (Math.max(Math.abs(x), Math.abs(z)) < 470 || !this.free(x, z, 85) || !this.clearOfRoad(x, z, 52)) continue;
+      if (this.land.roads.riverAt(x, z, 110).dist < 95) continue;
+      this.farm(x, z, r, s);
+      if (!made) this.places.farm = { x, z };
+      made++;
+    }
+  }
+
+  private roadside() {
+    const r = new Rng(5);
+    const L = this.land;
+    const f = this.field;
+    const speeds = ['65', '55', '70', '45'];
+    let bi = 0;
+    for (const road of L.roads.roads) {
+      if (road.kind === 'street') continue;
+      const ss = road.samples;
+      const at = (i: number, off: number) => ({ x: ss[i].x - ss[i].tz * off, z: ss[i].z + ss[i].tx * off });
+      const heading = (i: number) => Math.atan2(ss[i].tx, ss[i].tz);
+      const inTown = (i: number) => Math.max(Math.abs(ss[i].x), Math.abs(ss[i].z)) < 262;
+      const clear = (p: { x: number; z: number }, pad: number) => this.clearOfRoad(p.x, p.z, pad) && this.free(p.x, p.z, 0);
+      // Power line down one side.
+      if (road.kind === 'highway') {
+        let prev: Structure | null = null;
+        let prevI = 0;
+        for (let i = 4; i < ss.length - 4; i += 11) {
+          const p = at(i, -(road.half + 7.5));
+          if (inTown(i) || !this.clearOfRoad(p.x, p.z, 2.2) || L.roads.riverAt(p.x, p.z).dist < 16) {
+            prev = null;
+            continue;
+          }
+          const s = this.reg(Kit.pole(f, p.x, L.terrain(p.x, p.z), p.z, heading(i), r.chance(0.18)));
+          if (prev && i - prevI === 11) this.span(prev, s);
+          prev = s;
+          prevI = i;
+        }
+      }
+      // Fences beside pasture.
+      for (let i = 2; i < ss.length - 2; i++) {
+        if (inTown(i)) continue;
+        for (const side of [-1, 1]) {
+          if (noise2(i * 0.021 + road.order * 9, side * 5 + 40) < 0.5) continue;
+          const p = at(i, side * (road.half + 11));
+          if (!clear(p, 6) || L.roads.riverAt(p.x, p.z).dist < 22) continue;
+          this.reg(Kit.fence(f, p.x, L.terrain(p.x, p.z), p.z, heading(i), false));
+        }
+      }
+      // Bridge parapets, and guard rails on sharp bends.
+      for (let i = 1; i < ss.length - 1; i++) {
+        const c = L.roads.curvature(road, ss[i].s);
+        const sharp = Math.abs(c) > 0.0085 && road.kind === 'highway' && !inTown(i);
+        if (!ss[i].bridge && !sharp) continue;
+        for (const side of [-1, 1]) {
+          if (!ss[i].bridge && Math.sign(c) === side) continue;
+          const p = at(i, side * (road.half + (ss[i].bridge ? 0.55 : 2)));
+          this.reg(Kit.guardrail(f, p.x, ss[i].y + (ss[i].bridge ? 0.05 : -0.1), p.z, heading(i) + (side > 0 ? Math.PI : 0), ss[i].bridge));
+        }
+        if (ss[i].bridge) {
+          const b = new Builder(f, 'deck', ss[i].x, ss[i].y, ss[i].z, heading(i), 5);
+          b.box(0, -0.42, 0, road.half * 2 + 1.6, 0.8, 4.12, Tex.Concrete, '#a39e92', { hold: 500 });
+          if (i % 4 === 0) for (const q of [-1, 1]) b.add('cyl', q * road.half * 0.6, -3.6, 0, 0.9, 6, 0.9, Tex.Concrete, '#a39e92', { hold: 500 });
+          this.reg(b.st);
+        }
+      }
+      // Signs.
+      for (let i = 20; i < ss.length - 20; i += r.int(62, 110)) {
+        if (inTown(i) || ss[i].bridge) continue;
+        const side = r.chance(0.5) ? 1 : -1;
+        const p = at(i, side * (road.half + 4.6));
+        if (!clear(p, 2)) continue;
+        const y = L.terrain(p.x, p.z);
+        // Faces traffic on its own side, so a truck in reverse mostly sees sign backs.
+        const rot = heading(i) + (side > 0 ? Math.PI : 0);
+        const b = new Builder(f, 'sign', p.x, y, p.z, rot, 1);
+        const cv = Math.abs(L.roads.curvature(road, ss[i].s + side * 60));
+        let s: Sign;
+        if (road.kind === 'dirt') s = this.signs.diamond(p.x, y + 2.1, p.z, rot, r.pick([['Pavement', 'ends'], ['Cattle'], ['Soft', 'shoulder'], ['Dip'], ['Tornado', 'crossing']]));
+        else if (cv > 0.007) s = this.signs.diamond(p.x, y + 2.1, p.z, rot, ['Curve', 'behind you']);
+        else {
+          const k = r.next();
+          s = k < 0.4 ? this.signs.speed(p.x, y + 2.1, p.z, rot, r.pick(speeds)) : k < 0.55 ? this.signs.speed(p.x, y + 2.1, p.z, rot, '65', 'REVERSE LIMIT') : k < 0.8 ? this.signs.highway(p.x, y + 2.1, p.z, rot, [road.name]) : this.signs.highway(p.x, y + 2.1, p.z, rot, r.pick([['Mulch', '6 miles'], ['Next shelter', '14 miles'], ['Rest area', 'closed'], ['Adopt a highway', 'Earl']]), k < 0.9 ? '#00664b' : '#1d4f8c');
+        }
+        b.box(0, 1.1, -0.08, 0.09, 2.6, 0.09, Tex.Corrugated, '#9ba09c', { hold: 42 });
+        b.collide(0, 0, 0.15, 0, 2.5, 40);
+        this.signAt.set(this.reg(b.st), s);
+      }
+      // Billboards.
+      if (road.kind === 'highway')
+        for (let i = 70 + r.int(0, 60); i < ss.length - 30; i += r.int(120, 190)) {
+          const side = r.chance(0.5) ? 1 : -1;
+          const p = at(i, side * (road.half + 21));
+          if (inTown(i) || !this.free(p.x, p.z, 12) || !this.clearOfRoad(p.x, p.z, 9) || L.roads.riverAt(p.x, p.z).dist < 40) continue;
+          const y = L.terrain(p.x, p.z);
+          const back = r.chance(0.5) ? Math.PI : 0;
+          const rot = heading(i) + back + (back ? 1 : -1) * side * 0.35;
+          const b = new Builder(f, 'billboard', p.x, y, p.z, rot, 6);
+          for (const q of [-4, 0, 4]) b.box(q, 2.4, -0.35, 0.24, 9.4, 0.24, Tex.BarnWood, '#77685a', { hold: 50 });
+          b.box(0, 3.35, 0.3, 11, 0.1, 0.9, Tex.BarnWood, '#77685a', { hold: 40 });
+          for (const q of [-3.5, 0, 3.5]) b.box(q, 3.55, 1, 0.3, 0.16, 0.2, Tex.Plain, '#fff2cf', { hold: 36, emis: 0.8 });
+          b.collide(0, 0, 4.6, 0.3, 8, 5000);
+          this.signAt.set(this.reg(b.st, 12), this.signs.billboard(p.x, y + 6, p.z, rot, BILLBOARDS[bi++ % BILLBOARDS.length]));
+        }
+      // Mailboxes near farm drives.
+      for (let i = 30; i < ss.length - 30; i += r.int(70, 160)) {
+        const p = at(i, road.half + 2.3);
+        if (!inTown(i) && clear(p, 1) && !ss[i].bridge) this.reg(Kit.mailbox(f, r, p.x, L.terrain(p.x, p.z), p.z, heading(i) + Math.PI / 2));
+      }
+    }
+    // Town limits.
+    for (const [x, z, rot] of [[-300, 9, -Math.PI / 2], [345, -9.5, Math.PI / 2]] as const) {
+      const y = L.terrain(x, z);
+      const b = new Builder(f, 'sign', x, y, z, rot, 2);
+      for (const q of [-1.2, 1.2]) b.box(q, 1.2, -0.08, 0.1, 2.8, 0.1, Tex.Corrugated, '#9ba09c', { hold: 42 });
+      b.collide(0, 0, 1.4, 0.15, 3, 80);
+      this.signAt.set(this.reg(b.st), this.signs.highway(x, y + 2.3, z, rot, ['Mulch', 'Population 1,204', 'and holding'], '#00664b', '#f4f4ee', 1.5));
+    }
+  }
+
+  private vegetation() {
+    const r = new Rng(31);
+    const L = this.land;
+    const plant = (x: number, z: number, kind: number, s: number) => {
+      if (!this.clearOfRoad(x, z, 6.5) || !this.free(x, z, 4)) return;
+      this.forest.plant(x, L.terrain(x, z) - 0.1, z, kind, s, r.range(0, 6.28));
+    };
+    // Cottonwoods follow the creek.
+    for (const v of L.roads.river)
+      for (let k = 0; k < 2; k++) {
+        const a = r.range(0, 6.28);
+        const d = v.w * 1.9 + r.range(3, 24);
+        const x = v.x + Math.cos(a) * d;
+        const z = v.z + Math.sin(a) * d;
+        if (L.roads.riverAt(x, z).dist > v.w * 1.7) plant(x, z, r.pick([1, 1, 0, 3]), r.range(0.7, 1.35));
+      }
+    // Shelterbelts between fields.
+    for (let i = 0; i < 95; i++) {
+      const x0 = r.range(-HALF + 100, HALF - 100);
+      const z0 = r.range(-HALF + 100, HALF - 100);
+      if (Math.max(Math.abs(x0), Math.abs(z0)) < 420) continue;
+      const along = r.chance(0.5);
+      const n = r.int(10, 26);
+      const kind = r.pick([2, 0, 1]);
+      for (let k = 0; k < n; k++) plant(x0 + (along ? k * 7.5 : r.range(-1.5, 1.5)), z0 + (along ? r.range(-1.5, 1.5) : k * 7.5), r.chance(0.85) ? kind : 3, r.range(0.65, 1.1));
+    }
+    for (let i = 0; i < 900; i++) plant(r.range(-HALF + 60, HALF - 60), r.range(-HALF + 60, HALF - 60), r.pick([0, 0, 2, 3]), r.range(0.6, 1.2));
+    // Loose groves near the highways, so the drive always has something to pass.
+    for (const road of L.roads.roads)
+      if (road.kind !== 'street')
+        for (const s of road.samples)
+          if (r.chance(0.055)) {
+            const side = r.chance(0.5) ? 1 : -1;
+            const off = r.range(16, 44);
+            plant(s.x - s.tz * off * side, s.z + s.tx * off * side, r.pick([0, 0, 1, 2, 3]), r.range(0.6, 1.15));
+          }
+    for (const t of this.forest.trees) this.treeHash.add(t.x, t.z, t);
+    // Bales in cut fields.
+    for (let x = -HALF + 80; x < HALF - 80; x += 27)
+      for (let z = -HALF + 80; z < HALF - 80; z += 31) {
+        if (hash2(x, z) > 0.42 || L.field(x, z) !== Field.Cut || !this.clearOfRoad(x, z, 14) || !this.free(x, z, 3)) continue;
+        if (Math.hypot(x, z) > 2700) continue;
+        this.reg(Kit.hayBale(this.field, x + hash2(z, x) * 9, L.terrain(x, z), z, hash2(x, z) * 9));
+      }
+  }
+
+  private span(a: Structure, b: Structure) {
+    const s: Span = { a, b, start: 0, n: 0, on: true };
+    this.spans.push(s);
+    for (const q of [a, b]) {
+      const l = this.spansOf.get(q);
+      if (l) l.push(s);
+      else this.spansOf.set(q, [s]);
+    }
+  }
+
+  private buildWires() {
+    const pos: number[] = [];
+    for (const s of this.spans) {
+      s.start = pos.length / 3;
+      const pa = s.a.parts[1];
+      const pb = s.b.parts[1];
+      for (const off of [-1.15, 0.4, 1.15]) {
+        const ea = _w.set(off, 0.28, 0).applyQuaternion(pa.quat).add(pa.pos).clone();
+        const eb = _d.set(off, 0.28, 0).applyQuaternion(pb.quat).add(pb.pos).clone();
+        for (let k = 0; k < 8; k++)
+          for (const t of [k / 8, (k + 1) / 8]) pos.push(ea.x + (eb.x - ea.x) * t, ea.y + (eb.y - ea.y) * t - 4 * 0.95 * t * (1 - t), ea.z + (eb.z - ea.z) * t);
+      }
+      s.n = pos.length / 3 - s.start;
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    const wm = new THREE.LineBasicMaterial({ color: '#17191a' });
+    wm.onBeforeCompile = (s) => {
+      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying float vD;').replace('#include <project_vertex>', '#include <project_vertex>\nvD = -mvPosition.z;');
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vD;').replace('#include <clipping_planes_fragment>', 'if (vD > 330.0) discard;');
+    };
+    this.wires = new THREE.LineSegments(g, wm);
+    this.wires.frustumCulled = false;
+  }
+
+  private cutWires(s: Structure) {
+    const attr = this.wires.geometry.getAttribute('position') as THREE.BufferAttribute;
+    let cut = false;
+    for (const sp of this.spansOf.get(s) ?? []) {
+      if (!sp.on) continue;
+      sp.on = false;
+      this.brokenSpans.push(sp);
+      const old = (attr.array as Float32Array).slice(sp.start * 3, (sp.start + sp.n) * 3);
+      this.wireBackup.set(sp, old);
+      for (let i = 0; i < sp.n; i++) attr.setXYZ(sp.start + i, 0, -500, 0);
+      cut = true;
+    }
+    if (cut) attr.needsUpdate = true;
+    return cut;
+  }
+  private wireBackup = new Map<Span, Float32Array>();
+
+  /** Puts everything back for a new run. */
+  restore() {
+    for (const s of this.structures) {
+      if (!s.touched) continue;
+      s.touched = false;
+      s.alive = s.parts.length;
+      for (const p of s.parts) if (!p.live) this.field.show(p);
+      for (const c of s.colliders) c.on = true;
+      const g = this.signAt.get(s);
+      if (g && !g.alive) this.signs.set(g, true);
+    }
+    for (const t of this.forest.trees) if (!t.alive) this.forest.set(t, true);
+    const attr = this.wires.geometry.getAttribute('position') as THREE.BufferAttribute;
+    for (const sp of this.brokenSpans) {
+      sp.on = true;
+      (attr.array as Float32Array).set(this.wireBackup.get(sp)!, sp.start * 3);
+    }
+    if (this.brokenSpans.length) attr.needsUpdate = true;
+    this.brokenSpans = [];
+    this.wireBackup.clear();
+    this.debris.clear();
+    this.destroyed = 0;
+  }
+
+  /** Smashes a light structure with the truck. */
+  smash(s: Structure, vel: THREE.Vector3) {
+    if (!s.alive) return;
+    s.touched = true;
+    for (const p of s.parts) {
+      if (!p.live) continue;
+      this.field.hide(p);
+      _d.copy(vel).multiplyScalar(0.55 + Math.random() * 0.5);
+      _d.y += 2.5 + Math.random() * 4;
+      this.debris.spawn(p, _d, 7);
+    }
+    s.alive = 0;
+    this.finish(s, 'car');
+  }
+
+  private finish(s: Structure, by: 'storm' | 'car') {
+    for (const c of s.colliders) c.on = false;
+    const g = this.signAt.get(s);
+    if (g?.alive) {
+      this.signs.set(g, false);
+      const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), g.rot);
+      windAt(g.x, g.y, g.z, _w).multiplyScalar(0.4);
+      this.debris.spawn({ prim: 'box', pos: new THREE.Vector3(g.x, g.y, g.z), quat: q, size: new THREE.Vector3(g.w, g.h, 0.05), color: new THREE.Color(g.w > 5 ? '#8a6a55' : '#8b8f8c'), tex: Tex.Corrugated, emis: 0, hold: 0, index: 0, live: false }, _w.clone(), 6);
+    }
+    if (s.kind === 'pole') this.cutWires(s);
+    this.destroyed++;
+    this.onBreak({ kind: s.kind, x: s.x, y: s.y, z: s.z, by });
+  }
+
+  /** Tears at everything within reach of the vortex. */
+  storm(dt: number) {
+    const R = U.uTR.value;
+    if (R.w < 0.3) return;
+    const p = U.uTPos.value;
+    const reach = R.x * 2.6 + 45;
+    this.near.query(p.x, p.z, reach, (s) => {
+      if (!s.alive) return;
+      const d = Math.hypot(s.x - p.x, s.z - p.z);
+      if (d > reach + s.r) return;
+      let n = 0;
+      for (const part of s.parts) {
+        if (!part.live) continue;
+        windAt(part.pos.x, part.pos.y, part.pos.z, _w);
+        const v = Math.hypot(_w.x, _w.z) + _w.y * 0.5;
+        const over = v - part.hold;
+        if (over <= 0 || Math.random() > over * 0.075 * dt * 4) continue;
+        if (++n > 9) break;
+        s.touched = true;
+        this.field.hide(part);
+        s.alive--;
+        this.debris.spawn(part, _d.copy(_w).multiplyScalar(0.3 + Math.random() * 0.25), 5);
+      }
+      if (n && s.alive < s.parts.length * 0.35 && s.colliders.some((c) => c.on)) this.finish(s, 'storm');
+    });
+    this.treeHash.query(p.x, p.z, reach, (t) => {
+      if (!t.alive) return;
+      windAt(t.x, t.y + 5, t.z, _w);
+      const v = Math.hypot(_w.x, _w.z);
+      if (v > 50 && Math.random() < (v - 50) * 0.05 * dt) {
+        this.forest.set(t, false);
+        this.debris.spawnTree(t);
+        this.onBreak({ kind: 'tree', x: t.x, y: t.y, z: t.z, by: 'storm' });
+      }
+    });
+    this.wakeT += dt;
+    if (this.wakeT > 0.5) {
+      this.wakeT = 0;
+      this.debris.wake();
+    }
+  }
+
+  /** Trees near a point, for collisions. */
+  treesNear(x: number, z: number, r: number, f: (t: Tree) => void) {
+    this.treeHash.query(x, z, r, (t) => t.alive && f(t));
+  }
+
+  update(dt: number, cam: THREE.Vector3, dir: THREE.Vector3, viewDist: number) {
+    this.storm(dt);
+    this.debris.update(dt);
+    this.terrain.update(cam);
+    this.grass.update(cam, dir);
+    this.field.cull(cam, viewDist);
+    this.forest.update(cam, viewDist);
+  }
+
+  /** Fast repositioning for a second camera in the same frame. */
+  focus(cam: THREE.Vector3, dir: THREE.Vector3) {
+    this.terrain.update(cam);
+    this.grass.update(cam, dir);
+  }
+
+  road(id: string): Road {
+    return this.land.roads.get(id);
+  }
+  clampToMap(v: THREE.Vector3) {
+    v.x = clamp(v.x, -HALF + 30, HALF - 30);
+    v.z = clamp(v.z, -HALF + 30, HALF - 30);
+  }
+}

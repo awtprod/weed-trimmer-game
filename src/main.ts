@@ -1,0 +1,269 @@
+import * as THREE from 'three';
+import './ui/style.css';
+import { Music, Sound } from './audio/engine';
+import { Voice } from './audio/voice';
+import { Input } from './core/input';
+import { load, Quality, store } from './core/save';
+import { FaceCam } from './game/facecam';
+import { ALL } from './game/missions';
+import { Game, Phase } from './game/game';
+import { View, ViewOpts } from './render/pipeline';
+import { Weather } from './storm/fx';
+import { Lighting, Mood } from './storm/moods';
+import { buildNoise3, U } from './storm/shared';
+import { Hud } from './ui/hud';
+import { Menu } from './ui/menu';
+import { World } from './world/world';
+
+interface Tier { grass: number; shadow: number; fx: number; dist: number; ratio: number; pipEvery: number; main: ViewOpts; pip: ViewOpts }
+const TIERS: Record<Quality, Tier> = {
+  low: { grass: 0.3, shadow: 1024, fx: 0.4, dist: 1100, ratio: 0.8, pipEvery: 3, main: { samples: 0, skySteps: 10, funnelSteps: 26, atmosScale: 0.4, bloomLevels: 4 }, pip: { samples: 0, skySteps: 6, funnelSteps: 14, atmosScale: 0.4, bloomLevels: 0 } },
+  medium: { grass: 0.6, shadow: 2048, fx: 0.7, dist: 1700, ratio: 1, pipEvery: 2, main: { samples: 2, skySteps: 14, funnelSteps: 36, atmosScale: 0.5, bloomLevels: 5 }, pip: { samples: 0, skySteps: 8, funnelSteps: 16, atmosScale: 0.4, bloomLevels: 0 } },
+  high: { grass: 1, shadow: 2048, fx: 1, dist: 2600, ratio: 1.25, pipEvery: 2, main: { samples: 4, skySteps: 20, funnelSteps: 48, atmosScale: 0.5, bloomLevels: 5 }, pip: { samples: 2, skySteps: 8, funnelSteps: 20, atmosScale: 0.5, bloomLevels: 0 } },
+  ultra: { grass: 1.5, shadow: 4096, fx: 1.4, dist: 3600, ratio: 2, pipEvery: 1, main: { samples: 4, skySteps: 30, funnelSteps: 76, atmosScale: 0.75, bloomLevels: 6 }, pip: { samples: 4, skySteps: 12, funnelSteps: 30, atmosScale: 0.5, bloomLevels: 0 } },
+};
+
+const $ = (id: string) => document.getElementById(id)!;
+const boot = async (msg: string, k: number) => {
+  $('boot-msg').textContent = msg;
+  $('boot-bar').style.width = `${k * 100}%`;
+  // Two frames, so the message is on screen before the main thread is busy.
+  await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+};
+
+async function main() {
+  const save = load();
+  const tier = TIERS[save.quality];
+  const canvas = $('view') as HTMLCanvasElement;
+  await boot('Checking the radar', 0.08);
+  let r: THREE.WebGLRenderer;
+  try {
+    r = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+  } catch {
+    $('boot-msg').textContent = 'This browser has no WebGL 2, which the game needs. Turn on hardware acceleration or try another browser.';
+    return;
+  }
+  canvas.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault();
+    $('boot-msg').textContent = 'The graphics driver dropped out. Reload the page to carry on. Progress is saved.';
+    $('boot').classList.remove('gone');
+  });
+  r.setClearColor(0x000000, 0);
+  r.shadowMap.enabled = true;
+  r.shadowMap.type = THREE.PCFShadowMap;
+  r.shadowMap.autoUpdate = false;
+  r.info.autoReset = false;
+  // Road signs and decals are painted with this face, so it has to be ready first.
+  await Promise.all(['500', '700', '800', '900'].map((w) => document.fonts.load(`${w} 40px "Overpass Variable"`))).catch(() => undefined);
+  buildNoise3();
+  await boot('Building Mulch County', 0.25);
+  const world = new World(r, tier.grass);
+  await boot('Starting the truck', 0.7);
+  const light = new Lighting(world.scene, tier.shadow);
+  const wx = new Weather(world, tier.fx);
+  const input = new Input(canvas);
+  const snd = new Sound();
+  snd.vol = save.vol;
+  const music = new Music(snd);
+  const voice = new Voice(snd);
+  const hud = new Hud($('hud'), input);
+  const face = new FaceCam();
+  const game = new Game(world, light, wx, snd, music, voice, input, hud, face, save);
+  const view = new View(r, { ...tier.main });
+  const pip = new View(r, tier.pip);
+  const cam2 = new View(r, { samples: 4, skySteps: 1, funnelSteps: 1, atmosScale: 0.1, bloomLevels: 0 });
+  let held: Phase = 'play';
+
+  const menu = new Menu($('menu'), {
+    save,
+    play(m) {
+      snd.start();
+      snd.suspend(false);
+      snd.applyVolumes();
+      voice.preload();
+      menu.close();
+      $('hud').hidden = false;
+      layout();
+      game.start(m);
+    },
+    resume() {
+      menu.close();
+      game.phase = held;
+      snd.suspend(false);
+    },
+    quit() {
+      $('hud').hidden = true;
+      snd.suspend(false);
+      game.title();
+      menu.title();
+    },
+    cashOut: () => game.cashOut(),
+    volumes: () => snd.applyVolumes(),
+    paint: () => game.applyUpgrades(),
+    click() {
+      snd.start();
+      snd.tick();
+    },
+    reload: () => location.reload(),
+  });
+  input.onAction = (a) => {
+    if (!menu.open) game.action(a);
+  };
+  game.onPause = () => {
+    held = game.phase;
+    game.phase = 'paused';
+    snd.suspend(true);
+    menu.pause(game.mission);
+  };
+  game.onEnd = (res) => {
+    store(save);
+    snd.hush();
+    music.playing = false;
+    game.phase = 'paused';
+    menu.result(res);
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && !menu.open) game.action('pause');
+  });
+
+  // Reflections come from a small sky dome per light mood.
+  const pm = new THREE.PMREMGenerator(r);
+  const envs = new Map<Mood, THREE.Texture>();
+  const env = (m: Mood) => {
+    let t = envs.get(m);
+    if (!t) {
+      const g = new THREE.SphereGeometry(50, 24, 16);
+      const c = new Float32Array(g.attributes.position.count * 3);
+      const hz = new THREE.Color(m.horizon), ze = new THREE.Color(m.zenith), gr = new THREE.Color(m.hemiGround), q = new THREE.Color();
+      for (let i = 0; i < g.attributes.position.count; i++) {
+        const y = g.attributes.position.getY(i) / 50;
+        if (y < 0) q.copy(hz).lerp(gr, Math.min(1, -y * 5));
+        else q.copy(hz).lerp(ze, Math.min(1, y * 1.8));
+        q.toArray(c, i * 3);
+      }
+      g.setAttribute('color', new THREE.BufferAttribute(c, 3));
+      const s = new THREE.Scene();
+      s.add(new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })));
+      t = pm.fromScene(s).texture;
+      envs.set(m, t);
+      g.dispose();
+    }
+    return t;
+  };
+
+  let scale = 1;
+  let cap = 1;
+  let rPip = { x: 0, y: 0, w: 1, h: 1 };
+  let rFace = { x: 0, y: 0, w: 1, h: 1 };
+  const layout = () => {
+    const w = innerWidth, h = innerHeight;
+    const pr = Math.min(devicePixelRatio, tier.ratio);
+    r.setPixelRatio(pr);
+    r.setSize(w, h, false);
+    view.resize(w * pr * scale, h * pr * scale);
+    const p = hud.pip.getBoundingClientRect();
+    const f = hud.face.getBoundingClientRect();
+    if (p.width) {
+      rPip = { x: p.x, y: p.y, w: p.width, h: p.height };
+      pip.resize(p.width * Math.min(pr, 1.25), p.height * Math.min(pr, 1.25));
+    }
+    if (f.width) {
+      rFace = { x: f.x, y: f.y, w: f.width, h: f.height };
+      cam2.resize(f.width * Math.min(pr, 1.25), f.height * Math.min(pr, 1.25));
+    }
+    game.cam.aspect = w / h;
+    game.pipCam.aspect = rPip.w / rPip.h;
+    game.pipCam.updateProjectionMatrix();
+  };
+  addEventListener('resize', layout);
+
+  game.title();
+  layout();
+  await boot('Warming up his voice', 0.85);
+
+  let frame = 0;
+  const dir = new THREE.Vector3();
+  const look2 = () => ({ ...light.mood.look, bloom: 0 });
+  const draw = (dt: number) => {
+    const m = light.mood;
+    world.scene.environment = env(m);
+    world.scene.environmentIntensity = m.look.night ? 0.5 : 0.38;
+    game.cam.updateProjectionMatrix();
+    game.cam.updateMatrixWorld(true);
+    game.cam.getWorldDirection(dir);
+    world.update(dt, game.cam.position, dir, tier.dist);
+    r.info.reset();
+    r.shadowMap.needsUpdate = true;
+    view.render(world.scene, wx.scene, game.cam);
+    const u = view.pFinal.u;
+    const on = game.phase !== 'title';
+    u.uBlur.value = on ? game.speedBlur : 0;
+    u.uShake.value = game.trauma;
+    u.uLens.value = on ? Math.min(1, wx.rainAmount * 1.3) * (game.mode === 'cab' ? 1 : 0.6) : 0;
+    u.uCrack.value = game.mode === 'cab' ? game.crack : 0;
+    view.present(m.look, null);
+    if (!$('hud').hidden) {
+      if (frame % tier.pipEvery === 0) {
+        game.pipCam.updateMatrixWorld(true);
+        game.pipCam.getWorldDirection(dir);
+        world.focus(game.pipCam.position, dir);
+        pip.render(world.scene, null, game.pipCam);
+      }
+      pip.pFinal.u.uMirror.value = game.pipMirror ? 1 : 0;
+      pip.present(look2(), rPip);
+      if (frame % 2) face.render(cam2);
+      cam2.present({ ...look2(), exposure: 1.05, tint: [1, 1, 1], night: m.look.night * 0.4 }, rFace);
+    }
+    frame++;
+  };
+
+  // Compile everything while the boot sign is still up.
+  $('hud').hidden = false;
+  layout();
+  game.update(1 / 60);
+  for (let i = 0; i < 3; i++) draw(1 / 60);
+  $('hud').hidden = true;
+  await boot('Ready', 1);
+  $('boot').classList.add('gone');
+  menu.title();
+
+  let last = performance.now();
+  let sum = 0, cnt = 0, calm = 0;
+  const manual = import.meta.env.DEV && new URLSearchParams(location.search).has('manual');
+  const tick = (now: number) => {
+    if (!manual) requestAnimationFrame(tick);
+    const raw = (now - last) / 1000;
+    last = now;
+    const dt = Math.min(0.05, raw);
+    menu.poll();
+    game.update(dt);
+    U.uTime.value += game.phase === 'paused' ? 0 : dt;
+    draw(game.phase === 'paused' ? 0 : dt);
+    // Trade resolution for frame rate, and win it back slowly.
+    if (raw < 0.25) {
+      sum += raw;
+      if (++cnt === 40) {
+        const ms = (sum / cnt) * 1000;
+        if (ms > 21 && scale > 0.5) {
+          if (calm < 0) cap = Math.max(0.5, scale * 0.96);
+          scale = Math.max(0.5, scale * (ms > 30 ? 0.8 : 0.9));
+          calm = 0;
+          layout();
+        } else if (ms < 17.6 && ++calm > 8 && scale < cap) {
+          scale = Math.min(cap, scale * 1.08);
+          calm = -3;
+          layout();
+        }
+        sum = cnt = 0;
+      }
+    }
+  };
+  if (import.meta.env.DEV) Object.assign(window, { bu: { missions: ALL, game, world, wx, view, r, menu, save, draw, tick, U, input, snd, voice, light, THREE, get scale() { return scale; }, set scale(v: number) { scale = cap = v; layout(); } } });
+  document.title = 'Back up!';
+  if (!manual) requestAnimationFrame(tick);
+}
+main().catch((e) => {
+  console.error(e);
+  $('boot').classList.remove('gone');
+  $('boot-msg').textContent = 'The game failed to start. Reload the page. If it happens again, try another browser.';
+});

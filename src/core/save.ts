@@ -1,0 +1,51 @@
+export type Quality = 'low' | 'medium' | 'high' | 'ultra';
+export type Upgrade = 'gear' | 'engine' | 'tyres' | 'armor' | 'scream';
+export interface Save {
+  v: 1;
+  cash: number;
+  best: Record<string, { score: number; medal: number }>;
+  up: Record<Upgrade, number>;
+  paint: string;
+  owned: string[];
+  quality: Quality;
+  vol: { master: number; sfx: number; music: number; voice: number };
+  shake: boolean;
+  steerByScreen: boolean;
+  seenHelp: boolean;
+}
+const KEY = 'back-up-save';
+const fresh = (): Save => ({
+  v: 1, cash: 0, best: {}, up: { gear: 0, engine: 0, tyres: 0, armor: 0, scream: 0 }, paint: 'gunmetal', owned: ['gunmetal'], quality: 'high',
+  vol: { master: 0.9, sfx: 0.85, music: 0.5, voice: 1 }, shake: true, steerByScreen: true, seenHelp: false,
+});
+const num = (v: unknown, a: number, b: number, d: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(b, Math.max(a, v)) : d);
+
+/** Reads the save, dropping anything malformed instead of trusting it. */
+export function load(): Save {
+  const s = fresh();
+  try {
+    const raw = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Partial<Save> | null;
+    if (!raw || typeof raw !== 'object' || raw.v !== 1) return s;
+    s.cash = num(raw.cash, 0, 1e9, 0);
+    for (const k of Object.keys(s.up) as Upgrade[]) s.up[k] = Math.round(num(raw.up?.[k], 0, 4, 0));
+    for (const k of Object.keys(s.vol) as (keyof Save['vol'])[]) s.vol[k] = num(raw.vol?.[k], 0, 1, s.vol[k]);
+    if (raw.best && typeof raw.best === 'object')
+      for (const [k, b] of Object.entries(raw.best)) s.best[k] = { score: num(b?.score, 0, 1e9, 0), medal: Math.round(num(b?.medal, 0, 3, 0)) };
+    if (Array.isArray(raw.owned)) s.owned = [...new Set(['gunmetal', ...raw.owned.filter((o) => typeof o === 'string')])];
+    if (typeof raw.paint === 'string' && s.owned.includes(raw.paint)) s.paint = raw.paint;
+    if (['low', 'medium', 'high', 'ultra'].includes(raw.quality as string)) s.quality = raw.quality as Quality;
+    s.shake = raw.shake !== false;
+    s.steerByScreen = raw.steerByScreen !== false;
+    s.seenHelp = raw.seenHelp === true;
+  } catch {
+    // Private browsing or a corrupt save: play with a fresh one.
+  }
+  return s;
+}
+export function store(s: Save) {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(s));
+  } catch {
+    // Storage unavailable; progress lasts for this visit only.
+  }
+}

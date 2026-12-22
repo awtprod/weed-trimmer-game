@@ -1,0 +1,333 @@
+import * as THREE from 'three';
+import { U } from '../storm/shared';
+import { ATMOS_FRAG, GLSL_HAZE } from '../storm/atmos.glsl';
+
+const VERT = /* glsl */ `out vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
+
+const COMP = /* glsl */ `
+precision highp float;
+in vec2 vUv; out vec4 outColor;
+uniform sampler2D uScene; uniform sampler2D uDepth; uniform sampler2D uAtmos;
+uniform vec2 uAtmosSize; uniform mat4 uInvViewProj; uniform vec3 uCam; uniform float uFar; uniform float uNear;
+${GLSL_HAZE}
+float lin(float d){ return uNear * uFar / (uFar - d * (uFar - uNear)); }
+void main(){
+  float d = texture(uDepth, vUv).r;
+  // Resolved MSAA alpha is coverage, so thin wires and leaf edges blend into the sky behind them.
+  vec4 sc = texture(uScene, vUv); float cov = clamp(sc.a, 0.0, 1.0); vec3 c = sc.rgb / max(cov, 0.02);
+  // Depth-aware upsample so posts and trees keep crisp edges against the funnel.
+  vec2 px = 1.0 / uAtmosSize;
+  vec2 b = (floor(vUv * uAtmosSize - 0.5) + 0.5) * px;
+  vec2 f = fract(vUv * uAtmosSize - 0.5);
+  float ld = lin(d);
+  vec4 sum = vec4(0.0); float w = 0.0;
+  for (int i = 0; i < 4; i++){
+    vec2 o = vec2(float(i & 1), float(i >> 1));
+    vec2 uv = b + o * px;
+    float sd = lin(texture(uDepth, uv).r);
+    float bw = mix(1.0 - f.x, f.x, o.x) * mix(1.0 - f.y, f.y, o.y);
+    float k = (bw + 1e-3) / (1e-3 + abs(sd - ld) / ld);
+    sum += texture(uAtmos, uv) * k; w += k;
+  }
+  vec4 at = sum / w;
+  vec3 sky = at.rgb;
+  if (cov < 0.995 || d >= 1.0){
+    // Wide tent filter hides the ray-march dither in open sky.
+    vec4 q = vec4(0.0); float qw = 0.0;
+    for (int x = -2; x <= 2; x++) for (int y = -2; y <= 2; y++){
+      vec2 uv = vUv + vec2(x, y) * px;
+      float k = (3.0 - abs(float(x))) * (3.0 - abs(float(y))) * step(0.99999, texture(uDepth, uv).r);
+      q += texture(uAtmos, uv) * k; qw += k;
+    }
+    if (qw > 0.0) sky = (q / qw).rgb;
+  }
+  if (d < 1.0){
+    vec4 p = uInvViewProj * vec4(vUv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
+    vec3 v = p.xyz / p.w - uCam;
+    float t = length(v);
+    vec3 rd = v / t;
+    float fog = 1.0 - exp(-pow(t * uFog * (1.0 + uRain * 1.4), 1.25));
+    c = mix(c, haze(vec3(rd.x, 0.02, rd.z)), clamp(fog, 0.0, 1.0));
+    c = c * at.a + at.rgb;
+  }
+  c = mix(sky, c, cov);
+  outColor = vec4(c, 1.0);
+}`;
+
+const DOWN = /* glsl */ `
+precision highp float; in vec2 vUv; out vec4 outColor; uniform sampler2D uTex; uniform vec2 uPx; uniform float uFirst;
+void main(){
+  vec3 s = texture(uTex, vUv).rgb * 4.0;
+  s += texture(uTex, vUv + uPx * vec2(-1.0, -1.0)).rgb + texture(uTex, vUv + uPx * vec2(1.0, -1.0)).rgb;
+  s += texture(uTex, vUv + uPx * vec2(-1.0, 1.0)).rgb + texture(uTex, vUv + uPx * vec2(1.0, 1.0)).rgb;
+  s /= 8.0;
+  if (uFirst > 0.5){ s = min(s, vec3(12.0)); float l = max(s.r, max(s.g, s.b)); s *= smoothstep(0.9, 2.2, l); }
+  outColor = vec4(s, 1.0);
+}`;
+const UP = /* glsl */ `
+precision highp float; in vec2 vUv; out vec4 outColor; uniform sampler2D uTex; uniform vec2 uPx;
+void main(){
+  vec3 s = vec3(0.0);
+  for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++){
+    float w = (2.0 - abs(float(x))) * (2.0 - abs(float(y)));
+    s += texture(uTex, vUv + uPx * vec2(x, y)).rgb * w;
+  }
+  outColor = vec4(s / 16.0, 1.0);
+}`;
+
+const FINAL = /* glsl */ `
+precision highp float; in vec2 vUv; out vec4 outColor;
+uniform sampler2D uTex; uniform sampler2D uBloom; uniform float uBloomAmt; uniform float uTime2; uniform float uExposure;
+uniform float uBlur; uniform float uLens; uniform float uShake; uniform float uSat; uniform vec3 uTint; uniform float uNight; uniform float uAspect; uniform float uCrack; uniform vec2 uCrackAt; uniform float uMirror;
+float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+vec2 h22(vec2 p){ return fract(sin(vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)))) * 43758.5453); }
+vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
+// Raindrops sitting and sliding on the lens.
+vec3 drops(vec2 uv, float t){
+  vec2 off = vec2(0.0); float m = 0.0;
+  for (int L = 0; L < 2; L++){
+    float sc = L == 0 ? 9.0 : 17.0;
+    vec2 g = uv * vec2(uAspect, 1.0) * sc;
+    float col = floor(g.x);
+    float slide = h(vec2(col, float(L))) > 0.72 ? t * (0.6 + h(vec2(col, 3.0))) : 0.0;
+    g.y += slide;
+    vec2 id = floor(g); vec2 f = fract(g) - 0.5;
+    vec2 r = h22(id + float(L) * 17.0);
+    float life = fract(r.x * 7.0 + t * (0.05 + r.y * 0.1));
+    float on = step(r.y, 0.45) * smoothstep(0.0, 0.05, life) * smoothstep(1.0, 0.6, life);
+    vec2 d = f - (r - 0.5) * 0.6;
+    float rad = 0.10 + r.x * 0.16;
+    float k = smoothstep(rad, rad * 0.55, length(d)) * on;
+    off += d * k * 1.1 / sc * 3.0; m = max(m, k);
+  }
+  return vec3(off, m);
+}
+float cracks(vec2 uv){
+  vec2 p = (uv - uCrackAt) * vec2(uAspect, 1.0);
+  float r = length(p); float a = atan(p.y, p.x);
+  float k = 0.0;
+  for (int i = 0; i < 9; i++){
+    float a0 = float(i) * 0.698 + h(vec2(float(i), 1.0)) * 0.5;
+    float w = a0 + sin(r * 21.0 + float(i) * 3.0) * 0.05 + sin(r * 63.0 + float(i)) * 0.015;
+    float da = abs(mod(a - w + 3.14159, 6.28318) - 3.14159) * r;
+    k = max(k, smoothstep(0.0035, 0.0, da) * step(r, (0.15 + h(vec2(float(i), 2.0)) * 0.7) * uCrack));
+  }
+  float ring = abs(r - 0.055 - 0.02 * sin(a * 7.0)); k = max(k, smoothstep(0.0025, 0.0, ring) * step(0.35, uCrack) * step(0.3, h(vec2(floor(a * 4.0), 5.0))));
+  return k * step(0.01, uCrack);
+}
+void main(){
+  vec2 uv = vUv; if (uMirror > 0.5) uv.x = 1.0 - uv.x; vec2 c = uv - 0.5;
+  float drop = 0.0;
+  if (uLens > 0.01){ vec3 d = drops(uv, uTime2); uv -= d.xy * uLens; drop = d.z * uLens; }
+  float ck = cracks(vUv);
+  uv += ck * 0.012;
+  vec3 col;
+  float ca = 0.0012 + uShake * 0.004;
+  vec2 dir = c * dot(c, c);
+  if (uBlur > 0.004){
+    col = vec3(0.0); float w = 0.0;
+    float jit = h(gl_FragCoord.xy + fract(uTime2) * 61.0);
+    for (int i = 0; i < 8; i++){
+      float k = (float(i) + jit) / 8.0;
+      vec2 u = uv - c * k * uBlur * smoothstep(0.05, 0.6, length(c));
+      col += texture(uTex, u).rgb; w += 1.0;
+    }
+    col /= w;
+  } else {
+    col = vec3(texture(uTex, uv + dir * ca * 6.0).r, texture(uTex, uv).g, texture(uTex, uv - dir * ca * 6.0).b);
+  }
+  col += texture(uBloom, uv).rgb * uBloomAmt;
+  col *= uExposure;
+  col *= 1.0 + drop * 0.18;
+  col = mix(col, vec3(0.75), ck * 0.65);
+  float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+  col = mix(vec3(lum), col, uSat) * uTint;
+  col = aces(col);
+  col = pow(col, vec3(1.0 / 2.2));
+  col = mix(col, col * col * (3.0 - 2.0 * col), 0.28);
+  col *= 1.0 - 0.55 * pow(length(c * vec2(1.0, 0.86)) * 1.25, 3.2);
+  col += (h(gl_FragCoord.xy + fract(uTime2 * 7.13) * 911.0) - 0.5) * (0.022 + uNight * 0.05);
+  outColor = vec4(col, 1.0);
+}`;
+
+const tri = new THREE.BufferGeometry();
+tri.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
+tri.setAttribute('uv', new THREE.BufferAttribute(new Float32Array([0, 0, 2, 0, 0, 2]), 2));
+
+type Uni = Record<string, THREE.IUniform>;
+class Pass {
+  private mesh: THREE.Mesh;
+  private scene = new THREE.Scene();
+  private cam = new THREE.Camera();
+  readonly mat: THREE.ShaderMaterial;
+  constructor(frag: string, readonly u: Uni) {
+    this.mat = new THREE.ShaderMaterial({
+      vertexShader: VERT, fragmentShader: frag, uniforms: u, glslVersion: THREE.GLSL3, depthTest: false, depthWrite: false, blending: THREE.NoBlending,
+    });
+    this.mesh = new THREE.Mesh(tri, this.mat);
+    this.mesh.frustumCulled = false;
+    this.scene.add(this.mesh);
+  }
+  draw(r: THREE.WebGLRenderer, t: THREE.WebGLRenderTarget | null) {
+    r.setRenderTarget(t);
+    r.render(this.scene, this.cam);
+  }
+}
+
+export interface Look { exposure: number; saturation: number; tint: [number, number, number]; night: number; bloom: number }
+export interface ViewOpts { samples: number; skySteps: number; funnelSteps: number; atmosScale: number; bloomLevels: number }
+
+const haze = () => ({
+  uSunDir: U.uSunDir, uSunCol: U.uSunCol, uHorizon: U.uHorizon, uZenith: U.uZenith, uCloudDark: U.uCloudDark, uCloudLight: U.uCloudLight,
+  uFlash: U.uFlash, uFlashDir: U.uFlashDir, uCover: U.uCover, uStormR: U.uStormR, uFog: U.uFog, uRain: U.uRain, uRainDir: U.uRainDir,
+});
+
+/** Depth is shared with the soft-particle materials drawn after the atmosphere. */
+export const FX = { uDepthTex: { value: null as THREE.Texture | null }, uRes: { value: new THREE.Vector2(1, 1) } };
+
+/** One camera's full chain: opaque scene, volumetric sky and funnel at reduced size, fog, effects, bloom. */
+export class View {
+  private scene!: THREE.WebGLRenderTarget;
+  private atmos!: THREE.WebGLRenderTarget;
+  comp!: THREE.WebGLRenderTarget;
+  private mips: THREE.WebGLRenderTarget[] = [];
+  private ups: THREE.WebGLRenderTarget[] = [];
+  private pAtmos: Pass;
+  private pComp: Pass;
+  private pDown = new Pass(DOWN, { uTex: { value: null }, uPx: { value: new THREE.Vector2() }, uFirst: { value: 0 } });
+  private pUp = new Pass(UP, { uTex: { value: null }, uPx: { value: new THREE.Vector2() } });
+  readonly pFinal: Pass;
+  private inv = new THREE.Matrix4();
+  private pos = new THREE.Vector3();
+  private frame = 0;
+  w = 0;
+  h = 0;
+
+  constructor(private r: THREE.WebGLRenderer, public opts: ViewOpts) {
+    this.pAtmos = new Pass(ATMOS_FRAG, {
+      ...haze(), uTime: U.uTime, uNoise3: U.uNoise3, uTPos: U.uTPos, uTTop: U.uTTop, uTR: U.uTR, uTShape: U.uTShape, uTRot: U.uTRot, uWind: U.uWind, uDust: U.uDust,
+      uDepth: { value: null }, uInvViewProj: { value: this.inv }, uCam: { value: this.pos }, uFrame: { value: 0 }, uSkySteps: { value: 16 }, uFunnelSteps: { value: 40 },
+    });
+    this.pComp = new Pass(COMP, {
+      ...haze(), uScene: { value: null }, uDepth: { value: null }, uAtmos: { value: null }, uAtmosSize: { value: new THREE.Vector2() },
+      uInvViewProj: { value: this.inv }, uCam: { value: this.pos }, uFar: { value: 1 }, uNear: { value: 1 },
+    });
+    this.pFinal = new Pass(FINAL, {
+      uTex: { value: null }, uBloom: { value: null }, uBloomAmt: { value: 0.5 }, uTime2: { value: 0 }, uExposure: { value: 1 }, uBlur: { value: 0 }, uLens: { value: 0 },
+      uShake: { value: 0 }, uSat: { value: 1 }, uTint: { value: new THREE.Vector3(1, 1, 1) }, uNight: { value: 0 }, uAspect: { value: 1.7 }, uMirror: { value: 0 }, uCrack: { value: 0 }, uCrackAt: { value: new THREE.Vector2(0.3, 0.6) },
+    });
+  }
+
+  resize(w: number, h: number) {
+    w = Math.max(16, Math.round(w));
+    h = Math.max(16, Math.round(h));
+    if (w === this.w && h === this.h) return;
+    this.dispose();
+    this.w = w;
+    this.h = h;
+    const depthTexture = new THREE.DepthTexture(w, h, THREE.UnsignedIntType);
+    this.scene = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: this.opts.samples, depthTexture });
+    const lin = { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter } as const;
+    this.atmos = new THREE.WebGLRenderTarget(Math.ceil(w * this.opts.atmosScale), Math.ceil(h * this.opts.atmosScale), lin);
+    this.comp = new THREE.WebGLRenderTarget(w, h, lin);
+    for (let i = 0; i < this.opts.bloomLevels; i++) {
+      const s = 2 << i;
+      this.mips.push(new THREE.WebGLRenderTarget(Math.max(2, Math.ceil(w / s)), Math.max(2, Math.ceil(h / s)), lin));
+      this.ups.push(new THREE.WebGLRenderTarget(Math.max(2, Math.ceil(w / s)), Math.max(2, Math.ceil(h / s)), lin));
+    }
+  }
+
+  dispose() {
+    if (!this.w) return;
+    this.scene.depthTexture?.dispose();
+    this.scene.dispose();
+    this.atmos.dispose();
+    this.comp.dispose();
+    for (const t of [...this.mips, ...this.ups]) t.dispose();
+    this.mips = [];
+    this.ups = [];
+    this.w = this.h = 0;
+  }
+
+  /** Renders into `comp` in linear HDR. */
+  render(scene: THREE.Scene, fx: THREE.Scene | null, cam: THREE.PerspectiveCamera) {
+    const r = this.r;
+    r.autoClear = false;
+    r.setRenderTarget(this.scene);
+    r.clear(true, true, false);
+    r.render(scene, cam);
+    this.inv.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse).invert();
+    this.pos.setFromMatrixPosition(cam.matrixWorld);
+    const a = this.pAtmos.u;
+    a.uDepth.value = this.scene.depthTexture;
+    a.uFrame.value = this.frame++;
+    a.uSkySteps.value = this.opts.skySteps;
+    a.uFunnelSteps.value = this.opts.funnelSteps;
+    this.pAtmos.draw(r, this.atmos);
+    const c = this.pComp.u;
+    c.uScene.value = this.scene.texture;
+    c.uDepth.value = this.scene.depthTexture;
+    c.uAtmos.value = this.atmos.texture;
+    c.uAtmosSize.value.set(this.atmos.width, this.atmos.height);
+    c.uFar.value = cam.far;
+    c.uNear.value = cam.near;
+    this.pComp.draw(r, this.comp);
+    if (fx) {
+      FX.uDepthTex.value = this.scene.depthTexture;
+      FX.uRes.value.set(this.w, this.h);
+      r.setRenderTarget(this.comp);
+      r.render(fx, cam);
+    }
+    if (this.mips.length) {
+      let src = this.comp;
+      for (let i = 0; i < this.mips.length; i++) {
+        const u = this.pDown.u;
+        u.uTex.value = src.texture;
+        u.uPx.value.set(1 / src.width, 1 / src.height);
+        u.uFirst.value = i === 0 ? 1 : 0;
+        this.pDown.draw(r, this.mips[i]);
+        src = this.mips[i];
+      }
+      for (let i = this.mips.length - 2; i >= 0; i--) {
+        const from = i === this.mips.length - 2 ? this.mips[i + 1] : this.ups[i + 1];
+        this.pUp.u.uTex.value = from.texture;
+        this.pUp.u.uPx.value.set(1 / from.width, 1 / from.height);
+        this.pUp.mat.blending = THREE.NoBlending;
+        this.pUp.draw(r, this.ups[i]);
+        // Add this level's own detail back in.
+        this.pUp.u.uTex.value = this.mips[i].texture;
+        this.pUp.u.uPx.value.set(0, 0);
+        this.pUp.mat.blending = THREE.AdditiveBlending;
+        this.pUp.draw(r, this.ups[i]);
+      }
+    }
+  }
+
+  /** Tone-maps `comp` into a rectangle of the canvas (CSS pixels, origin top-left) or a target. */
+  present(look: Look, rect: { x: number; y: number; w: number; h: number } | null, target: THREE.WebGLRenderTarget | null = null) {
+    const r = this.r;
+    const u = this.pFinal.u;
+    u.uTex.value = this.comp.texture;
+    u.uBloom.value = this.ups[0]?.texture ?? this.comp.texture;
+    u.uBloomAmt.value = this.ups.length > 1 ? look.bloom : 0;
+    u.uTime2.value = U.uTime.value % 100;
+    u.uExposure.value = look.exposure;
+    u.uSat.value = look.saturation;
+    u.uTint.value.set(...look.tint);
+    u.uNight.value = look.night;
+    u.uAspect.value = this.w / this.h;
+    r.setRenderTarget(target);
+    if (rect) {
+      const H = r.domElement.clientHeight || r.domElement.height;
+      r.setViewport(rect.x, H - rect.y - rect.h, rect.w, rect.h);
+      r.setScissor(rect.x, H - rect.y - rect.h, rect.w, rect.h);
+      r.setScissorTest(true);
+    }
+    this.pFinal.draw(r, target);
+    if (rect) {
+      r.setScissorTest(false);
+      const s = r.getSize(new THREE.Vector2());
+      r.setViewport(0, 0, s.x, s.y);
+    }
+  }
+}

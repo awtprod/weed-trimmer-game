@@ -1,0 +1,462 @@
+import { Rng } from '../core/math';
+import { Builder, PartField, Structure } from './parts';
+import { Tex } from './textures';
+
+const TRIM = '#e8e4d8';
+const HOUSE = ['#e9e3d2', '#c9d3cf', '#d8c9a8', '#a9b7b5', '#e6d9c0', '#b9a58a', '#8fa3a6', '#d9b7a0', '#cfd6c0', '#f0ece0'];
+const ROOF = ['#4b4540', '#5b4a3f', '#3e4347', '#6a5548', '#51504a'];
+const BRICK = ['#a8705a', '#8f5d4d', '#b58a6c', '#86594b', '#c2a283', '#a57a64'];
+const AWN = ['#8b2f2a', '#2f5d50', '#28486b', '#b98a2b', '#59385c'];
+
+function win(b: Builder, x: number, y: number, z: number, w: number, h: number, ax: 'x' | 'z', lit: boolean) {
+  const e = { emis: lit ? 1 : 0, hold: 34 };
+  const t = 0.1;
+  if (ax === 'z') {
+    b.box(x, y, z, w, h, 0.07, Tex.Window, '#ffffff', e);
+    b.box(x, y - h / 2 - 0.05, z, w + 0.24, t, 0.2, Tex.Plain, TRIM);
+    b.box(x, y + h / 2 + 0.06, z, w + 0.24, 0.13, 0.15, Tex.Plain, TRIM);
+  } else {
+    b.box(x, y, z, 0.07, h, w, Tex.Window, '#ffffff', e);
+    b.box(x, y - h / 2 - 0.05, z, 0.2, t, w + 0.24, Tex.Plain, TRIM);
+    b.box(x, y + h / 2 + 0.06, z, 0.15, 0.13, w + 0.24, Tex.Plain, TRIM);
+  }
+}
+
+/** Wall split into panels, so the storm can peel it one sheet at a time. */
+function wall(b: Builder, x0: number, z0: number, x1: number, z1: number, y0: number, h: number, tex: Tex, col: string, panel = 2.6) {
+  const L = Math.hypot(x1 - x0, z1 - z0);
+  const n = Math.max(1, Math.round(L / panel));
+  const alongX = Math.abs(x1 - x0) > Math.abs(z1 - z0);
+  for (let i = 0; i < n; i++) {
+    const t = (i + 0.5) / n;
+    const x = x0 + (x1 - x0) * t;
+    const z = z0 + (z1 - z0) * t;
+    if (alongX) b.box(x, y0 + h / 2, z, L / n, h, 0.18, tex, col);
+    else b.box(x, y0 + h / 2, z, 0.18, h, L / n, tex, col);
+  }
+}
+
+function gable(b: Builder, x: number, y: number, z: number, w: number, d: number, rise: number, roof: string, wallTex: Tex, wallCol: string, tex = Tex.Shingle, over = 0.45) {
+  const a = Math.atan2(rise, w / 2);
+  const L = Math.hypot(w / 2, rise) + over;
+  const n = Math.max(2, Math.round(d / 2.6));
+  for (const s of [-1, 1])
+    for (let i = 0; i < n; i++)
+      b.box(x + s * (w / 4 + (over * Math.cos(a)) / 2), y + rise / 2 - (over * Math.sin(a)) / 2 + 0.08, z - (d + over * 2) / 2 + ((i + 0.5) / n) * (d + over * 2), L, 0.12, (d + over * 2) / n, tex, roof, { rz: -s * a, hold: 36 });
+  b.add('prism', x, y + rise / 2, z, w - 0.05, rise, d, wallTex, wallCol, { hold: 44 });
+  b.box(x, y + rise + 0.1, z, 0.3, 0.1, d + over * 2, Tex.Plain, roof, { hold: 34 });
+}
+
+export function farmhouse(f: PartField, r: Rng, x: number, y: number, z: number, rot: number): Structure {
+  const b = new Builder(f, 'house', x, y, z, rot, 11);
+  const col = r.pick(HOUSE);
+  const roof = r.pick(ROOF);
+  const two = r.chance(0.55);
+  const w = r.range(8.5, 11);
+  const d = r.range(7.5, 9.5);
+  const h = two ? 5.7 : 3;
+  b.box(0, 0.2, 0, w + 0.3, 0.7, d + 0.3, Tex.Concrete, '#9b968c', { hold: 200 });
+  for (let k = 0; k < (two ? 2 : 1); k++) {
+    const y0 = 0.5 + k * 2.85;
+    wall(b, -w / 2, -d / 2, w / 2, -d / 2, y0, 2.85, Tex.Clapboard, col);
+    wall(b, -w / 2, d / 2, w / 2, d / 2, y0, 2.85, Tex.Clapboard, col);
+    wall(b, -w / 2, -d / 2, -w / 2, d / 2, y0, 2.85, Tex.Clapboard, col);
+    wall(b, w / 2, -d / 2, w / 2, d / 2, y0, 2.85, Tex.Clapboard, col);
+    for (const s of [-1, 1]) {
+      for (const wx of [-w * 0.32, w * 0.32]) win(b, wx, y0 + 1.6, s * (d / 2 + 0.11), 1.1, 1.5, 'z', r.chance(0.6));
+      for (const wz of [-d * 0.25, d * 0.25]) win(b, s * (w / 2 + 0.11), y0 + 1.6, wz, 1.05, 1.5, 'x', r.chance(0.5));
+    }
+    if (k) win(b, 0, y0 + 1.6, d / 2 + 0.11, 1.1, 1.5, 'z', true);
+  }
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) b.box(sx * w / 2, 0.5 + h / 2, sz * d / 2, 0.26, h, 0.26, Tex.Plain, TRIM);
+  gable(b, 0, 0.5 + h, 0, w, d, r.range(2.2, 3.1), roof, Tex.Clapboard, col);
+  // Porch
+  b.box(0, 0.35, d / 2 + 1.2, w * 0.8, 0.25, 2.3, Tex.BarnWood, '#9a8a76', { hold: 60 });
+  b.box(0, 3.25, d / 2 + 1.25, w * 0.86, 0.12, 2.7, Tex.Shingle, roof, { rx: 0.13, hold: 32 });
+  for (let i = 0; i < 4; i++) b.box(-w * 0.37 + (i * w * 0.74) / 3, 1.8, d / 2 + 2.2, 0.15, 2.8, 0.15, Tex.Plain, TRIM);
+  b.box(-w * 0.22, 0.95, d / 2 + 2.2, w * 0.3, 0.08, 0.08, Tex.Plain, TRIM);
+  b.box(w * 0.22, 0.95, d / 2 + 2.2, w * 0.3, 0.08, 0.08, Tex.Plain, TRIM);
+  b.box(0, 1.6, d / 2 + 0.12, 1, 2.2, 0.09, Tex.Door, r.pick(AWN), { hold: 40 });
+  b.box(0, 0.12, d / 2 + 2.6, 1.6, 0.3, 0.6, Tex.Concrete, '#aaa69c', { hold: 200 });
+  b.box(w * 0.28, 0.5 + h + 2.2, -d * 0.2, 0.75, 2.6, 0.75, Tex.Brick, '#96523f', { hold: 48 });
+  b.box(-w / 2 - 0.6, 0.55, -d * 0.2, 0.9, 0.9, 0.9, Tex.Corrugated, '#c8cac6');
+  b.collide(0, 0, w / 2, d / 2, h + 3, 1e6);
+  return b.st;
+}
+
+export function ranch(f: PartField, r: Rng, x: number, y: number, z: number, rot: number): Structure {
+  const b = new Builder(f, 'house', x, y, z, rot, 12);
+  const col = r.pick(HOUSE);
+  const roof = r.pick(ROOF);
+  const brick = r.chance(0.45);
+  const tex = brick ? Tex.Brick : Tex.Clapboard;
+  const c = brick ? r.pick(BRICK) : col;
+  const w = r.range(12, 15);
+  const d = r.range(7, 8.5);
+  b.box(0, 0.1, 0, w + 0.4, 0.4, d + 0.4, Tex.Concrete, '#a09b90', { hold: 200 });
+  wall(b, -w / 2, -d / 2, w / 2, -d / 2, 0.2, 2.8, tex, c);
+  wall(b, -w / 2, d / 2, w / 2, d / 2, 0.2, 2.8, tex, c);
+  wall(b, -w / 2, -d / 2, -w / 2, d / 2, 0.2, 2.8, tex, c);
+  wall(b, w / 2, -d / 2, w / 2, d / 2, 0.2, 2.8, tex, c);
+  // Ridge runs along the long side, so the gable is built turned a quarter turn.
+  const rise = r.range(1.5, 2.1);
+  const a = Math.atan2(rise, d / 2);
+  const n = Math.round(w / 2.6);
+  for (const s of [-1, 1])
+    for (let i = 0; i < n; i++)
+      b.box(-(w + 1) / 2 + ((i + 0.5) / n) * (w + 1), 3 + rise / 2, s * (d / 4 + 0.2), (w + 1) / n, 0.12, Math.hypot(d / 2, rise) + 0.5, Tex.Shingle, roof, { rx: s * a, hold: 36 });
+  b.add('prism', 0, 3 + rise / 2, 0, d - 0.05, rise, w, Tex.Clapboard, col, { ry: Math.PI / 2, hold: 46 });
+  b.box(-w * 0.32, 1.3, d / 2 + 0.12, 4.2, 2.3, 0.09, Tex.GarageDoor, '#efece2', { hold: 34 });
+  b.box(w * 0.05, 1.3, d / 2 + 0.12, 1, 2.15, 0.09, Tex.Door, r.pick(AWN), { hold: 40 });
+  win(b, w * 0.2, 1.75, d / 2 + 0.11, 1.8, 1.4, 'z', r.chance(0.6));
+  win(b, w * 0.38, 1.75, d / 2 + 0.11, 1.1, 1.3, 'z', r.chance(0.6));
+  for (const q of [-0.35, -0.1, 0.18, 0.38]) win(b, w * q, 1.75, -d / 2 - 0.11, 1.1, 1.2, 'z', r.chance(0.5));
+  for (const s of [-1, 1]) win(b, s * (w / 2 + 0.11), 1.75, 0, 1.2, 1.3, 'x', r.chance(0.5));
+  b.box(-w * 0.32, 0.06, d / 2 + 3.4, 4.6, 0.12, 6.4, Tex.Concrete, '#b3aea3', { hold: 300 });
+  b.box(w * 0.3, 0.5, -d / 2 - 0.7, 0.9, 0.9, 0.9, Tex.Corrugated, '#c8cac6');
+  b.collide(0, 0, w / 2, d / 2, 5, 1e6);
+  return b.st;
+}
+
+export function barn(f: PartField, r: Rng, x: number, y: number, z: number, rot: number): Structure {
+  const b = new Builder(f, 'barn', x, y, z, rot, 15);
+  const red = r.chance(0.7);
+  const col = red ? r.pick(['#9a3328', '#8a2f27', '#a53c2c']) : r.pick(['#d9d6cc', '#8b8478']);
+  const w = r.range(11, 14);
+  const d = r.range(16, 21);
+  const h = 4.4;
+  wall(b, -w / 2, -d / 2, -w / 2, d / 2, 0, h, Tex.BarnWood, col, 2.3);
+  wall(b, w / 2, -d / 2, w / 2, d / 2, 0, h, Tex.BarnWood, col, 2.3);
+  for (const s of [-1, 1]) {
+    wall(b, -w / 2, (s * d) / 2, -2.2, (s * d) / 2, 0, h, Tex.BarnWood, col, 2.3);
+    wall(b, 2.2, (s * d) / 2, w / 2, (s * d) / 2, 0, h, Tex.BarnWood, col, 2.3);
+    for (const q of [-1.1, 1.1]) {
+      b.box(q, 2, s * (d / 2 + 0.12), 2.1, 3.9, 0.12, Tex.BarnWood, col, { hold: 33 });
+      b.box(q, 2, s * (d / 2 + 0.2), 0.16, 4.5, 0.06, Tex.Plain, TRIM, { rz: 0.46, hold: 33 });
+      b.box(q, 2, s * (d / 2 + 0.2), 0.16, 4.5, 0.06, Tex.Plain, TRIM, { rz: -0.46, hold: 33 });
+      b.box(q, 3.9, s * (d / 2 + 0.2), 2.1, 0.16, 0.06, Tex.Plain, TRIM, { hold: 33 });
+    }
+    b.box(0, h + 2.2, s * (d / 2 + 0.14), 1.8, 1.8, 0.1, Tex.BarnWood, '#3a2620', { hold: 36 });
+  }
+  // Gambrel roof: steep lower slabs, shallow upper slabs.
+  const n = Math.round(d / 2.4);
+  const lw = w * 0.2;
+  const lh = 2.7;
+  const uw = w / 2 - lw;
+  const uh = 1.7;
+  for (const s of [-1, 1])
+    for (let i = 0; i < n; i++) {
+      const zz = -(d + 0.8) / 2 + ((i + 0.5) / n) * (d + 0.8);
+      b.box(s * (w / 2 - lw / 2 + 0.12), h + lh / 2, zz, 0.12, Math.hypot(lw, lh) + 0.5, (d + 0.8) / n, Tex.Corrugated, red ? '#b9bcb8' : '#7f3a30', { rz: s * Math.atan2(lw, lh), hold: 34 });
+      b.box(s * (uw / 2), h + lh + uh / 2, zz, Math.hypot(uw, uh) + 0.1, 0.12, (d + 0.8) / n, Tex.Corrugated, red ? '#c4c7c2' : '#8a4034', { rz: -s * Math.atan2(uh, uw), hold: 31 });
+    }
+  for (const s of [-1, 1]) {
+    b.box(0, h + lh / 2, s * (d / 2 - 0.05), w - lw, lh, 0.14, Tex.BarnWood, col, { hold: 40 });
+    b.add('prism', 0, h + lh + uh / 2, s * (d / 2 - 0.05), uw * 2, uh, 0.14, Tex.BarnWood, col, { hold: 38 });
+  }
+  b.box(0, h + lh + uh + 0.6, 0, 1.5, 1.2, 1.5, Tex.BarnWood, TRIM, { hold: 32 });
+  b.add('cone', 0, h + lh + uh + 1.7, 0, 2.1, 1, 2.1, Tex.Corrugated, '#8d9490', { hold: 30 });
+  b.collide(0, 0, w / 2, d / 2, 9, 1e6);
+  return b.st;
+}
+
+export function silo(f: PartField, r: Rng, x: number, y: number, z: number): Structure {
+  const b = new Builder(f, 'silo', x, y, z, r.range(0, 6), 5);
+  const R = r.range(3.6, 5.4);
+  const n = r.int(3, 5);
+  for (let i = 0; i < n; i++) {
+    b.add('cyl', 0, 1.2 + i * 2.4, 0, R, 2.4, R, Tex.Corrugated, '#c2c6c2', { hold: 58 - i * 4 });
+    b.add('cyl', 0, 2.35 + i * 2.4, 0, R + 0.12, 0.1, R + 0.12, Tex.Plain, '#8b8f8b', { hold: 60 - i * 4 });
+  }
+  b.add('cone', 0, n * 2.4 + 0.8, 0, R + 0.3, 1.6, R + 0.3, Tex.Corrugated, '#aeb4b1', { hold: 36 });
+  b.box(R / 2 + 0.12, n * 1.2, 0, 0.1, n * 2.4, 0.5, Tex.Plain, '#6d716e');
+  b.collide(0, 0, R / 2, 0, n * 2.4, 1e6);
+  return b.st;
+}
+
+export function shed(f: PartField, r: Rng, x: number, y: number, z: number, rot: number): Structure {
+  const b = new Builder(f, 'shed', x, y, z, rot, 6);
+  const w = r.range(5, 8);
+  const d = r.range(5, 9);
+  const c = r.pick(['#8c9a96', '#b3a78f', '#7a8a78', '#a59a8c']);
+  wall(b, -w / 2, -d / 2, w / 2, -d / 2, 0, 3, Tex.Corrugated, c);
+  wall(b, -w / 2, -d / 2, -w / 2, d / 2, 0, 3, Tex.Corrugated, c);
+  wall(b, w / 2, -d / 2, w / 2, d / 2, 0, 3, Tex.Corrugated, c);
+  b.box(0, 1.5, d / 2, w * 0.7, 2.9, 0.12, Tex.GarageDoor, '#d8d5cb', { hold: 32 });
+  b.box(0, 3.3, 0, w + 0.7, 0.12, d + 0.7, Tex.Corrugated, '#a5aaa6', { rx: 0.08, hold: 30 });
+  b.collide(0, 0, w / 2, d / 2, 3.4, 1e6);
+  return b.st;
+}
+
+export function mobileHome(f: PartField, r: Rng, x: number, y: number, z: number, rot: number): Structure {
+  const b = new Builder(f, 'trailer', x, y, z, rot, 8);
+  const c = r.pick(['#e4ded0', '#c7d6d4', '#e2cfae', '#d5dcc6']);
+  const s = r.pick(['#4f7e7a', '#9b5438', '#667a45', '#5b6d8c']);
+  b.box(0, 0.35, 0, 14, 0.6, 3.6, Tex.Corrugated, '#8d8a82', { hold: 40 });
+  wall(b, -7, -1.9, 7, -1.9, 0.6, 2.5, Tex.Corrugated, c, 3.4);
+  wall(b, -7, 1.9, 7, 1.9, 0.6, 2.5, Tex.Corrugated, c, 3.4);
+  wall(b, -7, -1.9, -7, 1.9, 0.6, 2.5, Tex.Corrugated, c, 4);
+  wall(b, 7, -1.9, 7, 1.9, 0.6, 2.5, Tex.Corrugated, c, 4);
+  for (const q of [-1, 1]) b.box(0, 1.15, q * 2, 14.05, 0.3, 0.05, Tex.Plain, s, { hold: 30 });
+  for (let i = 0; i < 4; i++) b.box(-5.4 + i * 3.6, 3.2, 0, 3.6, 0.14, 4.2, Tex.Corrugated, '#cfd2cc', { hold: 27 });
+  for (const q of [-5, -2, 4.6]) win(b, q, 2.05, 2.01, 1.2, 0.95, 'z', r.chance(0.7));
+  b.box(1.2, 1.7, 2, 0.95, 2.05, 0.08, Tex.Door, s, { hold: 30 });
+  b.box(1.2, 0.35, 2.9, 1.7, 0.5, 1.5, Tex.BarnWood, '#8f7d68', { hold: 32 });
+  b.add('cyl', -7.9, 0.9, 0.4, 0.75, 1.7, 0.75, Tex.Plain, '#e6e6e0', { rz: Math.PI / 2 });
+  if (r.chance(0.6)) {
+    // Porch flamingo
+    b.box(3.4, 0.5, 3.6, 0.04, 0.9, 0.04, Tex.Plain, '#444444', { hold: 24 });
+    b.add('ball', 3.4, 1, 3.6, 0.3, 0.26, 0.55, Tex.Plain, '#f2789a', { hold: 24 });
+  }
+  b.collide(0, 0, 7, 1.9, 3.3, 1e6);
+  return b.st;
+}
+
+export function windmill(f: PartField, x: number, y: number, z: number, rot: number): Structure {
+  const b = new Builder(f, 'windmill', x, y, z, rot, 3);
+  const H = 9.5;
+  for (const sx of [-1, 1])
+    for (const sz of [-1, 1]) b.box(sx * 0.65, H / 2, sz * 0.65, 0.1, H + 0.1, 0.1, Tex.Rust, '#9a9d98', { rz: sx * 0.1, rx: -sz * 0.1, hold: 46 });
+  for (let i = 1; i < 5; i++) {
+    const w = 2.5 * (1 - i * 0.19);
+    b.box(0, i * 1.9, w / 2, w, 0.07, 0.07, Tex.Rust, '#9a9d98', { hold: 46 });
+    b.box(0, i * 1.9, -w / 2, w, 0.07, 0.07, Tex.Rust, '#9a9d98', { hold: 46 });
+  }
+  for (let i = 0; i < 14; i++) {
+    const a = (i / 14) * Math.PI * 2;
+    b.box(Math.cos(a) * 1.1, H + 0.4 + Math.sin(a) * 1.1, 0.5, 1.25, 0.34, 0.04, Tex.Corrugated, '#c9ccc7', { rz: a, rx: 0.3, hold: 28 });
+  }
+  b.box(0, H + 0.4, -1, 0.04, 0.9, 1.6, Tex.Corrugated, '#a83a2c', { hold: 27 });
+  b.add('cyl', 2.6, 0.4, 0, 2.6, 0.8, 2.6, Tex.Corrugated, '#a3a8a4', { hold: 50 });
+  b.collide(0, 0, 0.9, 0, H, 900);
+  return b.st;
+}
+
+export function shop(f: PartField, r: Rng, x: number, y: number, z: number, rot: number, w: number, d: number): Structure {
+  const b = new Builder(f, 'shop', x, y, z, rot, Math.hypot(w, d) / 2 + 1);
+  const col = r.pick(BRICK);
+  const floors = r.chance(0.55) ? 2 : 1;
+  const h = floors * 3.9 + 0.9;
+  wall(b, -w / 2, -d / 2, w / 2, -d / 2, 0, h, Tex.Brick, col, 3.4);
+  wall(b, -w / 2, -d / 2, -w / 2, d / 2, 0, h, Tex.Brick, col, 3.6);
+  wall(b, w / 2, -d / 2, w / 2, d / 2, 0, h, Tex.Brick, col, 3.6);
+  // Front: glazing below, brick with tall windows above, cornice on top.
+  const bays = Math.max(2, Math.round(w / 3.2));
+  const door = r.int(0, bays - 1);
+  for (let i = 0; i < bays; i++) {
+    const cx = -w / 2 + ((i + 0.5) / bays) * w;
+    const bw = w / bays;
+    if (i === door) {
+      b.box(cx, 1.35, d / 2 - 0.35, 1.2, 2.6, 0.1, Tex.Door, r.pick(AWN), { hold: 44 });
+      b.box(cx, 3, d / 2 - 0.3, bw - 0.4, 0.7, 0.1, Tex.Window, '#ffffff', { hold: 40, emis: 0.7 });
+    } else {
+      b.box(cx, 0.35, d / 2, bw - 0.35, 0.7, 0.24, Tex.BarnWood, '#4b3a32');
+      b.box(cx, 2, d / 2, bw - 0.35, 2.6, 0.12, Tex.Storefront, '#ffffff', { hold: 38, emis: r.chance(0.7) ? 0.8 : 0 });
+    }
+    b.box(-w / 2 + (i / bays) * w + (i === 0 ? 0.18 : 0), 1.75, d / 2 + 0.02, 0.36, 3.5, 0.34, Tex.Brick, col);
+    if (floors === 2) win(b, cx, 5.7, d / 2 + 0.16, 1.15, 2.1, 'z', r.chance(0.4));
+  }
+  b.box(w / 2 - 0.18, 1.75, d / 2 + 0.02, 0.36, 3.5, 0.34, Tex.Brick, col);
+  wall(b, -w / 2, d / 2, w / 2, d / 2, 3.4, h - 3.4, Tex.Brick, col, 3.4);
+  b.box(0, 3.55, d / 2 + 0.16, w, 0.4, 0.26, Tex.Plain, r.pick(['#d9d2bf', '#4a4640', '#7b2f29', '#2c4f49']));
+  b.box(0, h, d / 2 + 0.18, w + 0.2, 0.42, 0.6, Tex.Concrete, '#c3b69c');
+  b.box(0, h - 0.5, d / 2 + 0.12, w, 0.14, 0.3, Tex.Concrete, '#b6a98f');
+  for (let i = 0; i < Math.round(w / 0.8); i++) b.box(-w / 2 + 0.4 + i * 0.8, h - 0.32, d / 2 + 0.2, 0.22, 0.24, 0.3, Tex.Concrete, '#c3b69c');
+  const aw = r.pick(AWN);
+  if (r.chance(0.75)) {
+    const n = Math.round(w / 1.1);
+    for (let i = 0; i < n; i++) b.box(-w / 2 + ((i + 0.5) / n) * w, 3.05, d / 2 + 0.85, w / n, 0.06, 1.7, Tex.Plain, i % 2 ? '#e9e2d0' : aw, { rx: 0.34, hold: 28 });
+  }
+  for (let i = 0; i < 4; i++) b.box(0, h - 0.7, -d / 2 + ((i + 0.5) / 4) * d, w - 0.3, 0.2, d / 4, Tex.Concrete, '#6d6a64', { hold: 40 });
+  b.box(w * 0.2, h + 0.2, -d * 0.15, 1.9, 1.3, 1.6, Tex.Corrugated, '#a7aaa5', { hold: 36 });
+  b.add('cyl', -w * 0.25, h + 0.3, -d * 0.25, 0.4, 1.6, 0.4, Tex.Rust, '#aaaaaa', { hold: 34 });
+  b.collide(0, 0, w / 2, d / 2, h, 1e6);
+  return b.st;
+}
+
+export function gasStation(f: PartField, x: number, y: number, z: number, rot: number): Structure {
+  const b = new Builder(f, 'gas', x, y, z, rot, 17);
+  b.box(0, 0.05, 2, 34, 0.1, 26, Tex.Concrete, '#96938b', { hold: 400 });
+  // Shop
+  wall(b, -8, -10, 8, -10, 0, 4, Tex.Stucco, '#e5dcc7', 3.2);
+  wall(b, -8, -10, -8, -3, 0, 4, Tex.Stucco, '#e5dcc7', 3.4);
+  wall(b, 8, -10, 8, -3, 0, 4, Tex.Stucco, '#e5dcc7', 3.4);
+  for (let i = 0; i < 5; i++) if (i !== 2) b.box(-6.4 + i * 3.2, 1.5, -3, 3, 2.8, 0.12, Tex.Storefront, '#ffffff', { emis: 1, hold: 38 });
+  b.box(0, 1.35, -3, 2, 2.6, 0.12, Tex.Storefront, '#ffffff', { emis: 1, hold: 38 });
+  wall(b, -8, -3, 8, -3, 3, 1, Tex.Plain, '#b3372b', 4);
+  b.box(0, 4, -6.5, 16.6, 0.2, 7.6, Tex.Concrete, '#77746d', { hold: 40 });
+  b.box(-5.6, 0.95, -2.2, 1.7, 1.8, 0.9, Tex.Plain, '#dfe6e8', { emis: 0.4 });
+  // Canopy
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) b.add('cyl', sx * 6, 2.6, 5 + sz * 2.5, 0.42, 5.2, 0.42, Tex.Plain, '#e9e6de', { hold: 58 });
+  for (let i = 0; i < 4; i++) {
+    b.box(-6.75 + i * 4.5, 5.4, 5, 4.5, 0.5, 9.6, Tex.Corrugated, '#e9e6de', { hold: 34 });
+    for (const s of [-1, 1]) b.box(-6.75 + i * 4.5, 5.45, 5 + s * 4.85, 4.5, 0.85, 0.12, Tex.Plain, i % 2 ? '#e0a92e' : '#b3372b', { hold: 32, emis: 0.35 });
+    b.box(-6.75 + i * 4.5, 5.12, 5, 1.5, 0.06, 0.6, Tex.Plain, '#fff6df', { hold: 33, emis: 2 });
+  }
+  for (const px of [-6, 0, 6]) {
+    b.box(px, 0.2, 5, 1.3, 0.3, 4, Tex.Concrete, '#d2cdbf', { hold: 90 });
+    for (const s of [-1, 1]) {
+      const p = b.box(px, 1.25, 5 + s, 0.75, 1.9, 0.55, Tex.Plain, '#b3372b', { hold: 48 });
+      p.hold = 48;
+      b.box(px, 1.75, 5 + s * 1.29, 0.5, 0.5, 0.04, Tex.Plain, '#cfe3d6', { emis: 0.8, hold: 48 });
+      b.collide(px, 5 + s, 0.45, 0.35, 2, 300);
+    }
+  }
+  b.box(13, 1.2, -8, 2.2, 2.2, 1.3, Tex.Plain, '#f4f7f8', { hold: 40 });
+  b.collide(0, -6.5, 8, 3.6, 4, 1e6);
+  return b.st;
+}
+
+export function church(f: PartField, x: number, y: number, z: number, rot: number): Structure {
+  const b = new Builder(f, 'church', x, y, z, rot, 15);
+  const c = '#f1eee4';
+  const w = 9.5;
+  const d = 19;
+  b.box(0, 0.2, 0, w + 0.5, 0.7, d + 0.5, Tex.Brick, '#8f5443', { hold: 200 });
+  wall(b, -w / 2, -d / 2, -w / 2, d / 2, 0.5, 5, Tex.Clapboard, c);
+  wall(b, w / 2, -d / 2, w / 2, d / 2, 0.5, 5, Tex.Clapboard, c);
+  wall(b, -w / 2, -d / 2, w / 2, -d / 2, 0.5, 5, Tex.Clapboard, c);
+  wall(b, -w / 2, d / 2, w / 2, d / 2, 0.5, 5, Tex.Clapboard, c);
+  for (let i = 0; i < 5; i++) for (const s of [-1, 1]) win(b, s * (w / 2 + 0.11), 3, -d / 2 + 2 + i * 3.7, 1.1, 2.9, 'x', true);
+  gable(b, 0, 5.5, 0, w, d, 4.2, '#4a4d50', Tex.Clapboard, c);
+  for (let i = 0; i < 3; i++) b.box(0, 1.9 + i * 3.4, d / 2 + 1.4, 3.4 - i * 0.12, 3.4, 3.4 - i * 0.12, Tex.Clapboard, c, { hold: 52 - i * 5 });
+  b.box(0, 1.7, d / 2 + 3.15, 1.7, 2.6, 0.1, Tex.Door, '#7b2f29');
+  b.box(0, 11, d / 2 + 1.4, 2.6, 1.7, 2.6, Tex.Plain, '#5d605f', { hold: 36 });
+  b.add('cone', 0, 14.6, d / 2 + 1.4, 3.1, 5.8, 3.1, Tex.Shingle, '#4a4d50', { hold: 33 });
+  b.box(0, 18.1, d / 2 + 1.4, 0.12, 1.5, 0.12, Tex.Plain, '#e2c25e', { hold: 30 });
+  b.box(0, 18.3, d / 2 + 1.4, 0.8, 0.12, 0.12, Tex.Plain, '#e2c25e', { hold: 30 });
+  b.collide(0, 0.8, w / 2, d / 2 + 1.6, 9, 1e6);
+  return b.st;
+}
+
+export function elevator(f: PartField, x: number, y: number, z: number, rot: number): Structure {
+  const b = new Builder(f, 'elevator', x, y, z, rot, 26);
+  for (let i = 0; i < 6; i++)
+    for (let k = 0; k < 2; k++)
+      for (let j = 0; j < 4; j++)
+        b.add('cyl', -17.5 + i * 7, 3.6 + j * 7.2, k ? 3.4 : -3.4, 7.2, 7.2, 7.2, Tex.Concrete, '#d4cfc2', { hold: 78 - j * 6 });
+  for (let i = 0; i < 6; i++) b.box(-17.5 + i * 7, 31, 0, 7, 4.4, 6, Tex.Corrugated, '#c6c3b8', { hold: 46 });
+  b.box(0, 33.4, 0, 42.6, 0.4, 6.8, Tex.Corrugated, '#8f938f', { hold: 44 });
+  b.box(24, 19, 0, 6, 38, 7, Tex.Concrete, '#cbc6b8', { hold: 74 });
+  b.box(24, 40, 0, 7, 4, 8, Tex.Corrugated, '#b9b6ab', { hold: 44 });
+  b.box(-7, 3, 11, 13, 6, 7, Tex.Corrugated, '#a9b0ab', { hold: 42 });
+  b.box(-7, 6.3, 11, 14, 0.3, 8, Tex.Corrugated, '#8f938f', { hold: 36 });
+  b.collide(1.5, 0, 25.5, 7.2, 40, 1e6);
+  b.collide(-7, 11, 6.5, 3.5, 6, 1e6);
+  return b.st;
+}
+
+export function waterTower(f: PartField, x: number, y: number, z: number): Structure {
+  const b = new Builder(f, 'tower', x, y, z, 0.35, 7);
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    b.add('cyl', Math.cos(a) * 5, 12, Math.sin(a) * 5, 0.55, 24.4, 0.55, Tex.Plain, '#b9d1cf', { hold: 74, rz: Math.cos(a) * 0.05, rx: -Math.sin(a) * 0.05 });
+    b.box(Math.cos(a + 0.52) * 4.7, 12, Math.sin(a + 0.52) * 4.7, 5.2, 0.16, 0.16, Tex.Plain, '#b9d1cf', { ry: -(a + 0.52) + Math.PI / 2, hold: 70 });
+  }
+  b.add('cyl', 0, 12, 0, 1.3, 24, 1.3, Tex.Plain, '#b9d1cf', { hold: 80 });
+  b.add('ball', 0, 29, 0, 14, 11.5, 14, Tex.Plain, '#cfe3e0', { hold: 66 });
+  b.add('cyl', 0, 27, 0, 14.6, 0.3, 14.6, Tex.Plain, '#9db8b5', { hold: 60 });
+  b.add('cone', 0, 35.3, 0, 3.4, 2, 3.4, Tex.Plain, '#b3372b', { hold: 50, emis: 0.15 });
+  b.collide(0, 0, 5.4, 0, 30, 1e6);
+  return b.st;
+}
+
+export function pole(f: PartField, x: number, y: number, z: number, rot: number, transformer: boolean): Structure {
+  const b = new Builder(f, 'pole', x, y, z, rot, 1.4);
+  b.add('cyl', 0, 4.6, 0, 0.32, 9.6, 0.32, Tex.Bark, '#8a7560', { hold: 47 });
+  b.box(0, 8.6, 0, 2.6, 0.16, 0.16, Tex.BarnWood, '#8a7560', { hold: 40 });
+  for (const q of [-1.15, 0.4, 1.15]) b.add('cyl', q, 8.8, 0, 0.1, 0.24, 0.1, Tex.Plain, '#5a8f86', { hold: 40 });
+  if (transformer) b.add('cyl', 0.42, 7.4, 0, 0.6, 1.1, 0.6, Tex.Plain, '#9fa6a3', { hold: 42 });
+  b.collide(0, 0, 0.22, 0, 9, 700);
+  return b.st;
+}
+
+export function hayBale(f: PartField, x: number, y: number, z: number, rot: number): Structure {
+  const b = new Builder(f, 'bale', x, y, z, rot, 1.2);
+  b.add('cyl', 0, 0.8, 0, 1.65, 1.5, 1.65, Tex.Hay, '#d6b264', { rz: Math.PI / 2, hold: 33 });
+  b.collide(0, 0, 0.85, 0, 1.6, 420);
+  return b.st;
+}
+
+export function mailbox(f: PartField, r: Rng, x: number, y: number, z: number, rot: number): Structure {
+  const b = new Builder(f, 'mailbox', x, y, z, rot, 0.6);
+  b.box(0, 0.55, 0, 0.1, 1.2, 0.1, Tex.BarnWood, '#8a7a66', { hold: 34 });
+  b.box(0, 1.2, 0, 0.24, 0.26, 0.52, Tex.Plain, r.pick(['#2d2f30', '#c8ccc9', '#7b2f29', '#2c4f6b']), { hold: 30 });
+  b.box(0.14, 1.32, 0.1, 0.03, 0.22, 0.05, Tex.Plain, '#d0342c', { hold: 30 });
+  b.collide(0, 0, 0.2, 0, 1.3, 25);
+  return b.st;
+}
+
+export function propane(f: PartField, x: number, y: number, z: number, rot: number): Structure {
+  const b = new Builder(f, 'propane', x, y, z, rot, 2);
+  b.add('cyl', 0, 1, 0, 1.1, 2.8, 1.1, Tex.Plain, '#eceae2', { rz: Math.PI / 2, hold: 44 });
+  for (const s of [-1, 1]) {
+    b.add('ball', s * 1.4, 1, 0, 0.7, 1.1, 1.1, Tex.Plain, '#eceae2', { hold: 44 });
+    b.box(s * 0.9, 0.25, 0, 0.2, 0.6, 1, Tex.Concrete, '#a7a297', { hold: 90 });
+  }
+  b.add('cyl', 0, 1.65, 0, 0.3, 0.25, 0.3, Tex.Plain, '#8c8f8a', { hold: 40 });
+  b.collide(0, 0, 1.8, 0.6, 1.7, 1400);
+  return b.st;
+}
+
+export function guardrail(f: PartField, x: number, y: number, z: number, rot: number, bridge: boolean): Structure {
+  const b = new Builder(f, 'rail', x, y, z, rot, 2.2);
+  if (bridge) {
+    b.box(0, 0.5, 0, 0.35, 1, 4.1, Tex.Concrete, '#b9b4a7', { hold: 95 });
+    b.box(0, 1.15, 0, 0.12, 0.12, 4.1, Tex.Plain, '#8d918d', { hold: 80 });
+    b.collide(0, 0, 0.18, 2.05, 1.2, 1e6);
+  } else {
+    b.box(0, 0.4, 1.6, 0.14, 0.95, 0.14, Tex.BarnWood, '#7f6f5c', { hold: 70 });
+    b.box(0.08, 0.68, 0, 0.07, 0.32, 4.1, Tex.Corrugated, '#c9cdc9', { hold: 60 });
+    b.collide(0, 0, 0.12, 2.05, 0.9, 1500);
+  }
+  return b.st;
+}
+
+export function fence(f: PartField, x: number, y: number, z: number, rot: number, wood: boolean): Structure {
+  const b = new Builder(f, 'fence', x, y, z, rot, 2.2);
+  if (wood) {
+    b.box(0, 0.6, 2, 0.13, 1.3, 0.13, Tex.BarnWood, '#e6e1d4', { hold: 36 });
+    for (const h of [0.45, 0.8, 1.12]) b.box(0, h, 0, 0.05, 0.14, 4, Tex.BarnWood, '#e6e1d4', { hold: 33 });
+  } else {
+    b.box(0, 0.55, 2, 0.1, 1.25, 0.1, Tex.Bark, '#8c7c69', { hold: 38 });
+    for (const h of [0.42, 0.72, 1.02]) b.box(0, h, 0, 0.016, 0.016, 4, Tex.Rust, '#8f8a83', { hold: 34 });
+  }
+  b.collide(0, 0, 0.1, 2, 1.1, 30);
+  return b.st;
+}
+
+export function cone(f: PartField, x: number, y: number, z: number): Structure {
+  const b = new Builder(f, 'cone', x, y, z, 0, 0.4);
+  b.box(0, 0.03, 0, 0.42, 0.06, 0.42, Tex.Plain, '#e8641b', { hold: 22 });
+  b.add('cone', 0, 0.38, 0, 0.32, 0.7, 0.32, Tex.Plain, '#ee6a1c', { hold: 22 });
+  b.add('cyl', 0, 0.42, 0, 0.2, 0.12, 0.2, Tex.Plain, '#f4f2ea', { hold: 22 });
+  b.collide(0, 0, 0.22, 0, 0.7, 6);
+  return b.st;
+}
+
+export function streetLight(f: PartField, x: number, y: number, z: number, rot: number): Structure {
+  const b = new Builder(f, 'light', x, y, z, rot, 1.5);
+  b.add('cyl', 0, 2.9, 0, 0.16, 5.8, 0.16, Tex.Plain, '#3e4a47', { hold: 48 });
+  b.box(0, 5.7, 0.7, 0.09, 0.09, 1.5, Tex.Plain, '#3e4a47', { hold: 44 });
+  b.box(0, 5.62, 1.4, 0.28, 0.14, 0.6, Tex.Plain, '#ffe9bd', { hold: 40, emis: 1.6 });
+  b.collide(0, 0, 0.16, 0, 5, 260);
+  return b.st;
+}
+
+export function bench(f: PartField, x: number, y: number, z: number, rot: number): Structure {
+  const b = new Builder(f, 'bench', x, y, z, rot, 1);
+  b.box(0, 0.45, 0, 1.6, 0.06, 0.45, Tex.BarnWood, '#8a5a38', { hold: 30 });
+  b.box(0, 0.8, -0.22, 1.6, 0.4, 0.05, Tex.BarnWood, '#8a5a38', { hold: 30 });
+  for (const s of [-1, 1]) b.box(s * 0.65, 0.22, 0, 0.07, 0.45, 0.42, Tex.Plain, '#2c2f2e', { hold: 34 });
+  b.collide(0, 0, 0.8, 0.25, 0.9, 60);
+  return b.st;
+}
+
+export function parkedDumpster(f: PartField, x: number, y: number, z: number, rot: number): Structure {
+  const b = new Builder(f, 'dumpster', x, y, z, rot, 1.6);
+  b.box(0, 0.75, 0, 2, 1.2, 1.3, Tex.Corrugated, '#2f6a4c', { hold: 40 });
+  b.box(0, 1.4, 0, 2.05, 0.08, 1.35, Tex.Plain, '#24322c', { rx: 0.06, hold: 32 });
+  b.collide(0, 0, 1, 0.65, 1.4, 500);
+  return b.st;
+}

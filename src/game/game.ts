@@ -1,0 +1,1266 @@
+import * as THREE from 'three';
+import type { Music, Sound } from '../audio/engine';
+import type { Voice } from '../audio/voice';
+import type { Action, Input } from '../core/input';
+import { clamp, damp, sat, TAU, wrapAngle } from '../core/math';
+import type { Save } from '../core/save';
+import type { Weather } from '../storm/fx';
+import type { Lighting } from '../storm/moods';
+import { U } from '../storm/shared';
+import { SHAPES, ShapeId, Tornado } from '../storm/tornado';
+import { Hero, PAINTS } from '../vehicle/hero';
+import { Mesher } from '../vehicle/mesher';
+import { BASE_SPEC, Controls, Truck } from '../vehicle/physics';
+import { Trailer } from '../vehicle/trailer';
+import { fmt, Hud, HudState } from '../ui/hud';
+import type { Road } from '../world/roads';
+import type { World } from '../world/world';
+import type { FaceCam } from './facecam';
+import { chatLine, Mission, MISSIONS } from './missions';
+import { Cattle, Cow, Crowd, Traffic } from './population';
+
+export type Phase = 'title' | 'play' | 'caught' | 'won' | 'lost' | 'paused';
+export type CamMode = 'storm' | 'road' | 'cab';
+export interface Result { won: boolean; mission: Mission; score: number; medal: number; cash: number; feet: number; seconds: number; topMph: number; near: number; reason: string; best: boolean; extra: [string, string][] }
+
+const FT = 3.28084;
+const MPH = 2.23694;
+const _v = new THREE.Vector3();
+const _u = new THREE.Vector3();
+
+interface Pickup { on: boolean; kind: 'drink' | 'wrench'; x: number; y: number; z: number; mesh: THREE.Group }
+interface Probe { x: number; z: number; min: number; done: boolean; mesh: THREE.Object3D }
+interface Drop { cow: Cow; x: number; y: number; z: number; t: number; T: number; ring: THREE.Mesh }
+
+/** Runs one chase: rules, director, camera and score. Rendering is left to main. */
+export class Game {
+  phase: Phase = 'title';
+  readonly truck: Truck;
+  readonly hero: Hero;
+  readonly tornado: Tornado;
+  readonly traffic: Traffic;
+  readonly cattle: Cattle;
+  readonly crowd: Crowd;
+  readonly trailer: Trailer;
+  readonly cam = new THREE.PerspectiveCamera(62, 1.7, 0.25, 9000);
+  readonly pipCam = new THREE.PerspectiveCamera(48, 2.35, 0.2, 9000);
+  mode: CamMode = 'storm';
+  pipMirror = true;
+  mission: Mission = MISSIONS[0];
+  time = 0;
+  speedBlur = 0;
+  trauma = 0;
+  crack = 0;
+  radio = 0;
+  onEnd: (r: Result) => void = () => {};
+  onPause: () => void = () => {};
+
+  private road!: Road;
+  private t = 0;
+  private s = 0;
+  private prog = 0;
+  private feet = 0;
+  private score = 0;
+  private mult = 1;
+  private near = 0;
+  private top = 0;
+  private scream = 1;
+  private viewers = 4;
+  private peak = 4;
+  private camYaw = 0;
+  private camPos = new THREE.Vector3();
+  private caughtT = 0;
+  private endT = 0;
+  private reason = '';
+  private stillT = 0;
+  private fwdT = 0;
+  private chatT = 2;
+  private spawnT = 0;
+  private popT = 0;
+  private headS = 0;
+  private pickS = 0;
+  private pickups: Pickup[] = [];
+  private probes: Probe[] = [];
+  private probeHits = 0;
+  private probeStock = 9;
+  private drops: Drop[] = [];
+  private roof: Cow[] = [];
+  private missed = 0;
+  private dropT = 5;
+  private endless = 0;
+  private stage = 0;
+  private strain = 0;
+  private strainV = 0;
+  private insideT = 0;
+  private rocket: { mesh: THREE.Group; v: number; t: number } | null = null;
+  private freeT = 0;
+  private filmed = 0;
+  private acc = 0;
+  private steerIn = 0;
+  private hitch = 0;
+  private holdT = 0;
+  private bestStart = 0;
+  private hitAt = -9;
+  private finish: THREE.Group;
+  private zone: THREE.Mesh;
+  private readonly ringGeo = new THREE.RingGeometry(1.7, 2.3, 40).rotateX(-Math.PI / 2);
+  private hud: HudState = {
+    goal: '', big: '', progress: 0, hint: '', mph: 0, gear: 'R', scream: 1, health: 100, gapFt: 0, stormName: '', danger: 0, hideStorm: false, viewers: 4, steer: 0, behind: 999, turn: null, turnFt: 0, balance: null,
+  };
+
+  constructor(
+    readonly world: World, readonly light: Lighting, readonly wx: Weather, readonly snd: Sound, readonly music: Music, readonly voice: Voice, readonly input: Input, readonly ui: Hud, readonly face: FaceCam, readonly save: Save,
+  ) {
+    this.truck = new Truck(world);
+    this.hero = new Hero(this.truck, world.scene);
+    this.tornado = new Tornado(world);
+    this.traffic = new Traffic(world);
+    this.cattle = new Cattle(world);
+    this.crowd = new Crowd(world);
+    this.trailer = new Trailer(world);
+    this.finish = this.buildFinish();
+    this.zone = new THREE.Mesh(new THREE.RingGeometry(7, 8.4, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 1.9, 0.2), transparent: true, opacity: 0.85 }));
+    this.zone.visible = false;
+    world.scene.add(this.traffic.group, this.cattle.mesh, this.crowd.group, this.trailer.group, this.finish, this.zone);
+    for (let i = 0; i < 6; i++) this.pickups.push(this.buildPickup(i % 3 === 2 ? 'wrench' : 'drink'));
+
+    this.truck.onHit = (h) => this.hit(h.speed, h.x, h.y, h.z, h.nx, h.nz, h.kind, h.soft);
+    this.traffic.onHit = (c, sp) => {
+      this.hit(sp, (c.p.x + this.truck.p.x) / 2, this.truck.p.y, (c.p.z + this.truck.p.z) / 2, 0, 0, 'car', false);
+    };
+    this.traffic.onNearMiss = () => this.nearMiss();
+    this.trailer.onHit = (sp) => {
+      this.trailer.health = Math.max(0, this.trailer.health - sp * 3.2);
+      this.snd.crash(sp / 12, 'car');
+      this.shake(0.4);
+      if (this.trailer.jack > 0.7) this.voice.say('trailer_01', 4, 6);
+      if (this.trailer.health <= 0) this.lose("Dana's radar is in several pieces.");
+    };
+    this.cattle.onMoo = (c, loud) => {
+      const d = c.p.distanceTo(this.truck.p);
+      if (d < 260) this.snd.moo(loud, 1 - d / 300);
+    };
+    this.cattle.onBump = (c, sp) => {
+      this.snd.moo(true);
+      this.snd.crash(0.3, 'cow');
+      this.shake(0.35);
+      this.voice.say('haz_cow', 4, 5);
+      this.chat('cow');
+      if (sp > 6) this.damage(sp * 0.35);
+      void c;
+    };
+    this.cattle.onLand = (c) => {
+      this.drops = this.drops.filter((d) => {
+        if (d.cow !== c) return true;
+        world.scene.remove(d.ring);
+        this.missed++;
+        this.ui.pop('Missed her. She walked it off.', '#ffb3a6');
+        this.snd.moo(false, 0.7);
+        return false;
+      });
+      this.wx.burst('dust', 9, c.p.x, c.p.y + 0.3, c.p.z, 3, 1.5);
+    };
+    this.crowd.onScream = (p) => {
+      if (p.distanceTo(this.truck.p) < 60) this.snd.tone(620 + Math.random() * 260, 0.34, 'sawtooth', 0.05, 980);
+    };
+    this.tornado.onLunge = () => {
+      if (this.phase !== 'play') return;
+      this.voice.say(this.tornado.gapTo(this.truck.p.x, this.truck.p.z) < 95 ? 'close' : 'backup', 5, 3);
+      this.ui.pop('It sped up!', '#ff9d8c');
+      this.shake(0.3);
+    };
+    this.wx.onThunder = (d) => this.snd.thunder(d);
+    world.onBreak = (e) => {
+      const d = Math.hypot(e.x - this.truck.p.x, e.z - this.truck.p.z);
+      if (d > 520) return;
+      if (e.kind === 'pole') {
+        this.wx.burst('blue', 34, e.x, e.y + 8, e.z, 7, 5);
+        U.uFlash.value = Math.max(U.uFlash.value, 0.35);
+        this.snd.zap();
+        if (e.by === 'storm') this.voice.say('flash', 3, 14);
+      } else if (['house', 'barn', 'shop', 'gas', 'church', 'trailer', 'elevator', 'tower', 'silo'].includes(e.kind)) {
+        this.snd.crash(clamp(1 - d / 520, 0.15, 0.9), 'house');
+        this.wx.burst('dust', 22, e.x, e.y + 2, e.z, 9, 6, 0, 0, 2.6);
+        if (e.kind === 'gas') this.wx.burst('spark', 60, e.x, e.y + 3, e.z, 12, 14, 0, 0, 3);
+        if (d < 260 && this.phase === 'play') this.voice.say('haz_house', 3, 22);
+      }
+    };
+    this.voice.onLine = (l) => this.ui.say(this.phase === 'title' && l?.who !== 'weed' ? null : l);
+  }
+
+  private buildFinish() {
+    const g = new THREE.Group();
+    const m = new Mesher(1);
+    for (const s of [-1, 1]) {
+      m.cyl(s * 7.4, 3.2, 0, 0.13, 6.4, '#b9bdb9');
+      for (let i = 0; i < 4; i++) m.cyl(s * 7.4, 0.35 + i * 0.36, 0, 0.36 - i * 0.05, 0.36, i % 2 ? '#f4f2ea' : '#ee6a1c', [0, 0, 0], 0.33 - i * 0.05);
+    }
+    for (let i = 0; i < 15; i++) for (let j = 0; j < 2; j++) m.box(-7 + i, 5.4 + j * 0.8, 0, 1, 0.8, 0.05, (i + j) % 2 ? '#15181a' : '#f0b51c');
+    const q = new THREE.Mesh(m.build(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, emissive: '#ffffff', emissiveIntensity: 0.05 }));
+    q.castShadow = true;
+    g.add(q);
+    g.visible = false;
+    return g;
+  }
+
+  private buildPickup(kind: Pickup['kind']): Pickup {
+    const g = new THREE.Group();
+    const m = new Mesher();
+    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 0.3, emissive: kind === 'drink' ? '#f0b51c' : '#4be08b', emissiveIntensity: 0.55 });
+    if (kind === 'drink') m.cyl(0, 0, 0, 0.3, 0.95, '#f0b51c').cyl(0, 0.52, 0, 0.3, 0.1, '#d5d8d5', [0, 0, 0], 0.25).cyl(0, -0.52, 0, 0.25, 0.1, '#d5d8d5', [0, 0, 0], 0.3).box(0, 0.05, 0.3, 0.32, 0.4, 0.04, '#1b1a14');
+    else m.box(0, 0, 0, 0.16, 1.0, 0.1, '#4be08b').torus(0, 0.6, 0, 0.19, 0.075, '#4be08b', [0, 0, 2.1], 4.6).torus(0, -0.58, 0, 0.13, 0.06, '#4be08b');
+    g.add(new THREE.Mesh(m.build(), mat));
+    const r = new THREE.Mesh(this.ringGeo, new THREE.MeshBasicMaterial({ color: kind === 'drink' ? '#f0b51c' : '#4be08b', transparent: true, opacity: 0.5 }));
+    r.scale.setScalar(0.5);
+    r.position.y = -1;
+    g.add(r);
+    g.visible = false;
+    this.world.scene.add(g);
+    return { on: false, kind, x: 0, y: 0, z: 0, mesh: g };
+  }
+
+  get spec() {
+    return this.truck.spec;
+  }
+  applyUpgrades() {
+    const u = this.save.up;
+    this.truck.spec = {
+      ...BASE_SPEC, reverse: BASE_SPEC.reverse + u.gear * 1.6, power: BASE_SPEC.power * (1 + u.engine * 0.13), grip: BASE_SPEC.grip * (1 + u.tyres * 0.07), armor: 1 + u.armor * 0.28,
+    };
+    this.hero.setPaint(PAINTS.find((p) => p.id === this.save.paint) ?? PAINTS[0]);
+  }
+
+  start(m: Mission) {
+    this.clean();
+    this.mission = m;
+    this.phase = 'play';
+    this.road = this.world.road(m.road);
+    this.applyUpgrades();
+    const a = this.world.land.roads.at(this.road, m.s);
+    const head = m.reverseOnly ? Math.atan2(-a.tx * m.dir, -a.tz * m.dir) : Math.atan2(a.tx * m.dir, a.tz * m.dir);
+    // Our side of the road, seen in the direction of travel.
+    const off = (m.dir * this.road.half) / 2;
+    this.truck.reset(a.x - a.tz * off, a.z + a.tx * off, head);
+    this.camYaw = head;
+    this.camPos.copy(this.truck.p);
+    this.s = m.s;
+    this.light.set(m.mood);
+    if (m.kind === 'free') {
+      this.tornado.place(a.x + 500, a.z - 900, 'cone', 0);
+      this.freeT = 8;
+    } else {
+      const ts = m.s - m.dir * (m.gap0 + SHAPES[m.shape].r0 * 1.15);
+      const q = this.world.land.roads.at(this.road, ts);
+      // Near the end of an open road the storm starts out past it, in the field.
+      const over = this.road.closed ? 0 : ts < 0 ? ts : Math.max(0, ts - this.road.length);
+      this.tornado.place(q.x + q.tx * over, q.z + q.tz * over, m.shape, 1);
+      this.tornado.follow({ road: this.road, dir: m.dir, gap: m.gap, min: m.min, max: m.max, lunge: m.lunge, sway: m.kind === 'probes' ? 34 : m.kind === 'trailer' ? 9 : 18 }, ts);
+    }
+    this.wx.rainAmount = m.rain;
+    this.wx.hailAmount = m.hail;
+    this.wx.boltEvery = m.bolts;
+    this.hero.pad.visible = m.kind === 'cows';
+    if (m.kind === 'trailer') {
+      this.trailer.attach(this.truck);
+      this.truck.spec.reverse = 9.5;
+    } else this.trailer.detach();
+    if (m.length > 0) {
+      const e = this.world.land.roads.at(this.road, this.endS());
+      this.finish.visible = true;
+      this.finish.position.set(e.x, e.y, e.z);
+      this.finish.rotation.y = Math.atan2(e.tx, e.tz);
+    }
+    this.headS = m.s + m.dir * 130;
+    this.pickS = 260;
+    this.bestStart = this.save.best[m.id]?.score ?? 0;
+    this.voice.sequence(m.intro);
+    this.music.playing = true;
+    this.music.station = this.radio === 2 ? 2 : m.mood === 'night' ? 1 : this.radio;
+    this.fillRoad(true);
+    this.ui.reset();
+    for (let i = 0; i < 3; i++) this.chat('idle');
+  }
+
+  private endS() {
+    return this.mission.s + this.mission.dir * this.mission.length;
+  }
+
+  private clean() {
+    for (const d of this.drops) this.world.scene.remove(d.ring);
+    for (const p of this.probes) this.world.scene.remove(p.mesh);
+    if (this.rocket) this.world.scene.remove(this.rocket.mesh);
+    this.world.restore();
+    this.traffic.clear();
+    this.cattle.clear();
+    this.crowd.clear();
+    this.hero.repair();
+    this.hero.pad.visible = false;
+    this.finish.visible = this.zone.visible = false;
+    for (const p of this.pickups) {
+      p.on = false;
+      p.mesh.visible = false;
+    }
+    Object.assign(this, {
+      t: 0, prog: 0, feet: 0, score: 0, mult: 1, near: 0, top: 0, scream: 1, viewers: 4, peak: 4, caughtT: 0, endT: 0, reason: '', stillT: 0, fwdT: 0, chatT: 2, spawnT: 0, drops: [], probes: [], probeHits: 0, probeStock: 9,
+      roof: [], missed: 0, dropT: 5, endless: 0, stage: 0, strain: 0, strainV: 0, insideT: 0, rocket: null, freeT: 0, filmed: 0, crack: 0, trauma: 0, hitAt: -9, hitch: 0, holdT: 0,
+    });
+    this.hud.balance = null;
+  }
+
+  /** Idle scene behind the menus. */
+  title() {
+    this.clean();
+    this.phase = 'title';
+    this.voice.stop();
+    this.music.playing = false;
+    this.applyUpgrades();
+    this.mission = MISSIONS[0];
+    this.road = this.world.road('hwy9');
+    const a = this.world.land.roads.at(this.road, 1330);
+    const head = Math.atan2(-a.tx, -a.tz);
+    this.truck.reset(a.x - a.tz * 2.4, a.z + a.tx * 2.4, head);
+    this.light.set('supercell');
+    const q = this.world.land.roads.at(this.road, 1020);
+    this.tornado.place(q.x, q.z, 'stovepipe', 1);
+    this.tornado.aim = { x: q.x, z: q.z, v: 0 };
+    this.trailer.detach();
+    this.wx.rainAmount = 0.1;
+    this.wx.hailAmount = 0;
+    this.wx.boltEvery = 7;
+    this.snd.hush();
+  }
+
+  action(a: Action) {
+    if (this.phase === 'title') return;
+    if (a === 'pause') {
+      if (this.phase === 'play' || this.phase === 'caught') this.onPause();
+      return;
+    }
+    if (a === 'restart' && this.phase === 'play') {
+      this.start(this.mission);
+      return;
+    }
+    if (this.phase !== 'play') return;
+    if (a === 'camera') {
+      this.mode = this.mode === 'storm' ? 'road' : this.mode === 'road' ? 'cab' : 'storm';
+      this.ui.pop({ storm: 'Storm view', road: 'Road view', cab: 'Driver view' }[this.mode]);
+    } else if (a === 'horn') this.snd.horn();
+    else if (a === 'radio') {
+      this.radio = (this.radio + 1) % 3;
+      this.music.station = this.radio;
+      this.ui.pop(['Banjo Panic 98.5', 'Doom Country 101.1', 'Radio off'][this.radio]);
+    } else if (a === 'use') this.use();
+  }
+
+  private use() {
+    if (this.mission.kind === 'probes') this.dropProbe();
+    else if (this.mission.kind === 'finale' && this.stage === 2 && !this.rocket) this.launch();
+  }
+
+  shake(v: number) {
+    this.trauma = Math.min(1, this.trauma + v);
+  }
+  chat(topic: string) {
+    const c = chatLine(topic);
+    this.ui.chat(c.name, c.text, c.hot);
+  }
+
+  private hit(speed: number, x: number, y: number, z: number, nx: number, nz: number, kind: string, soft: boolean) {
+    if (this.phase !== 'play' && this.phase !== 'caught') return;
+    this.snd.crash(speed / 13, kind);
+    this.shake(clamp(speed / 16, 0.05, 0.75));
+    const pr = { fence: 'chip', mailbox: 'chip', bale: 'dust', tree: 'chip', cone: 'chip' }[kind] ?? 'spark';
+    this.wx.burst(pr as 'chip', Math.round(6 + speed * 1.5), x, y, z, 5, 4, this.truck.v.x * 0.5, this.truck.v.z * 0.5, kind === 'bale' ? 1.8 : 1);
+    if (!nx && !nz) {
+      nx = this.truck.p.x - x;
+      nz = this.truck.p.z - z;
+      const l = Math.hypot(nx, nz) || 1;
+      nx /= l;
+      nz /= l;
+    }
+    if (!soft && speed > 3.5) {
+      this.hero.root.updateMatrixWorld(true);
+      this.hero.dent(x, y, z, nx, nz, clamp(speed / 14, 0.25, 1.1));
+      if (speed > 9) this.crack = Math.min(1, this.crack + 0.3);
+      if (this.roof.length && speed > 8) this.shedCow();
+    }
+    // Scraping along several rail sections is one mistake, not five.
+    const again = this.t - this.hitAt < 0.9 ? 0.3 : 1;
+    if (again === 1) this.hitAt = this.t;
+    this.damage(again * Math.min(24, Math.max(0, speed - (soft ? 1.6 : 2.8)) * (soft ? 0.9 : 1.5)));
+    if (this.phase === 'play') {
+      if (kind === 'mailbox') this.voice.say('hit_06', 3, 14);
+      else if (speed > 4) this.voice.say('hit', 3, 9);
+      if (Math.random() < 0.6) this.chat('hit');
+    }
+  }
+
+  private damage(v: number) {
+    if (this.phase !== 'play' || v <= 0) return;
+    this.truck.health -= v / this.spec.armor;
+    if (this.truck.health < 40 && this.truck.health + v >= 40) this.voice.say('dana_dmg', 4, 40);
+    if (this.truck.health <= 0) {
+      this.truck.health = 0;
+      this.lose('The Denominator is totalled.');
+    }
+  }
+
+  private nearMiss() {
+    if (this.phase !== 'play') return;
+    this.near++;
+    const pts = 250 * this.mult;
+    this.score += pts;
+    this.scream = Math.min(1, this.scream + 0.2);
+    this.ui.pop(`Threaded it +${fmt(pts)}`, '#f0b51c');
+    this.snd.whoosh();
+    this.voice.say('near', 3, 9);
+    if (Math.random() < 0.7) this.chat('near');
+  }
+
+  private lose(reason: string) {
+    if (this.phase !== 'play' && this.phase !== 'caught') return;
+    if (this.phase === 'play') this.voice.say('lose', 8, 0);
+    this.reason = reason;
+    this.phase = 'lost';
+    this.endT = 0;
+    this.chat('lose');
+    this.chat('lose');
+  }
+  private win() {
+    if (this.phase !== 'play') return;
+    this.phase = 'won';
+    this.endT = 0;
+    this.score += Math.round(this.truck.health * 25);
+    this.voice.sequence([['win_01', 'win_02', 'win_03'][Math.floor(Math.random() * 3)], 'dana_win']);
+    this.snd.good(0);
+    if (this.tornado.chase) {
+      this.tornado.chase.max = 0;
+      this.tornado.chase.min = 0;
+    }
+    this.tornado.want = 0;
+    this.tornado.morph('rope');
+    for (let i = 0; i < 4; i++) this.chat('win');
+  }
+
+  /** Ends an open chase or an endless run from the pause menu. */
+  cashOut() {
+    this.phase = 'won';
+    this.finishUp();
+  }
+
+  private finishUp() {
+    const m = this.mission;
+    const won = this.phase === 'won';
+    const endless = m.kind === 'endless';
+    const score = Math.round(this.score);
+    const medal = won || endless ? (score >= m.gold ? 3 : score >= m.silver ? 2 : won || score > 4000 ? 1 : 0) : 0;
+    const cash = Math.round(m.kind === 'free' ? this.filmed : score * (won || endless ? 0.35 : 0.08));
+    const extra: [string, string][] = [];
+    if (m.kind === 'cows') extra.push(['Cows on the roof', String(this.roof.length)]);
+    if (m.kind === 'probes') extra.push(['Probes hit', `${this.probeHits} of 5`]);
+    if (m.kind === 'film' || m.kind === 'free') extra.push(['Peak viewers', fmt(this.peak)]);
+    if (m.kind === 'trailer') extra.push(['Radar condition', `${Math.round(this.trailer.health)}%`]);
+    extra.push(['Things destroyed by the storm', fmt(this.world.destroyed)]);
+    this.save.cash += cash;
+    const prev = this.save.best[m.id];
+    if (m.kind !== 'free' && (won || endless)) this.save.best[m.id] = { score: Math.max(prev?.score ?? 0, score), medal: Math.max(prev?.medal ?? 0, medal) };
+    this.onEnd({ won, mission: m, score, medal, cash, feet: this.feet * FT, seconds: this.t, topMph: this.top * MPH, near: this.near, reason: this.reason, best: score > this.bestStart && (won || endless), extra });
+  }
+
+  update(dt: number) {
+    if (this.phase === 'paused') return;
+    let k = 1;
+    if (this.phase === 'caught') k = this.endT < 1.2 ? 0.45 : 0.8;
+    if (this.phase === 'lost' && this.endT < 0.8) k = 0.4;
+    dt *= k;
+    this.time += dt;
+    this.input.poll();
+    if (this.phase === 'title') this.idle(dt);
+    else this.play(dt);
+    this.shared(dt);
+  }
+
+  private idle(dt: number) {
+    this.truck.step(Math.min(dt, 1 / 60), { throttle: 0, steer: 0, brake: 1, boost: false, anchor: false });
+    const T = this.time * 0.05;
+    const p = this.truck.p;
+    const h = this.truck.heading;
+    const a = h + Math.PI + 0.42 + Math.sin(T) * 0.2;
+    this.cam.position.set(p.x + Math.sin(a) * 8.4, p.y + 0.75 + Math.sin(T * 1.7) * 0.2, p.z + Math.cos(a) * 8.4);
+    this.cam.position.y = Math.max(this.cam.position.y, this.world.land.ground(this.cam.position.x, this.cam.position.z) + 0.6);
+    // Aim left of the truck so the sign has room.
+    const yaw = Math.atan2(p.x - this.cam.position.x, p.z - this.cam.position.z) + 0.4;
+    this.cam.up.set(0, 1, 0);
+    this.cam.lookAt(this.cam.position.x + Math.sin(yaw), this.cam.position.y + 0.15, this.cam.position.z + Math.cos(yaw));
+    this.cam.fov = 58;
+    this.hero.weed.gesture = Math.sin(this.time * 0.7) > 0 ? 'point' : 'hands';
+  }
+
+  private play(dt: number) {
+    const m = this.mission;
+    const tr = this.truck;
+    const inp = this.input;
+    this.t += dt;
+    const live = this.phase === 'play';
+    const back = live ? inp.back : 0;
+    const brk = live ? inp.brake : this.phase === 'won' ? 0.5 : 0;
+    // Left on the keyboard is always left on the screen unless that is switched off.
+    const flip = this.mode === 'road' && this.save.steerByScreen ? 1 : -1;
+    this.steerIn = damp(this.steerIn, live ? inp.steer * flip : 0, Math.abs(inp.steer) > 0.05 ? 7 : 11, dt);
+    const boost = live && inp.boost && this.scream > 0.02 && back > 0;
+    if (boost && !tr.boosting) {
+      this.snd.boost();
+      this.voice.say('boost', 4, 5);
+    }
+    tr.boosting = boost;
+    this.scream = clamp(this.scream + (boost ? -dt / (2.6 + this.save.up.scream * 0.7) : dt * (0.028 + this.save.up.scream * 0.012)), 0, 1);
+
+    const vl = tr.long;
+    let throttle = -back;
+    let brake = inp.hand && live ? 1 : 0;
+    if (brk > 0) {
+      if (vl < -0.8 || m.reverseOnly) brake = Math.max(brake, brk * 0.75);
+      else throttle = brk;
+    }
+    if (vl > 0.8 && back > 0) brake = Math.max(brake, back * 0.6);
+
+    const wantAnchor = live && m.kind === 'finale' && this.stage >= 1 && inp.anchor && tr.speed < 2.5;
+    if (wantAnchor && tr.anchored < 0.05) {
+      this.snd.clunk();
+      this.voice.say('anchor_02', 6, 20);
+    }
+    tr.anchored = clamp(tr.anchored + (wantAnchor || (this.stage >= 2 && this.phase !== 'lost') ? dt * 2.2 : -dt * 2), 0, 1);
+
+    let steer = this.steerIn;
+    if (this.trailer.on) {
+      // The wheel asks for a hitch angle and the truck works out how to get it. Hold it too long and it folds.
+      const lock = live ? inp.steer : 0;
+      this.hitch = damp(this.hitch, lock * (0.36 + 0.4 * sat((this.holdT - 2.4) / 2)), lock ? 3.6 : 6, dt);
+      this.holdT = lock ? this.holdT + dt : 0;
+      steer = clamp((this.trailer.angle - this.hitch) * 4.2 + this.hitch * 0.9, -1, 1);
+    }
+    const c: Controls = { throttle, steer, brake, boost, anchor: wantAnchor };
+    const sub = Math.max(1, Math.ceil(dt * 120));
+    for (let i = 0; i < sub; i++) {
+      tr.step(dt / sub, c);
+      this.trailer.step(dt / sub, tr);
+    }
+
+    // Progress along the road, unaffected by weaving.
+    const near = this.world.land.roads.nearest(tr.p.x, tr.p.z, 60, m.kind === 'free' ? undefined : this.road);
+    if (near) {
+      if (near.road === this.road) {
+        let ds = near.s - this.s;
+        if (this.road.closed) {
+          if (ds > this.road.length / 2) ds -= this.road.length;
+          if (ds < -this.road.length / 2) ds += this.road.length;
+        }
+        if (Math.abs(ds) < 60) this.prog += ds * m.dir;
+      } else {
+        this.road = near.road;
+      }
+      this.s = near.s;
+    }
+    const moved = Math.max(0, -vl) * dt;
+    if (live) this.feet += moved;
+    this.top = Math.max(this.top, Math.max(0, -vl));
+
+    const gap = this.tornado.gapTo(tr.p.x, tr.p.z);
+    const storm = this.tornado.strength > 0.35;
+    this.mult = !storm ? 1 : gap < 55 ? 5 : gap < 120 ? 3 : gap < 230 ? 2 : 1;
+    if (live) this.score += moved * 2.5 * this.mult;
+
+    if (live) {
+      this.rules(dt, gap, storm, near);
+      this.director(dt, gap, storm, near);
+      this.fillRoad(false);
+      this.collect(dt);
+    }
+    this.tornado.update(dt, { x: tr.p.x, z: tr.p.z, v: tr.speed });
+    this.traffic.update(dt, tr);
+    this.roofCows();
+    this.cattle.update(dt, tr, this.time);
+    this.cattle.flush();
+    this.crowd.update(dt, tr, this.time);
+    this.populate(dt);
+
+    if (live && storm && gap < 0 && tr.anchored < 0.8) {
+      this.caughtT += dt;
+      this.shake(dt * 3);
+      if (this.caughtT > 0.3) {
+        this.phase = 'caught';
+        this.endT = 0;
+        tr.lofted = true;
+        tr.v.y += 9;
+        this.voice.sequence([['close_06', 'lose_01', 'lose_02'][Math.floor(Math.random() * 3)]]);
+        this.reason = 'The tornado drove for a while.';
+        this.chat('lose');
+        this.chat('lose');
+        this.snd.crash(1, 'car');
+      }
+    } else this.caughtT = 0;
+    if (this.phase !== 'play') {
+      this.endT += dt;
+      if (this.phase === 'caught' && this.endT > 4.6) {
+        this.phase = 'lost';
+        this.endT = 0;
+        this.voice.sequence([Math.random() < 0.5 ? 'lose_03' : 'dana_lose']);
+        this.finishUp();
+        this.phase = 'paused';
+      } else if (this.phase === 'lost' && this.endT > 2.4) {
+        this.finishUp();
+        this.phase = 'paused';
+      } else if (this.phase === 'won' && this.endT > 4.2) {
+        this.finishUp();
+        this.phase = 'paused';
+      }
+    }
+    this.camera(dt, gap);
+    this.tyres(dt);
+    this.readouts(dt, gap, storm, near);
+  }
+
+  /** Mission-specific goals. */
+  private rules(dt: number, gap: number, storm: boolean, near: ReturnType<World['land']['roads']['nearest']>) {
+    const m = this.mission;
+    const h = this.hud;
+    const tr = this.truck;
+    const nose = tr.forward(_v);
+    const ang = Math.abs(wrapAngle(Math.atan2(nose.x, nose.z) - Math.atan2(this.tornado.x - tr.p.x, this.tornado.z - tr.p.z)));
+    const framed = storm && ang < 0.33;
+    const heat = clamp(160 / Math.max(gap, 25), 0.2, 4);
+    h.goal = m.goal;
+    h.progress = -1;
+    h.hint = '';
+    h.balance = null;
+    if (m.kind !== 'film') {
+      const t = (framed ? 900 : 260) * heat * (1 + this.score / 6000);
+      this.viewers = Math.max(4, damp(this.viewers, t * 14, 0.12, dt));
+    }
+    if (m.kind === 'reach' || m.kind === 'convoy' || m.kind === 'trailer') {
+      const left = m.length - this.prog;
+      h.big = `${fmt(Math.max(0, left * FT))} ft to go`;
+      h.progress = this.prog / m.length;
+      if (m.kind === 'trailer') h.hint = `Radar condition ${Math.round(this.trailer.health)}%${this.trailer.jack > 0.05 ? '. Let go of the wheel!' : '. Steer left to go right.'}`;
+      else if (this.t < 14) h.hint = this.input.usingTouch ? 'Hold Back up. Steer with Left and Right.' : 'Hold S or Down to back up. Space to scream.';
+      if (left < m.length / 2 && left > m.length / 2 - 40) this.voice.say('dana_half', 4, 60);
+      if (left <= 0) this.win();
+    } else if (m.kind === 'film') {
+      if (framed && gap < 420) this.viewers += dt * 5400 * heat * (tr.long < -4 ? 1 : 0.45);
+      else {
+        this.viewers = Math.max(4, this.viewers - dt * (9000 + this.viewers * 0.03));
+        if (this.t > 12) this.voice.say('shot_03', 3, 9);
+      }
+      if (framed) this.voice.say('shot_01', 1, 24);
+      h.big = fmt(this.viewers);
+      h.progress = this.viewers / 1e6;
+      h.hint = framed ? (gap < 420 ? 'In frame. Closer pays more.' : 'Too far away to see it.') : 'Point the nose at the tornado.';
+      if (this.viewers >= 1e6) {
+        this.voice.say('shot_02', 8, 0);
+        this.win();
+      }
+    } else if (m.kind === 'cows') this.cowRules(dt, near);
+    else if (m.kind === 'probes') this.probeRules(gap);
+    else if (m.kind === 'endless') {
+      const d = this.prog * FT;
+      h.big = `${fmt(Math.max(0, d))} ft`;
+      h.hint = `Best score ${fmt(this.bestStart)}. Now ${fmt(this.score)}.`;
+      const ch = this.tornado.chase!;
+      ch.max = Math.min(this.spec.reverse + 4, 19 + this.t * 0.045);
+      ch.min = Math.min(17, 7.5 + this.t * 0.03);
+      ch.gap = Math.max(58, 125 - this.t * 0.22);
+      const lv = Math.floor(this.prog / 1100);
+      if (lv > this.endless) {
+        this.endless = lv;
+        this.tornado.morph((['cone', 'stovepipe', 'drill', 'multi', 'wedge'] as ShapeId[])[Math.min(4, lv)]);
+        const mood = (['supercell', 'golden', 'green', 'steel', 'night'] as const)[lv % 5];
+        // Swap the light on a lightning strike so the cut is hidden by the flash.
+        this.wx.strike(this.cam.position, this.camYaw, 700);
+        this.light.set(mood);
+        this.wx.rainAmount = [0.15, 0, 0.5, 0.35, 1][lv % 5];
+        this.wx.hailAmount = lv % 5 === 2 ? 0.35 : 0;
+        this.wx.boltEvery = lv % 5 === 4 ? 3.5 : 9;
+        this.ui.pop(`Stage ${lv + 1}: ${SHAPES[(['cone', 'stovepipe', 'drill', 'multi', 'wedge'] as ShapeId[])[Math.min(4, lv)]].name}`, '#f0b51c');
+        this.snd.good(lv);
+      }
+    } else if (m.kind === 'finale') this.finaleRules(dt, gap);
+    else this.freeRules(dt, gap, framed, heat);
+    this.peak = Math.max(this.peak, this.viewers);
+    if (this.save.vol.master >= 0) h.viewers = this.viewers;
+  }
+
+  private cowRules(dt: number, near: ReturnType<World['land']['roads']['nearest']>) {
+    const h = this.hud;
+    const tr = this.truck;
+    h.big = `${this.roof.length} of 5`;
+    h.progress = this.roof.length / 5;
+    h.hint = this.missed ? `${this.missed} missed. Earl allows 7.` : 'Get the truck under the yellow ring.';
+    this.dropT -= dt;
+    if (this.dropT < 0 && near && this.drops.length < 2) {
+      this.dropT = 6.2;
+      const T = 3.5;
+      const s = this.s + this.mission.dir * (Math.max(8, tr.speed) * T + 2);
+      const a = this.world.land.roads.at(this.road, s);
+      const lat = (Math.random() - 0.5) * 6.4;
+      const x = a.x - a.tz * lat;
+      const z = a.z + a.tx * lat;
+      const y = this.world.land.ground(x, z);
+      const cow = this.cattle.spawn(x, z);
+      if (cow) {
+        cow.state = 'air';
+        cow.target = new THREE.Vector3(x, y, z);
+        cow.p.set(this.tornado.x, y + 135, this.tornado.z);
+        cow.v.set((x - cow.p.x) / T, (-135 + 0.5 * 9.8 * T * T) / T, (z - cow.p.z) / T);
+        cow.w.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(6);
+        const ring = new THREE.Mesh(this.ringGeo, new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 2, 0.2), transparent: true, opacity: 0.9, depthTest: false }));
+        ring.position.set(x, y + 0.25, z);
+        ring.renderOrder = 20;
+        this.world.scene.add(ring);
+        this.drops.push({ cow, x, y, z, t: 0, T, ring });
+        this.snd.moo(true, 0.8);
+        this.voice.say('haz_cow_air', 3, 7);
+      }
+    }
+    const inv = this.hero.root.matrixWorld.clone().invert();
+    this.drops = this.drops.filter((d) => {
+      d.t += dt;
+      const k = 1 - d.t / d.T;
+      d.ring.scale.setScalar(1 + k * 2.4);
+      const p = _u.copy(d.cow.p).applyMatrix4(inv);
+      if (p.y < 2.3 && p.y > 0.2 && d.cow.v.y < 0 && Math.abs(p.x) < 1.95 && p.z > -3.6 && p.z < 2.0) {
+        d.cow.state = 'roof';
+        d.cow.target = null;
+        d.cow.slot = this.roof.length;
+        this.roof.push(d.cow);
+        this.world.scene.remove(d.ring);
+        this.score += 900;
+        this.shake(0.4);
+        this.snd.crash(0.35, 'cow');
+        this.snd.moo(false);
+        this.snd.good(this.roof.length);
+        this.ui.pop('Cow secured +900', '#f0b51c');
+        this.voice.say(Math.random() < 0.6 ? 'cow_01' : 'cow_02', 5, 3);
+        this.chat('cow');
+        if (this.roof.length >= 5) this.win();
+        return false;
+      }
+      return true;
+    });
+    if (this.missed > 7) this.lose('Earl is counting his cows. He is not happy.');
+  }
+
+  private shedCow() {
+    const c = this.roof.pop();
+    if (!c) return;
+    c.state = 'air';
+    c.target = null;
+    c.v.copy(this.truck.v).multiplyScalar(0.5);
+    c.v.y = 5;
+    c.w.set(3, 1, 2);
+    this.voice.say('cow_03', 6, 3);
+    this.snd.moo(true);
+  }
+  private roofCows() {
+    this.hero.root.updateMatrixWorld(true);
+    this.roof.forEach((c, i) => {
+      const o = [[0, 1.95, -0.6], [-0.55, 2.0, -1.4], [0.5, 2.0, 0.1], [0.0, 2.95, -0.5], [0.1, 3.0, -1.5]][i % 5];
+      c.p.set(o[0], o[1] - 0.95 + 0.05 * Math.sin(this.time * 9 + i), o[2]).applyMatrix4(this.hero.root.matrixWorld);
+      c.q.copy(this.truck.q).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 1.2 + i * 1.7, 0.05 * Math.sin(this.time * 7 + i * 2))));
+      this.cattle.pose(c, this.time);
+    });
+  }
+
+  private dropProbe() {
+    if (this.probeStock <= 0) {
+      this.ui.pop('No probes left', '#ffb3a6');
+      return;
+    }
+    const tr = this.truck;
+    if (this.probes.some((p) => !p.done && Math.hypot(p.x - tr.p.x, p.z - tr.p.z) < 45)) {
+      this.ui.pop('Too close to the last probe', '#ffb3a6');
+      return;
+    }
+    const f = tr.forward(_v);
+    const x = tr.p.x + f.x * 4;
+    const z = tr.p.z + f.z * 4;
+    const m = new Mesher().cyl(0, 0.16, 0, 0.62, 0.32, '#ee6a1c', [0, 0, 0], 0.4, 20).cyl(0, 0.36, 0, 0.4, 0.1, '#f4f2ea', [0, 0, 0], 0.18, 20).cyl(0, 0.75, 0, 0.02, 0.8, '#dddddd').ball(0, 1.16, 0, 0.07, 0.07, 0.07, '#ff3020');
+    for (let i = 0; i < 6; i++) m.ball(Math.cos(i * 1.047) * 0.52, 0.22, Math.sin(i * 1.047) * 0.52, 0.06, 0.06, 0.06, '#15181a', 8);
+    const mesh = new THREE.Mesh(m.build(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, emissive: '#ff5a1c', emissiveIntensity: 0.25 }));
+    mesh.scale.setScalar(1.35);
+    mesh.position.set(x, this.world.land.ground(x, z), z);
+    mesh.castShadow = true;
+    this.world.scene.add(mesh);
+    this.probes.push({ x, z, min: 1e9, done: false, mesh });
+    this.probeStock--;
+    this.snd.clunk();
+    this.voice.say('probe_01', 4, 4);
+  }
+  private probeRules(gap: number) {
+    const h = this.hud;
+    h.big = `${this.probeHits} of 5`;
+    h.progress = this.probeHits / 5;
+    h.hint = `${this.input.usingTouch ? 'Tap Use' : 'Press E'} to drop one in its path. ${this.probeStock} left.`;
+    const R = this.tornado.shape.r0 + 10;
+    for (const p of this.probes) {
+      if (p.done) continue;
+      const d = Math.hypot(p.x - this.tornado.x, p.z - this.tornado.z);
+      p.min = Math.min(p.min, d);
+      if (d < R) {
+        p.done = true;
+        p.mesh.visible = false;
+        this.probeHits++;
+        const pts = Math.round(1100 + clamp(260 - gap, 0, 220) * 5);
+        this.score += pts;
+        this.ui.pop(`Direct hit +${fmt(pts)}`, '#f0b51c');
+        this.snd.good(this.probeHits);
+        this.voice.say('probe_02', 5, 3);
+        if (this.probeHits >= 5) this.win();
+      } else if (d > p.min + 45 && p.min < 160) {
+        p.done = true;
+        this.ui.pop('It missed the probe', '#ffb3a6');
+        this.voice.say('probe_03', 4, 4);
+      }
+    }
+    if (this.probeStock <= 0 && this.probeHits < 5 && this.probes.every((p) => p.done)) this.lose('Out of probes. Dana has questions about the budget.');
+  }
+
+  private finaleRules(dt: number, gap: number) {
+    const m = this.mission;
+    const h = this.hud;
+    const tr = this.truck;
+    if (this.stage === 0) {
+      const left = m.length - this.prog;
+      h.big = `${fmt(Math.max(0, left * FT))} ft to go`;
+      h.progress = this.prog / m.length;
+      if (this.t > 18) this.voice.say('wedge_01', 2, 45);
+      if (left <= 0) {
+        this.stage = 1;
+        this.voice.say('anchor_01', 8, 0);
+        this.finish.visible = false;
+        this.ui.pop('Stop here and drop the spikes', '#f0b51c');
+      }
+    } else if (this.stage === 1) {
+      h.goal = 'Stop and drop the spikes';
+      h.big = tr.anchored > 0.8 ? 'Hold on' : tr.speed > 2.5 ? 'Stop the truck' : this.input.usingTouch ? 'Hold Use' : 'Hold F';
+      h.hint = 'It is coming straight over you.';
+      const ch = this.tornado.chase;
+      if (ch && tr.anchored > 0.8) {
+        this.tornado.chase = null;
+        this.tornado.aim = { x: tr.p.x, z: tr.p.z, v: 17 };
+      }
+      if (tr.anchored > 0.8 && gap < -20) {
+        this.stage = 2;
+        this.insideT = 0;
+        this.voice.say('close_04', 8, 0);
+      }
+    } else if (this.stage === 2) {
+      this.insideT += dt;
+      h.goal = 'Inside the tornado';
+      const fight = this.insideT < 13;
+      if (fight) {
+        // Gusts push the needle; steer against them.
+        const g = Math.sin(this.time * 1.9) * 0.9 + Math.sin(this.time * 4.3 + 1) * 0.55;
+        this.strainV += (g * 1.5 + this.strain * 1.2 + this.input.steer * 4.4) * dt;
+        this.strainV *= Math.exp(-1.7 * dt);
+        this.strain = clamp(this.strain + this.strainV * dt, -1, 1);
+        h.balance = this.strain;
+        h.big = `${Math.ceil(13 - this.insideT)} seconds`;
+        h.hint = '';
+        this.shake(dt * 0.9);
+        if (Math.abs(this.strain) > 0.93) {
+          this.damage(dt * 26);
+          this.shake(dt * 2);
+        }
+        if (Math.random() < dt * 2) this.wx.burst('spark', 8, tr.p.x, tr.p.y, tr.p.z, 4, 3);
+      } else {
+        this.strainV = 0;
+        h.big = this.rocket ? 'Data incoming' : this.input.usingTouch ? 'Tap Use to launch' : 'Press E to launch';
+        h.hint = 'The eye. Put the rocket up it.';
+        this.voice.say('anchor_03', 5, 30);
+      }
+      if (this.rocket) {
+        const r = this.rocket;
+        r.t += dt;
+        r.v += 46 * dt;
+        r.mesh.position.y += r.v * dt;
+        r.mesh.rotation.y += dt * 8;
+        this.wx.burst('smoke', 2, r.mesh.position.x, r.mesh.position.y - 1, r.mesh.position.z, 0.6, -2, 0, 0, 1.6);
+        this.wx.burst('spark', 2, r.mesh.position.x, r.mesh.position.y - 0.9, r.mesh.position.z, 1, -6);
+        if (r.t > 4.2) {
+          this.score += 5000;
+          this.win();
+        }
+      }
+    }
+  }
+  private launch() {
+    if (this.insideT < 13) return;
+    const g = new THREE.Group();
+    const m = new Mesher().cyl(0, 0, 0, 0.11, 1.3, '#f4f2ea').cyl(0, 0.85, 0, 0.11, 0.42, '#b3261c', [0, 0, 0], 0.01);
+    for (let i = 0; i < 3; i++) m.box(Math.cos(i * 2.094) * 0.18, -0.55, Math.sin(i * 2.094) * 0.18, 0.22, 0.32, 0.03, '#b3261c', [0, -i * 2.094, 0]);
+    g.add(new THREE.Mesh(m.build(), new THREE.MeshStandardMaterial({ vertexColors: true, emissive: '#ffffff', emissiveIntensity: 0.15 })));
+    g.position.copy(this.truck.p);
+    g.position.y += 2.3;
+    this.world.scene.add(g);
+    this.rocket = { mesh: g, v: 6, t: 0 };
+    this.voice.say('rocket_01', 8, 0);
+    this.snd.boost();
+  }
+
+  private freeRules(dt: number, gap: number, framed: boolean, heat: number) {
+    const h = this.hud;
+    const t = this.tornado;
+    this.freeT -= dt;
+    if (this.freeT < 0) {
+      if (t.want < 0.5) {
+        const a = Math.random() * TAU;
+        const d = 650 + Math.random() * 350;
+        const x = clamp(this.truck.p.x + Math.sin(a) * d, -2700, 2700);
+        const z = clamp(this.truck.p.z + Math.cos(a) * d, -2700, 2700);
+        const shape = (['rope', 'cone', 'stovepipe', 'drill', 'multi', 'wedge'] as ShapeId[])[Math.floor(Math.random() * 6)];
+        t.place(x, z, shape, 0);
+        t.want = 1;
+        t.wander = true;
+        t.heading = Math.atan2(this.truck.p.x - x, this.truck.p.z - z) + (Math.random() - 0.5) * 0.8;
+        this.freeT = 110 + Math.random() * 70;
+        this.voice.say('drop', 5, 0);
+        this.ui.pop(`${SHAPES[shape].name} on the ground`, '#f0b51c');
+      } else {
+        t.want = 0;
+        t.morph('rope');
+        this.freeT = 20;
+      }
+    }
+    if (framed && gap < 650) this.filmed += dt * 42 * heat * (this.truck.long < -3 ? 2 : 1);
+    h.goal = 'Open chase';
+    h.big = `$${fmt(this.filmed)}`;
+    h.hint = t.want < 0.5 ? 'Nothing on the ground yet.' : framed && gap < 650 ? (this.truck.long < -3 ? 'Filming in reverse pays double.' : 'Filming. Back up to double it.') : 'Point the nose at the storm to film it.';
+    const g = this.world.places.gas;
+    if (Math.hypot(this.truck.p.x - g.x, this.truck.p.z - g.z) < 17 && this.truck.speed < 2 && this.truck.health < 100) {
+      this.truck.health = Math.min(100, this.truck.health + dt * 22);
+      if (this.truck.health >= 100) {
+        this.hero.repair();
+        this.crack = 0;
+        this.ui.pop('Truck repaired', '#4be08b');
+        this.snd.good();
+      }
+    }
+  }
+
+  /** Decides what Weed is screaming about. */
+  private director(dt: number, gap: number, storm: boolean, near: ReturnType<World['land']['roads']['nearest']>) {
+    const tr = this.truck;
+    const m = this.mission;
+    const vl = tr.long;
+    this.stillT = tr.speed < 2 && tr.anchored < 0.1 ? this.stillT + dt : 0;
+    this.fwdT = vl > 3 ? this.fwdT + dt : 0;
+    const intro = this.t < 2;
+    const calm = !storm || gap > 700;
+    if (!intro && !calm && this.stage === 0) {
+      if (gap < 38) this.voice.say('close', 4, 4.5);
+      if (this.fwdT > 0.8 && m.reverseOnly === false && gap < 420) this.voice.say('forward', 3, 9);
+      if (this.stillT > 2.2) this.voice.say('stuck', 3, 8);
+      if (near && near.dist > near.road.half + 5 && tr.speed > 5) this.voice.say('offroad', 2, 14);
+      const every = gap < 60 ? 2.6 : gap < 110 ? 4.2 : gap < 200 ? 7 : 13;
+      if (vl < 3) this.voice.say('backup', gap < 60 ? 3 : 2, every);
+      if (gap > 300 && this.t > 20 && m.kind !== 'finale') this.voice.say('safe', 1, 22);
+      if (m.mood === 'night') this.voice.say(U.uFlash.value > 0.5 ? 'night_02' : 'night_01', 1, 26);
+      if (m.kind === 'trailer') this.voice.say('trailer_02', 1, 34);
+      if (this.wx.hailAmount > 0.2) this.voice.say('haz_hail', 1, 45);
+    }
+    // Road ahead of the tailgate: bends first, then things to hit.
+    const h = this.hud;
+    h.turn = null;
+    h.behind = 999;
+    if (near && near.road.kind !== 'street') {
+      const travel = -vl > 2 ? Math.sign(-(tr.forward(_v).x * near.tx + _v.z * near.tz)) || m.dir : 0;
+      if (travel) {
+        for (let d = 40; d <= 150; d += 14) {
+          const c = this.world.land.roads.curvature(near.road, near.s + travel * d) * travel;
+          if (Math.abs(c) < 0.0072) continue;
+          // Curving right in the direction of travel is a left on screen when facing the storm.
+          const right = c > 0;
+          // A trailer goes the opposite way to the wheel.
+          const screenRight = (this.mode === 'road' ? right : !right) !== this.trailer.on;
+          h.turn = screenRight ? 'right' : 'left';
+          h.turnFt = d * FT;
+          if (d < 85) this.voice.say(h.turn, 3, 7);
+          break;
+        }
+      }
+      for (const c of this.traffic.cars) {
+        if (!c.on) continue;
+        const dx = c.p.x - tr.p.x;
+        const dz = c.p.z - tr.p.z;
+        const al = -(dx * _v.x + dz * _v.z);
+        const sd = Math.abs(dx * _v.z - dz * _v.x);
+        if (al > 0 && al < 75 && sd < 2.6) {
+          h.behind = Math.min(h.behind, al);
+          if (al < 60 && vl < -7) this.voice.say(c.kind === 'tractor' ? 'haz_tractor' : 'haz_car', 3, 8);
+        }
+      }
+      if (vl < -6) {
+        const a = this.world.land.roads.at(near.road, near.s + travel * 55);
+        if (a.bridge) this.voice.say('haz_bridge', 3, 25);
+      }
+    }
+    if (this.finish.visible && gap < 400 && m.length - this.prog < 60 && this.stage === 0) h.turn = null;
+
+    this.chatT -= dt;
+    if (this.chatT < 0) {
+      this.chatT = storm && gap < 90 ? 0.55 + Math.random() * 0.5 : 1.8 + Math.random() * 2.4;
+      this.chat(this.fwdT > 1 && !m.reverseOnly ? 'forward' : storm && gap < 90 ? 'close' : gap > 320 && Math.random() < 0.4 ? 'far' : 'idle');
+    }
+    const w = this.hero.weed;
+    const g = this.voice.level > 0.15 ? (gap < 70 ? 'hands' : this.time % 5 < 2.6 ? 'point' : h.turn ? 'side' : 'back') : gap < 120 ? 'brace' : 'camera';
+    w.gesture = this.face.weed.gesture = g;
+  }
+
+  /** Keeps traffic, parked chasers and pickups coming, always beyond the tailgate. */
+  private fillRoad(first: boolean) {
+    const m = this.mission;
+    if (m.kind === 'free') {
+      if (!first && (this.spawnT -= 1 / 60) > 0) return;
+      this.spawnT = 1.2;
+      if (this.traffic.active < 12) {
+        const n = this.world.land.roads.nearest(this.truck.p.x, this.truck.p.z, 80);
+        if (n && n.road.kind !== 'street') {
+          const s = n.s + (Math.random() < 0.5 ? -1 : 1) * (170 + Math.random() * 220);
+          if (n.road.closed || (s > 20 && s < n.road.length - 20)) this.spawnCar(n.road, s, Math.random() < 0.5 ? 1 : -1, Math.random() < 0.2);
+        }
+      }
+      return;
+    }
+    const total = m.traffic + m.oncoming + m.parked;
+    if (!total) return;
+    const dens = clamp(560 / total, 30, 240);
+    const me = m.s + m.dir * this.prog;
+    let guard = 0;
+    while ((this.headS - me) * m.dir < (first ? 420 : 380) && guard++ < 24) {
+      this.headS += m.dir * dens * (0.6 + Math.random() * 0.8);
+      const done = m.length ? (this.headS - m.s) * m.dir > m.length + 60 : false;
+      if (done || (!this.road.closed && (this.headS < 30 || this.headS > this.road.length - 30))) continue;
+      const r = Math.random() * total;
+      if (r < m.traffic) this.spawnCar(this.road, this.headS, m.dir, false);
+      else if (r < m.traffic + m.oncoming) this.spawnCar(this.road, this.headS, -m.dir as 1 | -1, false);
+      else this.spawnCar(this.road, this.headS, Math.random() < 0.5 ? 1 : -1, true);
+    }
+  }
+  private spawnCar(road: Road, s: number, dir: 1 | -1, parked: boolean) {
+    for (const c of this.traffic.cars) if (c.on && c.road === road && Math.abs(c.s - s) < 15) return;
+    const side = Math.random() < 0.5 ? 1 : -1;
+    if (parked) this.traffic.place(road, s, dir, 'parked', 0, ['suv', 'tour', 'pickup', 'news', 'police', 'sedan'], side * (road.half + 0.6));
+    else this.traffic.place(road, s, dir, 'drive', this.mission.kind === 'convoy' ? 5 + Math.random() * 7 : 8 + Math.random() * 7, road.kind === 'dirt' ? ['pickup', 'tractor', 'suv'] : undefined);
+  }
+
+  private collect(dt: number) {
+    const m = this.mission;
+    const tr = this.truck;
+    if (m.kind !== 'free' && m.kind !== 'trailer' && this.prog + 200 > this.pickS) {
+      const p = this.pickups.find((q) => !q.on && (q.kind === 'drink' || tr.health < 75));
+      const s = m.s + m.dir * (this.pickS + 90);
+      this.pickS += 300 + Math.random() * 200;
+      if (p && (this.road.closed || (s > 10 && s < this.road.length - 10)) && (!m.length || this.pickS < m.length)) {
+        const a = this.world.land.roads.at(this.road, s);
+        const lat = (Math.random() < 0.5 ? 1 : -1) * this.road.half * 0.5;
+        Object.assign(p, { on: true, x: a.x - a.tz * lat, z: a.z + a.tx * lat, y: a.y + 1.15 });
+        p.mesh.visible = true;
+        p.mesh.position.set(p.x, p.y, p.z);
+      }
+    }
+    for (const p of this.pickups) {
+      if (!p.on) continue;
+      p.mesh.rotation.y += dt * 2.4;
+      p.mesh.position.y = p.y + Math.sin(this.time * 3 + p.x) * 0.12;
+      const d = Math.hypot(p.x - tr.p.x, p.z - tr.p.z);
+      if (d < 2.9) {
+        p.on = false;
+        p.mesh.visible = false;
+        if (p.kind === 'drink') {
+          this.scream = 1;
+          this.score += 200;
+          this.ui.pop('Pull Cord Energy: scream refilled', '#f0b51c');
+        } else {
+          tr.health = Math.min(100, tr.health + 30);
+          this.ui.pop('Duct tape: truck +30', '#4be08b');
+        }
+        this.snd.good(p.kind === 'drink' ? 4 : 0);
+      } else if (d > 60 && (p.x - tr.p.x) * tr.forward(_v).x + (p.z - tr.p.z) * _v.z > 0) {
+        p.on = false;
+        p.mesh.visible = false;
+      }
+    }
+  }
+
+  private populate(dt: number) {
+    this.popT -= dt;
+    if (this.popT > 0) return;
+    this.popT = 0.5;
+    const b = this.truck.forward(_v).multiplyScalar(-1);
+    if (this.mission.kind !== 'cows') this.cattle.populate(this.truck.p, b.x, b.z, 9);
+    const town = Math.max(Math.abs(this.truck.p.x), Math.abs(this.truck.p.z)) < 380;
+    this.crowd.populate(this.truck.p, b.x, b.z, this.road, this.s, town || this.mission.kind === 'convoy');
+  }
+
+  private tyres(dt: number) {
+    const tr = this.truck;
+    if (tr.speed < 2) return;
+    for (const w of tr.wheels) {
+      if (!w.contact) continue;
+      const k = w.surface === 'road' ? w.slip * 26 + (U.uWet.value > 0.4 ? tr.speed * 0.5 : 0) : tr.speed * 0.9;
+      if (Math.random() > k * dt) continue;
+      const kind = w.surface === 'road' ? (w.slip > 0.3 && U.uWet.value < 0.5 ? 'smoke' : 'splash') : U.uWet.value > 0.6 ? 'mud' : 'dust';
+      this.wx.puff(kind, w.gx, w.gy + 0.15, w.gz, tr.v.x * 0.3, kind === 'mud' ? 4 : 0.8, tr.v.z * 0.3, kind === 'mud' ? 1.4 : 1);
+    }
+    if (tr.health < 35 && Math.random() < dt * 14) {
+      const f = tr.forward(_v);
+      this.wx.puff('smoke', tr.p.x + f.x * 2, tr.p.y + 0.6, tr.p.z + f.z * 2, tr.v.x * 0.6, 1.5, tr.v.z * 0.6, 1.2);
+    }
+    if (tr.boosting) {
+      const f = tr.forward(_v);
+      for (const s of [-1, 1]) {
+        const x = tr.p.x + f.z * s * 1.02 - f.x * 2.2;
+        const z = tr.p.z - f.x * s * 1.02 - f.z * 2.2;
+        this.wx.puff('spark', x, tr.p.y + 1.6, z, tr.v.x * 0.6 + f.x * 5, 7, tr.v.z * 0.6 + f.z * 5, 2.4);
+      }
+    }
+  }
+
+  private camera(dt: number, gap: number) {
+    const tr = this.truck;
+    const cam = this.cam;
+    const h = tr.heading;
+    const sh = this.save.shake ? 1 : 0;
+    this.trauma = Math.max(0, this.trauma - dt * 1.3);
+    const rumble = this.tornado.strength * sat(1 - gap / 170) * 0.2;
+    const sk = (this.trauma ** 2 * 0.7 + rumble * 0.25) * sh;
+    const T = this.time;
+    const n = (a: number, b: number) => Math.sin(T * a + b) * 0.6 + Math.sin(T * a * 1.9 + b * 2) * 0.4;
+    this.speedBlur = damp(this.speedBlur, sat((tr.speed - 17) / 22) * 0.075 + (tr.boosting ? 0.06 : 0), 4, dt);
+    let fov = 60 + sat(tr.speed / 34) * 10 + (tr.boosting ? 8 : 0);
+    cam.up.set(0, 1, 0);
+
+    if (this.phase === 'caught' || (this.phase === 'lost' && tr.lofted)) {
+      const a = this.camYaw + Math.PI + this.endT * 0.25;
+      this.camPos.lerp(_v.set(tr.p.x + Math.sin(a) * 17, tr.p.y * 0.45 + 5, tr.p.z + Math.cos(a) * 17), 1 - Math.exp(-2.2 * dt));
+      this.camPos.y = Math.max(this.camPos.y, this.world.land.ground(this.camPos.x, this.camPos.z) + 1.2);
+      cam.position.copy(this.camPos);
+      cam.lookAt(tr.p);
+      fov = 58;
+    } else if (this.phase === 'won' || this.phase === 'lost') {
+      const a = h + 0.7 + this.endT * 0.24;
+      this.camPos.lerp(_v.set(tr.p.x + Math.sin(a) * 7.5, tr.p.y + 1.5, tr.p.z + Math.cos(a) * 7.5), 1 - Math.exp(-2.4 * dt));
+      this.camPos.y = Math.max(this.camPos.y, this.world.land.ground(this.camPos.x, this.camPos.z) + 0.5);
+      cam.position.copy(this.camPos);
+      cam.lookAt(tr.p.x, tr.p.y + 0.6, tr.p.z);
+      fov = 52;
+    } else if (this.mode === 'cab') {
+      this.hero.root.updateMatrixWorld(true);
+      cam.position.set(0.44, 0.93 + n(17, 1) * 0.004 * (1 + tr.speed * 0.1), 0.1).applyMatrix4(this.hero.root.matrixWorld);
+      const yaw = this.input.glance ? Math.PI * 0.97 : -this.input.lookX * 0.9;
+      this.camYaw = damp(this.camYaw, yaw, 12, dt);
+      const d = _v.set(Math.sin(this.camYaw), 0.05 - this.input.lookY * 0.35, Math.cos(this.camYaw)).transformDirection(this.hero.root.matrixWorld);
+      cam.up.set(0, 1, 0).applyQuaternion(tr.q).lerp(_u.set(0, 1, 0), 0.4).normalize();
+      cam.lookAt(d.add(cam.position));
+      fov = 74;
+    } else {
+      const look = this.input.glance !== (this.mode === 'road');
+      // The view trails the truck's heading, so slides are visible.
+      const v = tr.speed > 5 && tr.long < 0 ? Math.atan2(-tr.v.x, -tr.v.z) : h;
+      const target = h + wrapAngle(v - h) * 0.45;
+      if (Math.abs(this.camYaw) < 7) this.camYaw += wrapAngle(target - this.camYaw) * (1 - Math.exp(-5.5 * dt));
+      this.camYaw = wrapAngle(this.camYaw);
+      const lift = this.trailer.on ? 1.5 : this.hero.pad.visible ? 1.3 : 0;
+      const dist = (look ? 7.4 : 7.6) + tr.speed * 0.045 + (this.trailer.on && !look ? 6 : 0);
+      const dir = look ? 1 : -1;
+      const sx = Math.sin(this.camYaw) * dir;
+      const cz = Math.cos(this.camYaw) * dir;
+      const y = tr.p.y + (look ? 3.1 : 2.35) + lift;
+      this.camPos.set(tr.p.x + sx * dist, damp(this.camPos.y, y, 7, dt), tr.p.z + cz * dist);
+      this.camPos.y = Math.max(this.camPos.y, this.world.land.ground(this.camPos.x, this.camPos.z) + 0.7);
+      cam.position.copy(this.camPos);
+      // Facing the storm, tilt up as it nears so the funnel towers.
+      const tilt = look ? -0.13 : 0.035 + 0.1 * sat(1 - gap / 380) * this.tornado.strength - lift * 0.03;
+      cam.lookAt(cam.position.x - sx * 10, cam.position.y + tilt * 10, cam.position.z - cz * 10);
+    }
+    cam.position.x += n(31, 0) * sk * 0.5;
+    cam.position.y += n(37, 2) * sk * 0.4;
+    cam.rotateZ(n(27, 4) * sk * 0.07);
+    cam.fov = damp(cam.fov, fov, 5, dt);
+
+    // The mirror always shows whatever the main view cannot see.
+    const front = this.mode === 'road' && this.phase === 'play';
+    this.pipMirror = !front;
+    const p = this.pipCam;
+    this.hero.root.updateMatrixWorld(true);
+    p.position.set(0, front ? 1.75 : 1.5, front ? 0.9 : -2.95).applyMatrix4(this.hero.root.matrixWorld);
+    if (this.trailer.on && !front) p.position.set(0, 2.1, -2.75).applyMatrix4(this.trailer.group.matrixWorld);
+    const dir = this.trailer.on && !front ? _v.set(-Math.sin(this.trailer.group.rotation.y), -0.24, -Math.cos(this.trailer.group.rotation.y)) : _v.set(0, front ? 0.12 : -0.13, front ? 1 : -1).transformDirection(this.hero.root.matrixWorld);
+    p.lookAt(dir.add(p.position));
+  }
+
+  private readouts(dt: number, gap: number, storm: boolean, near: ReturnType<World['land']['roads']['nearest']>) {
+    const h = this.hud;
+    const tr = this.truck;
+    void near;
+    h.mph = tr.speed * MPH;
+    h.gear = tr.anchored > 0.5 ? 'P' : tr.long > 0.8 ? 'D' : 'R';
+    h.scream = this.scream;
+    h.health = tr.health;
+    h.gapFt = gap * FT;
+    h.hideStorm = !storm;
+    h.stormName = `${SHAPES[(Object.keys(SHAPES) as ShapeId[]).reduce((a, b) => (Math.abs(SHAPES[a].r0 - this.tornado.shape.r0) + Math.abs(SHAPES[a].r1 - this.tornado.shape.r1) < Math.abs(SHAPES[b].r0 - this.tornado.shape.r0) + Math.abs(SHAPES[b].r1 - this.tornado.shape.r1) ? a : b))].name}${this.mult > 1 ? `, score x${this.mult}` : ''}`;
+    h.danger = storm ? sat(1 - gap / 75) : 0;
+    h.steer = tr.steer;
+    h.viewers = this.viewers;
+    this.ui.update(dt, h, this.voice.level);
+    this.acc += dt;
+    if (this.acc > 0.05) {
+      this.acc = 0;
+      const view = this.mode === 'cab' ? tr.heading : this.camYaw + (this.mode === 'road' ? Math.PI : 0);
+      const m = this.mission;
+      let goal: { x: number; z: number } | null = null;
+      if (this.finish.visible) goal = this.finish.position;
+      else if (this.drops[0]) goal = this.drops[0];
+      this.ui.radar(this.world, tr.p.x, tr.p.z, view, this.mode !== 'road', { x: this.tornado.x, z: this.tornado.z, k: this.tornado.strength, r: this.tornado.core }, this.traffic.cars.filter((c) => c.on).map((c) => ({ x: c.p.x, z: c.p.z, c: c.kind === 'police' ? '#7db4ff' : '#ff8a5c' })), m.kind === 'free' ? this.world.places.gas : goal, this.time);
+      this.hero.drawRadar(this.time, { x: this.tornado.x - tr.p.x, z: this.tornado.z - tr.p.z }, this.tornado.strength);
+    }
+  }
+
+  /** Runs in every phase: characters, effects, sound. */
+  private shared(dt: number) {
+    const tr = this.truck;
+    const night = this.light.mood.look.night;
+    const gap = this.tornado.gapTo(tr.p.x, tr.p.z);
+    if (this.phase === 'title') this.tornado.update(dt, { x: tr.p.x, z: tr.p.z, v: 0 });
+    const panic = clamp(0.25 + this.tornado.strength * sat(1 - gap / 320), 0, 1);
+    this.hero.weed.open = this.voice.level;
+    this.hero.weed.panic = panic;
+    this.hero.weed.lookYaw = this.hud.turn && this.phase === 'play' ? -1.2 : Math.sin(this.time * 0.9) * 0.4 + (this.time % 7 < 1.6 ? 1.1 : 0);
+    this.hero.weed.lookPitch = 0.12;
+    this.hero.driver.lookYaw = this.input.glance ? 1.3 : this.steerIn * 0.4;
+    this.hero.driver.panic = panic * 0.4;
+    this.hero.update(dt, this.time, night, tr.long < -0.3 || this.input.back > 0, this.input.brake > 0);
+    this.hero.weed.update(dt, this.time);
+    this.hero.driver.update(dt, this.time);
+    this.face.weed.lookYaw = Math.sin(this.time * 0.9) * 0.3 - (this.hud.turn ? 0.7 : 0);
+    this.face.weed.lookPitch = Math.sin(this.time * 0.6) * 0.1;
+    this.face.update(dt, this.time, -tr.long, this.voice.level, panic, this.trauma, night);
+    this.wx.update(dt, this.cam.position, tr.v, this.phase === 'title' ? this.tornadoBearing() : Math.atan2(this.tornado.x - this.cam.position.x, this.tornado.z - this.cam.position.z));
+    this.light.update(_v.copy(tr.p).addScaledVector(_u.set(this.cam.getWorldDirection(_u).x, 0, _u.z), 26));
+    this.music.intensity = damp(this.music.intensity, this.tornado.strength * sat(1.15 - gap / 330), 0.8, dt);
+    this.music.update();
+    this.voice.update(dt);
+    if (this.phase !== 'title') {
+      const slip = Math.max(...tr.wheels.map((w) => w.slip));
+      const pol = Math.min(...this.traffic.cars.map((c) => (c.on && c.kind === 'police' ? c.p.distanceTo(tr.p) : 999)));
+      this.snd.update(dt, {
+        speed: tr.speed, long: tr.long, throttle: this.phase === 'play' ? Math.max(this.input.back, this.input.brake * 0.3) : 0, rpmLoad: 0, boost: tr.boosting, tornadoGap: Math.max(0, gap), tornadoPower: this.tornado.strength, wind: 14 + sat(1 - gap / 260) * 80, rain: this.wx.rainAmount,
+        hail: this.wx.hailAmount, slip, surface: tr.wheels[2].surface, airborne: tr.wheels.every((w) => !w.contact), sirenDist: this.tornado.strength > 0.3 ? Math.hypot(tr.p.x, tr.p.z) : 9999, inside: this.stage === 2 && this.insideT > 13 ? 1 : 0, policeDist: pol,
+      });
+    }
+  }
+  private tornadoBearing() {
+    return Math.atan2(this.tornado.x - this.cam.position.x, this.tornado.z - this.cam.position.z);
+  }
+}

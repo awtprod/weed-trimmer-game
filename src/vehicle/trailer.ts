@@ -1,0 +1,150 @@
+import * as THREE from 'three';
+import { clamp } from '../core/math';
+import type { World } from '../world/world';
+import { Mesher } from './mesher';
+import type { Truck } from './physics';
+
+const HITCH = 3.05;
+const LEN = 5.2;
+
+/** Dana's mobile radar on a single axle. When you back up, it goes first and it does not want to. */
+export class Trailer {
+  readonly group = new THREE.Group();
+  private dish = new THREE.Group();
+  private ax = 0;
+  private az = 0;
+  on = false;
+  /** Angle between truck and trailer, radians. */
+  angle = 0;
+  health = 100;
+  jack = 0;
+  onHit: (speed: number) => void = () => {};
+  private cool = 0;
+
+  constructor(private world: World) {
+    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.5, metalness: 0.3 });
+    const m = new Mesher(1);
+    m.box(0, 0.72, -0.4, 2.1, 0.16, 4.0, '#2b2e2d').beam([-0.8, 0.72, 1.5], [0, 0.66, LEN], 0.12, 0.14, '#2b2e2d').beam([0.8, 0.72, 1.5], [0, 0.66, LEN], 0.12, 0.14, '#2b2e2d');
+    m.box(0, 1.35, -0.9, 1.9, 1.1, 2.0, '#e6e3d9').box(0, 1.35, 0.35, 1.7, 0.9, 0.5, '#8d928e').cyl(0, 2.15, -0.7, 0.36, 0.6, '#5b605d', [0, 0, 0], 0.28);
+    for (const s of [-1, 1]) {
+      m.box(s * 1.12, 0.82, 0, 0.34, 0.08, 1.15, '#2b2e2d').cyl(s * 1.12, 0.42, 0, 0.42, 0.26, '#171716', [0, 0, Math.PI / 2]).cyl(s * 1.26, 0.42, 0, 0.22, 0.03, '#a4a7a2', [0, 0, Math.PI / 2]);
+      m.box(s * 0.85, 0.72, -2.42, 0.24, 0.14, 0.05, new THREE.Color(2.6, 0.12, 0.08));
+      for (let i = 0; i < 5; i++) m.box(s * 0.955, 1.1, -1.7 + i * 0.36, 0.02, 0.16, 0.2, i % 2 ? '#e2a61c' : '#1a1c1b');
+    }
+    for (let i = 0; i < 8; i++) m.box(-0.92 + i * 0.263, 0.72, -2.44, 0.13, 0.14, 0.05, i % 2 ? '#e2a61c' : '#1a1c1b');
+    const body = new THREE.Mesh(m.build(), mat);
+    body.castShadow = body.receiveShadow = true;
+    const d = new Mesher(1).lathe([[0.02, 0], [0.5, 0.08], [0.95, 0.3], [1.25, 0.56], [1.22, 0.57], [0.92, 0.33], [0.02, 0.04]], '#f1efe6', new THREE.Matrix4().makeRotationX(Math.PI / 2 - 0.25), 30).beam([0, 0, 0], [0, 0.32, 1.1], 0.05, 0.05, '#777').box(0, 0.33, 1.12, 0.18, 0.18, 0.18, '#b3261c');
+    const dm = new THREE.Mesh(d.build(), mat);
+    dm.castShadow = true;
+    dm.position.y = 0.55;
+    this.dish.add(dm);
+    this.dish.position.set(0, 2.4, -0.7);
+    this.group.add(body, this.dish);
+    this.group.visible = false;
+  }
+
+  attach(t: Truck) {
+    const h = t.heading;
+    this.on = true;
+    this.group.visible = true;
+    this.health = 100;
+    this.jack = 0;
+    this.ax = t.p.x - Math.sin(h) * (HITCH + LEN);
+    this.az = t.p.z - Math.cos(h) * (HITCH + LEN);
+    this.place(t, 0);
+  }
+  detach() {
+    this.on = false;
+    this.group.visible = false;
+  }
+
+  step(dt: number, t: Truck) {
+    if (!this.on) return;
+    this.cool -= dt;
+    const h = t.heading;
+    const hx = t.p.x - Math.sin(h) * HITCH;
+    const hz = t.p.z - Math.cos(h) * HITCH;
+    // The axle can only roll along its own length, so any hitch swing changes the angle.
+    let dx = hx - this.ax;
+    let dz = hz - this.az;
+    let l = Math.hypot(dx, dz) || 1;
+    dx /= l;
+    dz /= l;
+    const pull = l - LEN;
+    this.ax += dx * pull;
+    this.az += dz * pull;
+    // A little self-centring keeps it hard but fair.
+    const th = Math.atan2(dx, dz);
+    let a = Math.atan2(Math.sin(h - th), Math.cos(h - th));
+    const fix = a * 0.8 * dt * clamp(Math.abs(t.long) / 6, 0, 1.6);
+    const n = th + fix;
+    a -= fix;
+    const lim = 1.15;
+    let nh = n;
+    this.jack = clamp((Math.abs(a) - 0.6) / 0.5, 0, 1);
+    if (Math.abs(a) > lim) {
+      nh = h - Math.sign(a) * lim;
+      if (this.cool < 0 && t.speed > 2.5) {
+        this.cool = 1.2;
+        this.onHit(t.speed * 0.55);
+      }
+      t.v.multiplyScalar(Math.exp(-3.2 * dt));
+      t.w.y *= Math.exp(-4 * dt);
+      a = Math.sign(a) * lim;
+    }
+    this.angle = a;
+    this.ax = hx - Math.sin(nh) * LEN;
+    this.az = hz - Math.cos(nh) * LEN;
+    // Hits: treat the box as two circles against world colliders.
+    for (const k of [0.6, 2.0]) {
+      const cx = this.ax - Math.sin(nh) * (k - 0.9);
+      const cz = this.az - Math.cos(nh) * (k - 0.9);
+      this.world.colliders.query(cx, cz, 2, (c) => {
+        if (!c.on) return;
+        const lx = (cx - c.x) * c.c - (cz - c.z) * c.s;
+        const lz = (cx - c.x) * c.s + (cz - c.z) * c.c;
+        const qx = c.hz === 0 ? 0 : clamp(lx, -c.hx, c.hx);
+        const qz = c.hz === 0 ? 0 : clamp(lz, -c.hz, c.hz);
+        const r = 1.05 + (c.hz === 0 ? c.hx : 0);
+        const d = Math.hypot(lx - qx, lz - qz);
+        if (d >= r) return;
+        if (c.mass < 1e5) {
+          this.world.smash(c.owner, t.v);
+          if (c.mass > 100) this.bump(t, 0.35);
+        } else {
+          const nx = (lx - qx) / (d || 1);
+          const nz = (lz - qz) / (d || 1);
+          const wx = nx * c.c + nz * c.s;
+          const wz = -nx * c.s + nz * c.c;
+          const vn = t.v.x * wx + t.v.z * wz;
+          if (vn < 0) t.v.addScaledVector(new THREE.Vector3(wx, 0, wz), -vn * 1.2);
+          t.p.x += wx * (r - d) * 0.6;
+          t.p.z += wz * (r - d) * 0.6;
+          this.bump(t, 1);
+        }
+      });
+    }
+    this.place(t, dt);
+  }
+
+  private bump(t: Truck, k: number) {
+    if (this.cool > 0 || t.speed < 2) return;
+    this.cool = 0.5;
+    this.onHit(t.speed * k);
+  }
+
+  private place(t: Truck, dt: number) {
+    const hx = t.p.x - Math.sin(t.heading) * HITCH;
+    const hz = t.p.z - Math.cos(t.heading) * HITCH;
+    const y = this.world.land.ground(this.ax, this.az);
+    const hy = this.world.land.ground(hx, hz);
+    this.group.position.set(this.ax, y, this.az);
+    this.group.rotation.set(-Math.atan2(hy - y, LEN), Math.atan2(hx - this.ax, hz - this.az), 0, 'YXZ');
+    this.dish.rotation.y += dt * 0.9;
+    this.group.updateMatrixWorld(true);
+  }
+  get pos() {
+    return this.group.position;
+  }
+}
