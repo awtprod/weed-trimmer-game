@@ -134,6 +134,8 @@ export async function loadTrees() {
 const OF = [[0, 1, 2], [3, 4], [5], [6], [7, 8]];
 const VIEWS = 8;
 const CELL = 256;
+/** Speckled hand-over between the thin mesh and the picture, so trees do not pop as the truck passes. */
+const DITHER = 'float spk(){ return fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))); }';
 export interface Tree { x: number; y: number; z: number; s: number; rot: number; kind: number; model: number; alive: boolean }
 
 /** Trees at three levels of detail: full mesh, thin mesh, and pictures of the full mesh from eight sides. */
@@ -151,6 +153,12 @@ export class Forest {
   private at = new THREE.Vector3(1e9, 0, 0);
   private far = 0;
   private dirty = true;
+
+  /** Distances over which a model hands over to its picture. */
+  private band(k: number): [number, number] {
+    const b = 105 * this.detail * (this.models[k].leaf === 4 || k >= OF[4][0] ? 0.45 : 1);
+    return [b * 0.82, b];
+  }
 
   constructor(private detail: number) {
     const len = new DataView(file!).getUint32(0, true);
@@ -180,23 +188,27 @@ export class Forest {
     for (const m of this.models) {
       this.nearGeo.push(geo(m.lods[0]));
       this.farGeo.push(geo(m.lods[1]));
-      this.mats.push(this.leafMaterial(m));
+      this.mats.push(this.leafMaterial(m, this.mats.length));
     }
     file = null;
   }
 
-  private leafMaterial(md: Model) {
+  private leafMaterial(md: Model, k: number) {
+    const [b0, b1] = this.band(k).map((v) => v.toFixed(2));
     const m = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide, map: leaves });
     const cell = md.leaf < 0 ? 'vec2(0.0)' : `vec2(${(md.leaf % 2) * 0.5}, ${md.leaf < 2 ? 0.5 : 0})`;
     const tint = ['vec3(0.62,0.72,0.55)', 'vec3(0.86,0.95,0.80)', 'vec3(0.70,0.74,0.60)', 'vec3(0.50,0.60,0.50)', 'vec3(1.0)'][md.leaf < 0 ? 4 : md.leaf];
     m.onBeforeCompile = (s) => {
       linkStorm(s);
       s.vertexShader = s.vertexShader
-        .replace('#include <common>', `#include <common>\n${GLSL_STORM}\nattribute vec2 aLeaf; varying vec3 vLeaf; varying vec3 vTp;`)
+        .replace('#include <common>', `#include <common>\n${GLSL_STORM}\nattribute vec2 aLeaf; varying vec3 vLeaf; varying vec3 vTp; flat varying float vFade;`)
         .replace('#include <begin_vertex>', `#include <begin_vertex>
 { vec2 ip = vec2(0.0);
 #ifdef USE_INSTANCING
  ip = instanceMatrix[3].xz;
+ vFade = smoothstep(${b0}, ${b1}, distance(ip, cameraPosition.xz));
+#else
+ vFade = 0.0;
 #endif
  vLeaf = vec3(aLeaf, fract(ip.x * 0.137 + ip.y * 0.071)); vTp = position;
  vec2 w = stormWind(ip); float sp = length(w); float hh = position.y * position.y * ${(0.9 / md.h).toFixed(4)} * 0.12;
@@ -210,8 +222,9 @@ export class Forest {
  float ph = uTime * (6.0 + sp * 0.12) + position.x * 3.1 + position.z * 2.7 + position.y * 1.3;
  transformed += aLeaf.x * uv.y * vec3(sin(ph), 0.6 * sin(ph * 1.31 + 1.0), cos(ph * 0.87)) * min(0.025 + sp * 0.0022, 0.17); }`);
       s.fragmentShader = s.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vLeaf; varying vec3 vTp; float trans;')
+        .replace('#include <common>', '#include <common>\nvarying vec3 vLeaf; varying vec3 vTp; flat varying float vFade; float trans;\n' + DITHER)
         .replace('#include <map_fragment>', `
+if (vFade > 0.0 && spk() < vFade) discard;
 trans = 0.0;
 if (vLeaf.x > 0.5) {
   vec4 tx = texture2D(map, vMapUv * 0.5 + ${cell});
@@ -231,7 +244,7 @@ if (vLeaf.x > 0.5) {
   reflectedLight.directDiffuse += directionalLights[0].color * diffuseColor.rgb * vec3(1.15, 1.25, 0.6) * bk * trans * 0.45; }
 #endif`);
     };
-    m.customProgramCacheKey = () => `tree-${md.name}`;
+    m.customProgramCacheKey = () => `tree-${md.name}-${b1}`;
     return m;
   }
 
@@ -341,17 +354,18 @@ if (vLeaf.x > 0.5) {
       s.uniforms.uCol = { value: tex.col };
       s.uniforms.uNrm = { value: tex.nrm };
       s.vertexShader = s.vertexShader
-        .replace('#include <common>', '#include <common>\nattribute vec4 aCard; flat varying float vM; varying vec2 vU; flat varying float vRot; flat varying float vTv;')
+        .replace('#include <common>', '#include <common>\nattribute vec4 aCard; flat varying float vM; varying vec2 vU; flat varying float vRot; flat varying float vTv; flat varying float vFade;')
         .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = vec3(0.0, 1.0, 0.0);')
         .replace('#include <begin_vertex>', `
 vec3 ip = instanceMatrix[3].xyz; vec2 to = normalize(cameraPosition.xz - ip.xz);
 float an = atan(to.x, to.y) - aCard.y; float v = mod(floor(an / 6.2831853 * ${VIEWS}.0 + 0.5), ${VIEWS}.0);
 vU = (vec2(mod(v, 4.0), floor(v / 4.0)) + vec2(position.x + 0.5, position.y) * 0.992 + 0.004) / vec2(4.0, 2.0);
+{ float e = aCard.x > ${OF[4][0] - 0.5} ? ${this.band(OF[4][0])[1].toFixed(2)} : ${this.band(0)[1].toFixed(2)}; vFade = smoothstep(e * 0.82, e, distance(ip.xz, cameraPosition.xz)); }
 vM = aCard.x; vRot = aCard.y; vTv = fract(ip.x * 0.137 + ip.z * 0.071);
 vec3 transformed = vec3(to.y * position.x * aCard.z, position.y * aCard.w, -to.x * position.x * aCard.z);`);
       s.fragmentShader = s.fragmentShader
-        .replace('#include <common>', '#include <common>\nprecision highp sampler2DArray; uniform sampler2DArray uCol; uniform sampler2DArray uNrm; flat varying float vM; varying vec2 vU; flat varying float vRot; flat varying float vTv;')
-        .replace('#include <map_fragment>', `vec4 tx = texture(uCol, vec3(vU, vM)); if (tx.a < 0.34) discard;
+        .replace('#include <common>', '#include <common>\nprecision highp sampler2DArray; uniform sampler2DArray uCol; uniform sampler2DArray uNrm; flat varying float vM; varying vec2 vU; flat varying float vRot; flat varying float vTv; flat varying float vFade;\n' + DITHER)
+        .replace('#include <map_fragment>', `vec4 tx = texture(uCol, vec3(vU, vM)); if (tx.a < 0.34 || spk() >= vFade) discard;
 diffuseColor.rgb = tx.rgb * tx.rgb * (vM == 6.0 ? vec3(1.0) : mix(vec3(0.86, 0.95, 0.9), vec3(1.18, 1.08, 0.86), vTv));`)
         .replace('#include <normal_fragment_begin>', `vec3 on = texture(uNrm, vec3(vU, vM)).xyz * 2.0 - 1.0; float cr = cos(vRot), sr = sin(vRot);
 vec3 normal = normalize((viewMatrix * vec4(cr * on.x + sr * on.z, on.y, -sr * on.x + cr * on.z, 0.0)).xyz); vec3 nonPerturbedNormal = normal; float faceDirection = 1.0;`);
@@ -373,18 +387,21 @@ vec3 normal = normalize((viewMatrix * vec4(cr * on.x + sr * on.z, on.y, -sr * on
     const nn = this.models.map(() => 0), nm = this.models.map(() => 0);
     let nc = 0;
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), p = new THREE.Vector3(), s = new THREE.Vector3(), id = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1);
-    const A = 34 * this.detail, B = 105 * this.detail;
+    // The camera may move three metres before this runs again, so both versions stay in for that much longer.
+    const A = 34 * this.detail, bands = this.models.map((_, k) => this.band(k));
     for (const t of this.trees) {
       if (!t.alive) continue;
       const d = Math.hypot(t.x - cam.x, t.z - cam.z), bush = t.kind === 4;
       if (d > (bush ? Math.min(far, 420) : far)) continue;
       p.set(t.x, t.y, t.z);
       const k = t.model;
-      if (d < (bush ? B * 0.45 : B)) {
+      const [b0, b1] = bands[k];
+      if (d < b1 + 3) {
         m.compose(p, q.setFromAxisAngle(up, t.rot), s.set(t.s, t.s, t.s));
         if (d < (bush ? A * 0.6 : A) && nn[k] < this.near[k].instanceMatrix.count) this.near[k].setMatrixAt(nn[k]++, m);
         else this.mid[k].setMatrixAt(nm[k]++, m);
-      } else {
+      }
+      if (d > b0 - 3) {
         const md = this.models[k];
         this.cards.setMatrixAt(nc, m.compose(p, id, one));
         this.aCard.setXYZW(nc++, k, t.rot, md.r * 2.12 * t.s, md.h * 1.02 * t.s);

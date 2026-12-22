@@ -156,9 +156,18 @@ void main(){
     pm.renderOrder = 2;
 
     this.bolt = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.ShaderMaterial({
-      uniforms: { ...FX, uK: { value: 0 } }, transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
-      vertexShader: 'attribute float aB; varying float vB; varying float vZ; void main(){ vec4 mv = viewMatrix * vec4(position, 1.0); vZ = mv.z; vB = aB; gl_Position = projectionMatrix * mv; }',
-      fragmentShader: `precision highp float; ${PROJ} ${DEPTH} uniform float uK; varying float vB; varying float vZ; void main(){ if (vZ < sceneZ()) discard; gl_FragColor = vec4(vec3(0.75, 0.82, 1.0) * 9.0 * vB, uK); }`,
+      uniforms: { ...FX, uK: { value: 0 } }, transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide,
+      // Brightest wins, so overlapping pieces of the channel do not add up into beads.
+      blending: THREE.CustomBlending, blendEquation: THREE.MaxEquation, blendEquationAlpha: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+      vertexShader: `attribute vec3 aTo; attribute vec4 aB; uniform vec2 uRes; varying float vB; varying float vZ; varying vec3 vC; varying vec2 vP; varying float vL;
+void main(){ vec4 a = viewMatrix * vec4(position, 1.0), b = viewMatrix * vec4(aTo, 1.0); vec2 d = b.xy - a.xy; float l = length(d); d /= max(l, 1e-4);
+ // The core never gets thinner than a pixel or so, however far off it is.
+ float w = max(aB.z, -a.z / projectionMatrix[1][1] * 2.4 / uRes.y), h = w * 7.0; vec2 n = vec2(-d.y, d.x);
+ vec4 p = mix(a, b, aB.y); p.xy += n * aB.x * h + d * (aB.y * 2.0 - 1.0) * h; vP = vec2(aB.x * h, mix(-h, l + h, aB.y)); vL = l; vC.x = w;
+ vZ = p.z; vB = aB.w; gl_Position = projectionMatrix * p; }`,
+      fragmentShader: `precision highp float; ${PROJ} ${DEPTH} uniform float uK; varying float vB; varying float vZ; varying vec3 vC; varying vec2 vP; varying float vL;
+void main(){ if (vZ < sceneZ()) discard; float d = length(vec2(vP.x, vP.y - clamp(vP.y, 0.0, vL))) / vC.x;
+ float core = smoothstep(1.3, 0.5, d), halo = pow(max(0.0, 1.0 - d / 7.0), 2.5) * 0.09; gl_FragColor = vec4((vec3(0.80, 0.86, 1.0) * core * 11.0 + vec3(0.5, 0.58, 1.0) * halo * 8.0) * vB * uK, 0.0); }`,
     }));
     this.bolt.frustumCulled = false;
     this.bolt.visible = false;
@@ -191,31 +200,42 @@ void main(){
     const x0 = cam.x + Math.sin(bearing) * dist;
     const z0 = cam.z + Math.cos(bearing) * dist;
     const g = this.world.land.terrain(clamp(x0, -3000, 3000), clamp(z0, -3000, 3000));
-    const pos: number[] = [], b: number[] = [], idx: number[] = [];
-    const sx = Math.cos(bearing);
-    const sz = -Math.sin(bearing);
-    const seg = (p: number[], q: number[], w0: number, w1: number, br: number) => {
+    const pos: number[] = [], to: number[] = [], b: number[] = [], idx: number[] = [];
+    const R = Math.random;
+    const seg = (p: number[], q: number[], w: number, br: number) => {
       const n = pos.length / 3;
-      pos.push(p[0] - sx * w0, p[1], p[2] - sz * w0, p[0] + sx * w0, p[1], p[2] + sz * w0, q[0] - sx * w1, q[1], q[2] - sz * w1, q[0] + sx * w1, q[1], q[2] + sz * w1);
-      b.push(br, br, br, br);
+      for (const [s, e] of [[-1, 0], [1, 0], [-1, 1], [1, 1]]) {
+        pos.push(...p);
+        to.push(...q);
+        b.push(s, e, w, br);
+      }
       idx.push(n, n + 1, n + 2, n + 1, n + 3, n + 2);
     };
-    const walk = (x: number, y: number, z: number, dx: number, w: number, br: number, depth: number) => {
-      const step = 34;
-      while (y > g && pos.length < 9000) {
-        const nx = x + (Math.random() - 0.5) * 40 + dx * 16;
-        const nz = z + (Math.random() - 0.5) * 40;
-        const ny = y - step * (0.5 + Math.random());
-        seg([x, y, z], [nx, ny, nz], w, w * 0.97, br);
-        if (depth < 3 && Math.random() < 0.17) walk(nx, ny, nz, (Math.random() < 0.5 ? -1 : 1) * (1 + Math.random()), w * 0.45, br * 0.4, depth + 1);
-        [x, y, z] = [nx, ny, nz];
-        if (depth && Math.random() < 0.11) return;
+    // Every leg is split and split again, each time kinked by a share of its length.
+    const jag = (p: number[], q: number[], w: number, br: number, d: number) => {
+      const l = Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]);
+      if (d === 0 || l < 5) return seg(p, q, w, br);
+      const k = l * 0.21, m = [0, 1, 2].map((i) => (p[i] + q[i]) / 2 + (R() - 0.5) * k * (i === 1 ? 0.5 : 1));
+      jag(p, m, w, br, d - 1);
+      jag(m, q, w, br, d - 1);
+    };
+    // It comes out of the cloud, so the top of the channel fades in.
+    const top = g + 760 + Math.max(0, dist - 700) * 0.35;
+    const walk = (p: number[], dx: number, w: number, br: number, depth: number, left: number) => {
+      while (p[1] > g && left-- > 0 && pos.length < 24000) {
+        const q = [p[0] + (R() - 0.5) * 60 + sx * dx * 44, p[1] - (depth ? 16 + R() * 46 : 34 + R() * 46), p[2] + (R() - 0.5) * 60 + sz * dx * 44];
+        jag(p, q, w, br * Math.min(1, 0.02 + ((top - p[1]) / 330) ** 2), 3);
+        if (depth < 3 && R() < (depth ? 0.24 : 0.42)) walk(q, (R() < 0.5 ? -1 : 1) * (0.6 + R()), w * 0.55, br * (depth ? 0.55 : 0.34), depth + 1, 2 + Math.floor(R() * (depth ? 4 : 8)));
+        p = q;
+        if (depth) br *= 0.86;
       }
     };
-    walk(x0 + (Math.random() - 0.5) * 200, g + 720, z0, 0, Math.max(0.9, dist * 0.0016), 1, 0);
+    const sx = Math.cos(bearing), sz = -Math.sin(bearing);
+    walk([x0 + (R() - 0.5) * 200, top, z0], 0, Math.max(0.5, dist * 0.0007), 1, 0, 40);
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    geo.setAttribute('aB', new THREE.Float32BufferAttribute(b, 1));
+    geo.setAttribute('aTo', new THREE.Float32BufferAttribute(to, 3));
+    geo.setAttribute('aB', new THREE.Float32BufferAttribute(b, 4));
     geo.setIndex(idx);
     this.bolt.geometry.dispose();
     this.bolt.geometry = geo;
