@@ -9,8 +9,8 @@ interface Pose { l: [number, number, number, number]; r: [number, number, number
 const POSES: Record<Gesture, Pose> = {
   brace: { l: [-0.95, 0.35, 0.1, -0.75], r: [-1.1, 0.4, 0.1, -0.5], lean: 0.05, twist: 0, grip: 0.9, point: 0 },
   point: { l: [-0.6, 0.35, 0, -1.2], r: [-1.25, 0.55, 0, -0.75], lean: 0.08, twist: 0.2, grip: 0.4, point: 1 },
-  hands: { l: [-1.75, 0.6, 0.2, -1.15], r: [-1.75, 0.6, 0.2, -1.15], lean: -0.04, twist: 0, grip: 0.12, point: 0 },
-  camera: { l: [-1.2, 0.05, 0, -1.35], r: [-1.2, 0.1, 0, -1.45], lean: 0.08, twist: 0.05, grip: 0.8, point: 0 },
+  hands: { l: [-1.35, 1.05, 0.2, -1.75], r: [-1.35, 1.05, 0.2, -1.75], lean: -0.04, twist: 0, grip: 0.12, point: 0 },
+  camera: { l: [-0.6, 0.2, 0, -1.25], r: [-0.5, 0.25, 0, -1.0], lean: 0.08, twist: 0.05, grip: 0.8, point: 0 },
   cheer: { l: [-2.3, 0.45, 0, -0.5], r: [-2.3, 0.45, 0, -0.5], lean: -0.06, twist: 0, grip: 1.1, point: 0 },
   side: { l: [-0.7, 0.35, 0, -1.0], r: [-1.15, 1.05, 0, -0.3], lean: 0, twist: -0.35, grip: 0.4, point: 1 },
   wheel: { l: [-0.95, 0.16, 0, -0.62], r: [-0.95, 0.16, 0, -0.62], lean: 0.02, twist: 0, grip: 1.05, point: 0 },
@@ -54,6 +54,19 @@ export class Person {
       else Object.assign(mat, { transparent: false, alphaTest: m.name === 'eyes' ? 0.5 : 0, depthWrite: true });
       if (m.name === 'eyes') Object.assign(mat, { roughness: 0.12, envMapIntensity: 1.6 });
       if (m.name === 'skin') mat.envMapIntensity = 0.7;
+      // Nothing casts shade inside a mouth here, so it is painted in, darker toward the throat.
+      if (/tongue|teeth/.test(m.name)) {
+        const lit = m.name === 'teeth' ? 0.62 : 0.4;
+        m.geometry.computeBoundingBox();
+        const box = m.geometry.boundingBox!;
+        mat.envMapIntensity = 0.15;
+        mat.color.setScalar(lit);
+        mat.onBeforeCompile = (q) => {
+          q.vertexShader = q.vertexShader.replace('#include <common>', '#include <common>\nvarying float vIn;').replace('#include <begin_vertex>', `#include <begin_vertex>\nvIn = clamp((position.z - ${box.min.z.toFixed(4)}) / ${(box.max.z - box.min.z).toFixed(4)}, 0.0, 1.0);`);
+          q.fragmentShader = q.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vIn;').replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= 0.12 + 0.88 * vIn * vIn;');
+        };
+        mat.customProgramCacheKey = () => `mouth-${m.name}`;
+      }
       if (m.morphTargetDictionary && m.morphTargetInfluences) this.faces.push({ inf: m.morphTargetInfluences, dic: m.morphTargetDictionary });
     }
     if (kind === 'weed') this.headset();

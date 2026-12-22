@@ -22,9 +22,9 @@ export const MOODS = {
   },
   /** The sick green sky that means hail. */
   green: {
-    horizon: '#9fae84', zenith: '#3f6560', dark: '#16241f', light: '#5b7668', dust: '#6d5640', sun: [-0.6, 0.24, 0.5], sunCol: '#e6f0c0', sunPow: 1.9,
-    hemiSky: '#86a899', hemiGround: '#4c5138', hemiPow: 1.75, cover: 1, stormR: 5600, fog: 0.0003, rain: 1, wet: 0.8, wind: [8, -3],
-    look: { exposure: 1.1, saturation: 1.0, tint: [0.99, 1.02, 0.96], night: 0, bloom: 0.45 },
+    horizon: '#9fae84', zenith: '#3f6560', dark: '#16241f', light: '#5b7668', dust: '#6d5640', sun: [-0.6, 0.24, 0.5], sunCol: '#f3efd0', sunPow: 1.9,
+    hemiSky: '#96a6a4', hemiGround: '#5a5440', hemiPow: 1.75, cover: 1, stormR: 5600, fog: 0.0003, rain: 1, wet: 0.8, wind: [8, -3],
+    look: { exposure: 1.1, saturation: 0.9, tint: [1.01, 1.0, 0.97], night: 0, bloom: 0.45 },
   },
   /** Low sun, long shadows, orange dust. */
   golden: {
