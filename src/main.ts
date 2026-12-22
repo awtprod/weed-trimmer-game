@@ -14,14 +14,16 @@ import { Lighting, Mood } from './storm/moods';
 import { buildNoise3, U } from './storm/shared';
 import { Hud } from './ui/hud';
 import { Menu } from './ui/menu';
-import { World } from './world/world';
+import { loadSurfaces, SURFACE_FILES } from './world/textures';
+import { loadTrees } from './world/flora';
+import { WIRE_VIEW, World } from './world/world';
 
-interface Tier { grass: number; shadow: number; fx: number; dist: number; ratio: number; pipEvery: number; main: ViewOpts; pip: ViewOpts }
+interface Tier { tex: number; trees: number; grass: number; shadow: number; fx: number; dist: number; ratio: number; pipEvery: number; main: ViewOpts; pip: ViewOpts }
 const TIERS: Record<Quality, Tier> = {
-  low: { grass: 0.3, shadow: 1024, fx: 0.4, dist: 1100, ratio: 0.8, pipEvery: 3, main: { samples: 0, skySteps: 10, funnelSteps: 26, atmosScale: 0.4, bloomLevels: 4 }, pip: { samples: 0, skySteps: 6, funnelSteps: 14, atmosScale: 0.4, bloomLevels: 0 } },
-  medium: { grass: 0.6, shadow: 2048, fx: 0.7, dist: 1700, ratio: 1, pipEvery: 2, main: { samples: 2, skySteps: 14, funnelSteps: 36, atmosScale: 0.5, bloomLevels: 5 }, pip: { samples: 0, skySteps: 8, funnelSteps: 16, atmosScale: 0.4, bloomLevels: 0 } },
-  high: { grass: 1, shadow: 2048, fx: 1, dist: 2600, ratio: 1.25, pipEvery: 2, main: { samples: 4, skySteps: 20, funnelSteps: 48, atmosScale: 0.5, bloomLevels: 5 }, pip: { samples: 2, skySteps: 8, funnelSteps: 20, atmosScale: 0.5, bloomLevels: 0 } },
-  ultra: { grass: 1.5, shadow: 4096, fx: 1.4, dist: 3600, ratio: 2, pipEvery: 1, main: { samples: 4, skySteps: 30, funnelSteps: 76, atmosScale: 0.75, bloomLevels: 6 }, pip: { samples: 4, skySteps: 12, funnelSteps: 30, atmosScale: 0.5, bloomLevels: 0 } },
+  low: { tex: 512, trees: 0.5, grass: 0.3, shadow: 1024, fx: 0.4, dist: 1100, ratio: 0.8, pipEvery: 4, main: { ao: 0, ssr: false, samples: 0, skySteps: 10, funnelSteps: 26, atmosScale: 0.4, bloomLevels: 4 }, pip: { samples: 0, skySteps: 6, funnelSteps: 14, atmosScale: 0.4, bloomLevels: 0 } },
+  medium: { tex: 1024, trees: 0.8, grass: 0.6, shadow: 2048, fx: 0.7, dist: 1700, ratio: 1, pipEvery: 3, main: { ao: 8, ssr: true, samples: 2, skySteps: 14, funnelSteps: 36, atmosScale: 0.5, bloomLevels: 5 }, pip: { samples: 0, skySteps: 8, funnelSteps: 16, atmosScale: 0.4, bloomLevels: 0 } },
+  high: { tex: 1024, trees: 1, grass: 1, shadow: 2048, fx: 1, dist: 2600, ratio: 1.25, pipEvery: 3, main: { ao: 12, ssr: true, samples: 4, skySteps: 20, funnelSteps: 48, atmosScale: 0.5, bloomLevels: 5 }, pip: { samples: 2, skySteps: 8, funnelSteps: 20, atmosScale: 0.5, bloomLevels: 0 } },
+  ultra: { tex: 1024, trees: 1.6, grass: 1.5, shadow: 4096, fx: 1.4, dist: 3600, ratio: 2, pipEvery: 1, main: { ao: 20, ssr: true, samples: 4, skySteps: 30, funnelSteps: 76, atmosScale: 0.75, bloomLevels: 6 }, pip: { samples: 4, skySteps: 12, funnelSteps: 30, atmosScale: 0.5, bloomLevels: 0 } },
 };
 
 const $ = (id: string) => document.getElementById(id)!;
@@ -67,13 +69,15 @@ async function main() {
   buildNoise3();
   await boot('Loading the truck', 0.1);
   try {
-    await loadAssets((k) => ($('boot-bar').style.width = `${10 + k * 40}%`));
+    const got = [0, 0];
+    const show = () => ($('boot-bar').style.width = `${10 + got[0] * 30 + (got[1] / SURFACE_FILES) * 12}%`);
+    await Promise.all([loadAssets((k) => { got[0] = k; show(); }), loadSurfaces(() => { got[1]++; show(); }), loadTrees()]);
   } catch {
     $('boot-msg').textContent = 'The truck did not finish downloading. Check your connection and reload the page.';
     return;
   }
   await boot('Building Mulch County', 0.55);
-  const world = new World(r, tier.grass);
+  const world = new World(r, tier.grass, tier.tex, tier.trees);
   await boot('Starting the truck', 0.75);
   const light = new Lighting(world.scene, tier.shadow);
   const wx = new Weather(world, tier.fx);
@@ -177,6 +181,7 @@ async function main() {
     r.setPixelRatio(pr);
     r.setSize(w, h, false);
     view.resize(w * pr * scale, h * pr * scale);
+    WIRE_VIEW.value.set(view.w, view.h);
     const p = hud.pip.getBoundingClientRect();
     const f = hud.face.getBoundingClientRect();
     if (p.width) {
@@ -215,7 +220,7 @@ async function main() {
     const on = game.phase !== 'title';
     u.uBlur.value = on ? game.speedBlur : 0;
     u.uShake.value = game.trauma;
-    u.uLens.value = on ? Math.min(1, wx.rainAmount * 1.3) * (game.mode === 'cab' ? 1 : 0.6) : 0;
+    u.uLens.value = on ? Math.min(1, wx.rainAmount * 1.3) * (game.mode === 'cab' ? 0.9 : 0.4) : 0;
     u.uCrack.value = game.mode === 'cab' ? game.crack : 0;
     view.present(m.look, null);
     if (!$('hud').hidden) {

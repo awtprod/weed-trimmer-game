@@ -76,11 +76,11 @@ void main(){
   vec3 rel = fall - uVel; vec3 dir = normalize(rel);
   vec3 toC = normalize(cameraPosition - p); vec3 side = normalize(cross(dir, toC));
   float len = 0.013 * length(rel);
-  vec3 q = p + side * position.x * 0.0042 + dir * position.y * len * 0.5;
+  vec3 q = p + side * position.x * 0.0042 * clamp(length(p - cameraPosition) / 6.0, 0.3, 1.0) + dir * position.y * len * 0.5;
   vec4 mv = viewMatrix * vec4(q, 1.0); vZ = mv.z; vQ = position.xy;
   vA = step(aRnd.w * 0.999, uRainAmt) * smoothstep(17.0, 9.0, length(p - cameraPosition)) * smoothstep(0.6, 2.0, -mv.z);
   gl_Position = projectionMatrix * mv;
-}`, `void main(){ if (vA < 0.01 || vZ < sceneZ()) discard; float a = (1.0 - abs(vQ.x)) * (1.0 - vQ.y * vQ.y); gl_FragColor = vec4(uCloudLight * 1.2 + uHorizon * 0.5 + uFlash * 0.4, a * vA * 0.36); }`, { uRainAmt: this.uRainAmt, uVel: this.uVel });
+}`, `void main(){ if (vA < 0.01 || vZ < sceneZ()) discard; float a = (1.0 - abs(vQ.x)) * (1.0 - vQ.y * vQ.y); gl_FragColor = vec4(uCloudLight * 1.2 + uHorizon * 0.5 + uFlash * 0.4, a * vA * 0.24); }`, { uRainAmt: this.uRainAmt, uVel: this.uVel });
 
     this.hail = mk(quads(Math.round(1100 * density), 2), `
 uniform float uHailAmt; varying float vZ; varying vec2 vQ; varying float vA;

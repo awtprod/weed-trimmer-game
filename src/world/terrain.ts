@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLSL_STORM, linkStorm, U } from '../storm/shared';
 import { CELL, GRID, Land } from './land';
+import { GLSL_SURF, Surfaces, Tex } from './textures';
 import { HALF, Road, RoadSample, WORLD } from './roads';
 
 export const GLSL_LAND = /* glsl */ `
@@ -20,16 +21,17 @@ export class TerrainMesh {
   readonly group = new THREE.Group();
   private rings: { mesh: THREE.Mesh; cell: number }[] = [];
 
-  constructor(land: Land) {
+  constructor(land: Land, surf: Surfaces) {
     const N = 96;
     const levels = 6;
     for (let l = 0; l < levels; l++) {
       const cell = CELL * 2 ** l;
       const geo = TerrainMesh.ring(N, l > 0);
-      const mat = this.material(land, cell, N);
+      const mat = this.material(land, surf, cell, N);
       const m = new THREE.Mesh(geo, mat);
       m.frustumCulled = false;
       m.receiveShadow = true;
+      m.renderOrder = 5; // last, so everything standing on it hides it first
       m.scale.set(cell, 1, cell);
       this.rings.push({ mesh: m, cell });
       this.group.add(m);
@@ -62,7 +64,7 @@ export class TerrainMesh {
     return g;
   }
 
-  private material(land: Land, cell: number, N: number) {
+  private material(land: Land, surf: Surfaces, cell: number, N: number) {
     const m = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 });
     m.onBeforeCompile = (s) => {
       linkStorm(s);
@@ -70,6 +72,8 @@ export class TerrainMesh {
       s.uniforms.uLand = { value: land.landTex };
       s.uniforms.uNoise3 = U.uNoise3;
       s.uniforms.uCell = { value: cell };
+      s.uniforms.uSurf = { value: surf.col };
+      s.uniforms.uSurfN = { value: surf.nrm };
       s.vertexShader = s.vertexShader
         .replace('#include <common>', `#include <common>\n${GLSL_LAND}\nuniform float uCell; varying vec3 vW; varying float vRoad;`)
         .replace('#include <beginnormal_vertex>', `vec3 objectNormal = vec3(0.0, 1.0, 0.0);`)
@@ -82,7 +86,14 @@ vec2 hr = heightAt(wp);
 vec3 transformed = vec3(gp.x, hr.x, gp.y);
 vW = vec3(wp.x, hr.x, wp.y); vRoad = hr.y;`);
       s.fragmentShader = s.fragmentShader
-        .replace('#include <common>', `#include <common>\nprecision highp sampler3D;\n${GLSL_LAND}\n${GLSL_STORM}\nuniform sampler3D uNoise3; uniform float uWet; varying vec3 vW; varying float vRoad; float gRough;
+        .replace('#include <common>', `#include <common>\nprecision highp sampler3D;\n${GLSL_LAND}\n${GLSL_STORM}\n${GLSL_SURF}
+uniform sampler3D uNoise3; uniform float uWet; varying vec3 vW; varying float vRoad; float gRough; float gPud; vec3 gN;
+vec2 gdx, gdy; const mat2 TURN = mat2(0.79, 0.61, -0.61, 0.79);
+// Two rotated samples at unrelated scales break up the repeat. Only fetched where the layer shows.
+void lay(vec2 p, float L, float sc, float k, out vec3 c, out vec4 nr){
+  float s2 = sc * 1.37; vec2 u = p / sc, q = TURN * p / s2; float w = smoothstep(0.38, 0.62, k); c = vec3(0.0); nr = vec4(0.0);
+  if (w < 0.99){ c += sColG(u, L, gdx / sc, gdy / sc) * (1.0 - w); nr += sNrmG(u, L, gdx / sc, gdy / sc) * (1.0 - w); }
+  if (w > 0.01){ vec2 a = TURN * gdx / s2, b = TURN * gdy / s2; c += sColG(q, L, a, b) * w; vec4 n = sNrmG(q, L, a, b); n.xy = n.xy * TURN; nr += n * w; } }
 vec3 fieldCol(int t, vec2 p, float dir, float n, float n2, float fine, float dist){
   float row = dir > 0.5 ? p.x : p.y;
   float near = clamp(1.0 - dist / 160.0, 0.0, 1.0);
@@ -103,29 +114,47 @@ float vfine = texture(uNoise3, vec3(p * 0.71, 0.8)).g;
 fine = mix(fine, vfine, 0.4 * clamp(1.0 - dist / 60.0, 0.0, 1.0));
 vec2 wob = (vec2(n, texture(uNoise3, vec3(p * 0.031, 0.45)).r) - 0.5) * 11.0;
 vec4 ld = landAt(p + wob);
-vec3 col = fieldCol(int(ld.r * 255.0 + 0.5), p, ld.a, n, n2, fine, dist);
-vec3 dirtC = mix(vec3(0.24, 0.125, 0.075), vec3(0.34, 0.20, 0.125), fine);
-col = mix(col, dirtC * 0.72, smoothstep(0.55, 0.95, ld.b + (fine - 0.5) * 0.5));
-col = mix(col, dirtC * 1.05 + 0.03, clamp(ld.g * 1.4 * (0.5 + fine), 0.0, 1.0));
-float sh = 1.0 - smoothstep(0.2, 2.6, vRoad + (fine - 0.5) * 2.4);
-col = mix(col, vec3(0.27, 0.235, 0.19) * (0.55 + 0.8 * vfine), sh);
+int ty = int(ld.r * 255.0 + 0.5);
+vec3 col = fieldCol(ty, p, ld.a, n, n2, mix(0.5, fine, 0.35), dist);
+// Photo ground under the crop colour: a main layer, and bare earth or weeds showing through by height.
+float LA = ty == 1 || ty == 3 || ty == 4 ? ${Tex.Soil}.0 : ty == 2 ? ${Tex.Dirt}.0 : ty == 0 ? ${Tex.Weeds}.0 : ${Tex.Grass}.0;
+float LB = ty == 1 || ty == 4 ? ${Tex.Dirt}.0 : ty == 3 ? ${Tex.Dirt}.0 : ty == 0 ? ${Tex.Grass}.0 : ${Tex.Weeds}.0;
+float k1 = texture(uNoise3, vec3(p * 0.047, 0.22)).r;
+gdx = dFdx(p); gdy = dFdy(p); bool det = dist < 220.0;
+vec3 pc = vec3(1.0), t3; vec4 pn = vec4(0.0, 0.0, 0.6, 0.5), t4;
+if (det) { lay(p, LA, 2.7, k1, pc, pn); float m0 = fine * 0.55 + n * 0.45; if (m0 > 0.36) { lay(p + 7.3, LB, 2.3, k1, t3, t4); float mb = smoothstep(0.42, 0.6, m0 + (t4.w - pn.w) * 0.22); pc = mix(pc, t3, mb); pn = mix(pn, t4, mb); } float df = smoothstep(150.0, 220.0, dist); pc = mix(pc, vec3(1.0), df); }
+col *= mix(vec3(1.0), pc, 0.9);
+vec3 dc = vec3(1.0); vec4 dn = vec4(0.0, 0.0, 0.6, 0.5); if (det && (ld.b > 0.2 || ld.g > 0.01 || uTR.w > 0.0 && length(p - uTPos.xz) < uTR.x * 3.0 + 40.0)) lay(p, ${Tex.Dirt}.0, 3.1, k1, dc, dn);
+vec3 dirtC = mix(vec3(0.24, 0.125, 0.075), vec3(0.34, 0.20, 0.125), fine) * dc;
+float d1 = smoothstep(0.55, 0.95, ld.b + (fine - 0.5) * 0.5 + (dn.w - 0.5) * 0.2), d2 = clamp(ld.g * 1.4 * (0.5 + fine), 0.0, 1.0);
+col = mix(col, dirtC * 0.72, d1);
+col = mix(col, dirtC * 1.05 + 0.03, d2);
+pn = mix(pn, dn, max(d1, d2));
+vec3 gc = vec3(1.0); vec4 gn = vec4(0.0, 0.0, 0.6, 0.5); if (det && vRoad < 5.0) lay(p, ${Tex.Gravel}.0, 2.1, k1, gc, gn);
+float sh = 1.0 - smoothstep(0.2, 2.6, vRoad + (fine - 0.5) * 2.4 + (0.5 - gn.w) * 1.1);
+col = mix(col, vec3(0.25, 0.215, 0.175) * gc, sh); pn = mix(pn, gn, sh);
 // Ground scoured by the vortex.
 float scour = (1.0 - smoothstep(0.5, 1.25, length(p - uTPos.xz) / (uTR.x * 1.5 + 14.0) + (n - 0.5))) * uTR.w;
-col = mix(col, dirtC * 0.7, scour * 0.85);
+col = mix(col, dirtC * 0.7, scour * 0.85); pn = mix(pn, dn, scour);
 float low = smoothstep(0.62, 0.3, n) ;
-float puddle = uWet * low * smoothstep(0.75, 0.55, fine);
+col = mix(vec3(dot(col, vec3(0.3, 0.6, 0.1))), col, 0.86);
+float tuft = texture(uNoise3, vec3(p * 0.024, 0.52)).r, clump = texture(uNoise3, vec3(p * 0.09, 0.13)).r;
+col *= 0.62 + 0.42 * smoothstep(0.3, 0.68, tuft) + 0.36 * smoothstep(0.3, 0.7, clump) * (1.0 - 0.6 * sh);
+col = mix(col, col * vec3(1.22, 1.06, 0.78), smoothstep(0.45, 0.7, texture(uNoise3, vec3(p * 0.0031, 0.9)).r) * 0.7);
+float puddle = uWet * low * smoothstep(0.75, 0.55, fine + (pn.w - 0.45) * 0.35); gPud = puddle; gN = vec3(pn.x, 0.0, pn.y);
 col *= 1.0 - 0.38 * uWet;
-gRough = mix(0.98, 0.12, puddle * 0.8);
+gRough = mix(0.98 - 0.25 * uWet * pn.z, 0.08, puddle * 0.85);
 diffuseColor.rgb = col;`)
         .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = gRough;')
         .replace('#include <normal_fragment_begin>', `
 float e = 4.0;
 float hl = heightAt(vW.xz - vec2(e, 0.0)).x, hrr = heightAt(vW.xz + vec2(e, 0.0)).x, hd = heightAt(vW.xz - vec2(0.0, e)).x, hu = heightAt(vW.xz + vec2(0.0, e)).x;
 vec3 wn = normalize(vec3(hl - hrr, 2.0 * e, hd - hu));
-float bf = clamp(1.0 - dist / 70.0, 0.0, 1.0) * (1.0 - puddle);
-wn = normalize(wn + vec3(dFdx(fine), 0.0, dFdy(fine)) * 0.0 + (vec3(texture(uNoise3, vec3(p * 0.31, 0.2)).r, 0.5, texture(uNoise3, vec3(p * 0.31, 0.7)).r) - 0.5) * vec3(1.3, 0.0, 1.3) * bf);
+float bf = clamp(1.0 - dist / 110.0, 0.0, 1.0) * (1.0 - puddle);
+wn = normalize(wn + gN * 1.15 * bf);
 vec3 normal = normalize((viewMatrix * vec4(wn, 0.0)).xyz); vec3 nonPerturbedNormal = normal;`)
-        .replace('#include <normal_fragment_maps>', '');
+        .replace('#include <normal_fragment_maps>', '')
+        .replace('#include <dithering_fragment>', '#include <dithering_fragment>\ngl_FragColor.a = 1.0 + gPud * 0.8;');
     };
     m.customProgramCacheKey = () => 'terrain';
     return m;
@@ -140,40 +169,53 @@ vec3 normal = normalize((viewMatrix * vec4(wn, 0.0)).xyz); vec3 nonPerturbedNorm
 }
 
 /** Road ribbons with painted lines, cracks, patches, tyre polish and puddles in the shader. */
-export function buildRoads(land: Land) {
+export function buildRoads(land: Land, surf: Surfaces) {
   const group = new THREE.Group();
   const mat = new THREE.MeshStandardMaterial({ roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
   mat.onBeforeCompile = (s) => {
     linkStorm(s);
     s.uniforms.uNoise3 = U.uNoise3;
+    s.uniforms.uSurf = { value: surf.col };
+    s.uniforms.uSurfN = { value: surf.nrm };
     s.vertexShader = s.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec4 aRoad; varying vec4 vRoad; varying vec3 vW;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRoad = aRoad; vW = position;');
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', `#include <common>\nprecision highp sampler3D; uniform sampler3D uNoise3; uniform float uWet; varying vec4 vRoad; varying vec3 vW; float gR; float gPud;
+      .replace('#include <common>', `#include <common>\nprecision highp sampler3D; uniform sampler3D uNoise3; uniform float uWet; varying vec4 vRoad; varying vec3 vW; float gR; float gPud; vec2 gNx;
+${GLSL_SURF}
+float crk(vec2 p, float w){ // edges of warped cells
+  vec2 i = floor(p), f = fract(p); float a = 9.0, b = 9.0;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++){ vec2 g = vec2(x, y); vec2 o = fract(sin(vec2(dot(i + g, vec2(127.1, 311.7)), dot(i + g, vec2(269.5, 183.3)))) * 43758.5); float d = length(g + o - f); if (d < a){ b = a; a = d; } else b = min(b, d); }
+  float e = b - a; return 1.0 - smoothstep(w, w + fwidth(e) + 0.01, e); }
 float aaL(float d, float w){ float f = fwidth(d) + 1e-4; return 1.0 - smoothstep(w - f, w + f, abs(d)); }`)
       .replace('#include <map_fragment>', `
 float x = vRoad.x, s = vRoad.y; int kind = int(floor(vRoad.z + 0.5)); float cr = vRoad.w;
 float hw = kind == 0 ? 4.6 : 3.6;
 vec2 p = vW.xz;
 float n = texture(uNoise3, vec3(p * 0.021, 0.2)).r, g = texture(uNoise3, vec3(p * 1.9, 0.6)).g, m = texture(uNoise3, vec3(p * 0.16, 0.9)).r;
-vec3 col;
+vec3 col; float L0 = kind == 1 ? ${Tex.Dirt}.0 : ${Tex.Asphalt}.0; float ts = kind == 1 ? 2.9 : 2.3;
+vec2 q2 = mat2(0.79, 0.61, -0.61, 0.79) * p / (ts * 1.41); float tw = smoothstep(0.4, 0.6, m);
+vec3 tc = mix(sCol(p / ts, L0), sCol(q2, L0), tw); vec4 tn = mix(sNrm(p / ts, L0), sNrm(q2, L0), tw); gNx = tn.xy * (kind == 1 ? 1.0 : 0.7);
 if (kind == 1) {
   float rut = exp(-pow((abs(x) - 0.95) * 2.4, 2.0));
-  col = mix(vec3(0.33, 0.185, 0.115), vec3(0.42, 0.27, 0.18), m) * (0.62 + 0.6 * g);
+  col = mix(vec3(0.33, 0.185, 0.115), vec3(0.42, 0.27, 0.18), m) * tc;
+  vec3 gv = sCol(p / 2.2, ${Tex.Gravel}.0); col = mix(col, vec3(0.27, 0.22, 0.18) * gv, (1.0 - rut) * smoothstep(0.35, 0.65, n) * 0.55);
   col = mix(col, vec3(0.25, 0.135, 0.085), rut * 0.55);
   col = mix(col, vec3(0.17, 0.18, 0.07) * (0.6 + g), aaL(x, 0.32) * smoothstep(0.45, 0.6, m) * 0.7);
   gR = 0.97;
 } else {
   float worn = exp(-pow((abs(abs(x) - 2.1) - 0.85) * 2.2, 2.0));
-  col = vec3(0.105, 0.105, 0.108) * (0.72 + 0.5 * n) * (0.72 + 0.55 * g);
-  col *= 1.0 + 0.16 * worn;
-  // Tar snakes and transverse cracks.
-  float cx = abs(texture(uNoise3, vec3(p * 0.045, 0.33)).r - 0.5);
-  col *= 1.0 - 0.75 * (1.0 - smoothstep(0.0, 0.006, cx)) * step(0.47, n);
-  float jt = abs(fract(s / 11.3 + 0.03 * sin(x * 1.7 + s)) - 0.5) * 11.3; col *= 1.0 - 0.6 * (1.0 - smoothstep(0.02, 0.05, abs(jt - 5.6)));
-  vec2 pc = floor(vec2(x / 2.3, s / 7.0)); float ph = fract(sin(dot(pc, vec2(12.9, 78.2))) * 43758.5); if (ph > 0.93) col *= 0.62;
-  float paintWear = smoothstep(0.18, 0.42, g * 0.55 + m * 0.5);
+  col = vec3(0.098, 0.097, 0.096) * (0.8 + 0.4 * n) * tc;
+  col *= 1.0 + 0.2 * worn;
+  // Oil line down the middle of each lane, then repairs and cracking.
+  col *= 1.0 - 0.22 * exp(-pow((abs(x) - 2.1) * 1.6, 2.0));
+  vec2 wp = p + (vec2(m, texture(uNoise3, vec3(p * 0.16, 0.4)).r) - 0.5) * 1.6;
+  float bad = smoothstep(0.52, 0.66, texture(uNoise3, vec3(p * 0.012, 0.55)).r + (m - 0.5) * 0.25);
+  float ck = crk(wp * 2.1, 0.012) * smoothstep(0.25, 0.8, worn) * bad * 0.7 + crk(wp * 0.13, 0.004) * step(0.45, n);
+  float jt = abs(fract(s / 13.7 + 0.012 * sin(x * 2.3 + s)) - 0.5) * 13.7; ck = max(ck, 1.0 - smoothstep(0.012, 0.03, abs(jt - 6.8)));
+  col *= 1.0 - 0.5 * clamp(ck, 0.0, 1.0) * clamp(1.0 - length(vViewPosition) / 60.0, 0.25, 1.0);
+  vec2 pc = floor(vec2(x / 2.3, s / 7.0)); float ph = fract(sin(dot(pc, vec2(12.9, 78.2))) * 43758.5); if (ph > 0.93) col *= 0.66;
+  float paintWear = smoothstep(0.2, 0.5, tn.w * 0.35 + g * 0.3 + m * 0.42) * (1.0 - 0.6 * clamp(ck, 0.0, 1.0));
   float lines = 0.0; vec3 lc = vec3(0.0);
   if (kind == 0) {
     float dash = step(fract(s / 12.0), 0.28); float pass = step(0.5, fract(s / 720.0));
@@ -182,7 +224,7 @@ if (kind == 1) {
     lc = mix(vec3(0.62, 0.40, 0.055), vec3(0.62, 0.61, 0.57), step(0.5, wl)); lines = max(yl, wl);
   }
   col = mix(col, lc, lines * paintWear * (1.0 - cr) * 0.92);
-  gR = 0.86;
+  gR = 0.72 + 0.25 * tn.z;
 }
 float edge = smoothstep(hw + 0.55, hw - 0.12, abs(x) + (m - 0.5) * 0.8);
 if (edge < 0.5) discard;
@@ -193,8 +235,9 @@ gR = mix(mix(gR, 0.42, uWet * 0.8), 0.045, gPud);
 diffuseColor.rgb = col;`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = gR;')
       .replace('#include <normal_fragment_maps>', `
-{ vec3 wn = vec3(texture(uNoise3, vec3(vW.xz * 1.3, 0.2)).r - 0.5, 0.0, texture(uNoise3, vec3(vW.xz * 1.3, 0.7)).r - 0.5) * 0.5 * (1.0 - gPud) * clamp(1.0 - length(vViewPosition) / 40.0, 0.0, 1.0);
-  normal = normalize(normal + (viewMatrix * vec4(wn, 0.0)).xyz); }`);
+{ vec3 wn = vec3(gNx.x, 0.0, gNx.y) * (1.0 - gPud) * (1.0 - 0.45 * uWet) * clamp(1.0 - length(vViewPosition) / 70.0, 0.0, 1.0);
+  normal = normalize(normal + (viewMatrix * vec4(wn, 0.0)).xyz); }`)
+      .replace('#include <dithering_fragment>', '#include <dithering_fragment>\ngl_FragColor.a = 1.0 + max(gPud, uWet * 0.42) * 0.95;');
   };
   const kindId = { highway: 0, dirt: 1, street: 2 } as const;
   const CHUNK = 60;
@@ -229,7 +272,7 @@ diffuseColor.rgb = col;`)
       g.setIndex(idx);
       const m = new THREE.Mesh(g, mat);
       m.receiveShadow = true;
-      m.renderOrder = 1 + road.order;
+      m.renderOrder = -20 + road.order;
       group.add(m);
     }
   }

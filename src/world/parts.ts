@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { clamp } from '../core/math';
-import { TEX_METAL, TEX_ROUGH, TEX_SCALE, Tex } from './textures';
+import { linkStorm, U } from '../storm/shared';
+import { GLSL_SURF, Surfaces, TEX_METAL, TEX_ROUGH, TEX_SCALE, Tex } from './textures';
 import { HALF } from './roads';
 
 export type Prim = 'box' | 'cyl' | 'prism' | 'ball' | 'cone';
@@ -22,37 +23,107 @@ export const GEO: Record<Prim, THREE.BufferGeometry> = {
 };
 
 /** Surface material shared by every static and flying piece. UVs are in metres, so any size of part tiles correctly. */
-export function partMaterial(tex: THREE.Texture) {
+export function partMaterial(tex: Surfaces) {
   const m = new THREE.MeshStandardMaterial({ roughness: 0.8, metalness: 0 });
   m.onBeforeCompile = (s) => {
-    s.uniforms.uSurf = { value: tex };
+    linkStorm(s);
+    s.uniforms.uSurf = { value: tex.col };
+    s.uniforms.uSurfN = { value: tex.nrm };
+    s.uniforms.uNoise3 = U.uNoise3;
+    s.uniforms.uHorizon = U.uHorizon;
+    s.uniforms.uCloudDark = U.uCloudDark;
+    s.uniforms.uCloudLight = U.uCloudLight;
     s.uniforms.uScaleL = { value: TEX_SCALE };
     s.uniforms.uRoughL = { value: TEX_ROUGH };
     s.uniforms.uMetalL = { value: TEX_METAL };
     s.uniforms.uNightLights = NIGHT;
     s.vertexShader = s.vertexShader
       .replace('#include <common>', `#include <common>
-attribute vec2 iSurf; flat varying float vLayer; flat varying float vEmis; varying vec2 vSuv; uniform float uScaleL[16];`)
+attribute vec2 iSurf; flat varying float vLayer; flat varying float vEmis; varying vec2 vSuv; flat varying vec3 vPane; varying vec3 vWp; varying float vUpN; uniform float uScaleL[16];`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
 vec3 psc = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
 vec3 pm = position * psc; vec3 an = abs(normal);
-vLayer = iSurf.x; vEmis = iSurf.y;
+vLayer = iSurf.x; vEmis = iSurf.y; vWp = (instanceMatrix * vec4(position, 1.0)).xyz; vUpN = normalize(mat3(instanceMatrix) * (normal / (psc * psc))).y;
+vPane = vec3(an.z > 0.5 ? psc.x : psc.z, psc.y, fract(sin(dot(instanceMatrix[3].xyz, vec3(12.9, 4.1, 78.2))) * 43758.5));
 int li = int(iSurf.x + 0.5);
 if (li >= 12) vSuv = an.z > 0.5 ? position.xy * vec2(sign(normal.z), 1.0) + 0.5 : an.x > 0.5 ? vec2(-position.z * sign(normal.x), position.y) + 0.5 : vec2(0.02);
 else { vec2 q = an.y > 0.72 ? pm.xz : an.x > an.z ? pm.zy : pm.xy; vSuv = q / uScaleL[li] + fract(vec2(instanceMatrix[3].x, instanceMatrix[3].z) * 0.37); }`);
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>
-precision highp sampler2DArray; uniform sampler2DArray uSurf; flat varying float vLayer; flat varying float vEmis; varying vec2 vSuv; uniform float uRoughL[16]; uniform float uMetalL[16]; uniform float uNightLights;`)
-      .replace('#include <map_fragment>', `vec4 sf = texture(uSurf, vec3(vSuv, vLayer)); int li = int(vLayer + 0.5);
-vec3 sc = sf.rgb * 1.25; bool glass = (li == 12 || li == 14) && sf.a < 0.5;
-diffuseColor.rgb = glass ? sc * sc : diffuseColor.rgb * sc;`)
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = glass ? 0.12 : clamp(uRoughL[li] + (0.5 - sf.a) * 0.15, 0.05, 1.0);')
+precision highp sampler3D; uniform sampler3D uNoise3; uniform float uWet; uniform vec3 uHorizon; uniform vec3 uCloudDark; uniform vec3 uCloudLight;
+${GLSL_SURF}
+flat varying float vLayer; flat varying float vEmis; varying vec2 vSuv; flat varying vec3 vPane; varying vec3 vWp; varying float vUpN; uniform float uRoughL[16]; uniform float uMetalL[16]; uniform float uNightLights;
+vec3 roomLit;
+float h1(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+// A box-shaped room behind the glass, so windows have depth when you drive past.
+vec3 room(vec2 at, vec3 d, float seed, bool shop){
+  vec3 R = shop ? vec3(max(vPane.x, 4.0), 3.2, 7.0) : vec3(3.8, 2.6, 4.2);
+  vec3 o = vec3(at.x, at.y + (shop ? 0.1 : 0.05), 0.0);
+  d.z = max(d.z, 0.05);
+  vec2 dq = (step(0.0, d.xy) * 2.0 - 1.0) * max(abs(d.xy), 1e-4);
+  vec3 t3 = vec3(((d.x >= 0.0 ? 0.5 : -0.5) * R.x - o.x) / dq.x, ((d.y >= 0.0 ? 0.5 : -0.5) * R.y - o.y) / dq.y, R.z / d.z);
+  float t = min(t3.x, min(t3.y, t3.z)); vec3 h = o + d * t;
+  vec3 wall = mix(vec3(0.62, 0.55, 0.42), mix(vec3(0.42, 0.5, 0.48), vec3(0.58, 0.40, 0.33), step(0.66, seed)), step(0.33, seed));
+  vec3 c;
+  if (t == t3.y) c = d.y > 0.0 ? vec3(0.72) + (shop ? 1.2 * step(0.42, fract(h.z * 0.55)) * step(abs(fract(h.x * 0.45) - 0.5), 0.1) : 0.0) : vec3(0.30, 0.21, 0.14) * (0.8 + 0.3 * step(0.5, fract(h.x * 3.0)));
+  else {
+    vec2 q = t == t3.z ? h.xy : h.zy; float lv = (q.y + R.y * 0.5);
+    c = wall * (0.9 + 0.1 * step(0.5, fract(q.x * 2.0)));
+    if (shop) {
+      // Stock differs by shop: goods on shelves, clothes on rails, framed pieces, or a counter and menu board.
+      float kind = floor(seed * 4.0);
+      if (kind < 1.0) { vec2 g = vec2(q.x * 7.0, lv * 3.1); vec2 id = floor(g) + seed * 31.0; vec2 f = fract(g);
+        if (lv < 2.3) c = f.y > 0.9 ? vec3(0.42, 0.36, 0.28) : f.y < 0.3 + 0.5 * h1(id + 3.0) && abs(f.x - 0.5) < 0.3 + 0.18 * h1(id + 8.0) ? mix(vec3(0.34), vec3(h1(id), h1(id + 5.0), h1(id + 9.0)), 0.4) * (0.3 + 0.9 * h1(id + 2.0)) : vec3(0.09); }
+      else if (kind < 2.0) { float x = q.x * 9.0; float id = floor(x) + seed * 17.0; float len = 0.55 + 0.5 * h1(vec2(id, 2.0));
+        if (lv < 1.75 && lv > 1.75 - len) c = mix(vec3(0.3), vec3(h1(vec2(id, 1.0)), h1(vec2(id, 5.0)), h1(vec2(id, 7.0))), 0.5) * (0.35 + 0.5 * sin(fract(x) * 3.14)); else if (abs(lv - 1.78) < 0.025) c = vec3(0.12); }
+      else if (kind < 3.0) { vec2 g = vec2(q.x / 1.5, (lv - 0.9) / 1.3); vec2 id = floor(g); vec2 f = abs(fract(g) - 0.5); if (id.y == 0.0 && f.x < 0.34 && f.y < 0.36) c = f.x > 0.31 || f.y > 0.32 ? vec3(0.1, 0.07, 0.04) : mix(vec3(0.2, 0.28, 0.3), vec3(0.5, 0.42, 0.3), h1(id + seed)) * (0.7 + 0.6 * f.y); if (lv < 0.8) c = vec3(0.26, 0.17, 0.1); }
+      else { if (lv < 1.1) c = vec3(0.3, 0.19, 0.11) * (0.8 + 0.3 * step(0.06, abs(fract(q.x) - 0.5))); else if (lv > 1.8 && lv < 2.7 && abs(fract(q.x / 2.4) - 0.5) < 0.42) c = vec3(0.04) + 0.3 * step(0.6, fract(lv * 8.0)) * step(0.35, h1(floor(vec2(q.x * 12.0, lv * 8.0)))); }
+    }
+    else { if (lv < 0.12) c = vec3(0.75);
+      vec2 g = vec2(q.x - (seed - 0.5) * 1.6, lv - 1.55); if (abs(g.x) < 0.42 && abs(g.y) < 0.3) c = abs(g.x) > 0.36 || abs(g.y) > 0.24 ? vec3(0.16, 0.1, 0.06) : mix(vec3(0.25, 0.36, 0.42), vec3(0.45, 0.42, 0.25), step(g.y, -0.04 + 0.05 * sin(g.x * 9.0)));
+      if (lv < 0.85 && abs(q.x + (seed - 0.5)) < 0.95) c = vec3(0.22, 0.17, 0.2) * (lv > 0.45 ? 1.25 : 0.8); }
+  }
+  // Daylight falls off with distance from the window.
+  roomLit = c * mix(1.0, 0.5, clamp(t / R.z, 0.0, 1.0));
+  return c * 0.30 * exp(-h.z * 0.42);
+}`)
+      .replace('#include <map_fragment>', `int li = int(vLayer + 0.5); vec4 sn = sNrm(vSuv, vLayer);
+vec3 sc = sCol(vSuv, vLayer); bool glass = (li == 12 || li == 14) && sn.w < 0.5;
+float grime = 0.0;
+if (glass) diffuseColor.rgb = vec3(0.02);
+else {
+  diffuseColor.rgb *= sc * (li < 12 ? 0.92 : 1.0);
+  // Weather: streaks and patches in world space, so long walls never look tiled.
+  float g1 = texture(uNoise3, vWp * 0.045).r, g2 = texture(uNoise3, vec3(vWp.x + vWp.z, vWp.y * 0.12, vWp.x - vWp.z) * 0.19).r;
+  grime = clamp((g1 - 0.42) * 1.3 + (g2 - 0.45) * 1.1, -0.3, 0.75);
+  diffuseColor.rgb *= 1.0 - (li == 0 ? 0.18 : 0.45) * grime;
+  // Poured slabs are scored into squares.
+  if (li == 6 && vUpN > 0.8) { vec2 q = abs(fract(vWp.xz / 1.52) - 0.5) * 1.52; vec2 fw = fwidth(vWp.xz) + 1e-4; vec2 g = 1.0 - smoothstep(vec2(0.012), vec2(0.012) + fw, 0.76 - q); diffuseColor.rgb *= 1.0 - 0.5 * max(g.x, g.y) * clamp(0.05 / max(fw.x, fw.y), 0.0, 1.0);
+    vec2 id = floor(vWp.xz / 1.52 + 0.5); diffuseColor.rgb *= 0.9 + 0.16 * h1(id); }
+}
+diffuseColor.rgb *= 1.0 - (glass ? 0.0 : 0.3 * uWet);`)
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = glass ? 0.05 : clamp(uRoughL[li] * (li < 12 ? 0.62 + 0.55 * sn.z : 1.0) - 0.28 * uWet, 0.12, 1.0);')
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = uMetalL[li];')
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-{ vec3 dx = dFdx(vViewPosition), dy = dFdy(vViewPosition); float hx = dFdx(sf.a), hy = dFdy(sf.a);
-  vec3 r1 = cross(dy, normal), r2 = cross(normal, dx); float det = dot(dx, r1); float fade = clamp(1.0 - length(vViewPosition) / 90.0, 0.0, 1.0);
-  if (abs(det) > 1e-9) normal = normalize(abs(det) * normal - sign(det) * (hx * r1 + hy * r2) * 0.022 * fade * -1.0); }`)
-      .replace('#include <emissivemap_fragment>', `if (vEmis > 0.0) totalEmissiveRadiance += (li == 12 || li == 14 ? (glass ? vec3(1.0, 0.72, 0.38) * uNightLights : vec3(0.0)) : diffuseColor.rgb * mix(0.5, 2.2, uNightLights)) * vEmis;`);
+vec3 inside = vec3(0.0);
+{ vec3 q0 = dFdx(-vViewPosition), q1 = dFdy(-vViewPosition); vec2 st0 = dFdx(vSuv), st1 = dFdy(vSuv);
+  vec3 q1p = cross(q1, normal), q0p = cross(normal, q0);
+  vec3 T = q1p * st0.x + q0p * st1.x, B = q1p * st0.y + q0p * st1.y; float dt = max(dot(T, T), dot(B, B));
+  if (dt > 0.0) {
+    if (glass) {
+      vec3 v = normalize(-vViewPosition), t1 = normalize(T), b1 = normalize(B); bool shop = li == 14;
+      inside = room((vSuv - 0.5) * vPane.xy, vec3(dot(v, t1), dot(v, b1), -dot(v, normal)), vPane.z, shop);
+      // Blinds or curtains on some house windows.
+      if (!shop) { float k = fract(vPane.z * 7.0); float down = k < 0.45 ? 0.25 + 1.2 * k : 0.12; vec2 w = vSuv;
+        if (w.y > 1.0 - down) { float sl = fract(w.y * vPane.y * 18.0); inside = vec3(0.30, 0.29, 0.26) * (0.55 + 0.45 * sl); roomLit = inside * 1.6; }
+        else if (k > 0.6 && abs(w.x - 0.5) > 0.3) { inside = mix(vec3(0.30, 0.27, 0.22), vec3(0.2, 0.26, 0.3), step(0.8, k)) * (0.65 + 0.35 * sin(w.x * 90.0)); roomLit = inside * 1.5; } }
+    } else { float s1 = inversesqrt(dt) * clamp(1.15 - length(vViewPosition) / 140.0, 0.0, 1.0) * (li == 13 || li == 15 ? 0.8 : 1.0);
+      normal = normalize(T * (sn.x * s1) + B * (sn.y * s1) + normal * sqrt(max(0.0, 1.0 - min(1.0, dot(sn.xy, sn.xy))))); }
+  } }`)
+      .replace('#include <emissivemap_fragment>', `if (glass) { vec3 rv = reflect(-normalize(vViewPosition), normal); float up = (vec4(rv, 0.0) * viewMatrix).y; float fz = 0.09 + 0.91 * pow(1.0 - clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0), 4.0);
+  float sw = texture(uNoise3, vec3((vec4(rv, 0.0) * viewMatrix).xz * 0.55, 0.4)).r; vec3 sky = up > 0.0 ? mix(uHorizon, mix(uCloudDark, uCloudLight, smoothstep(0.35, 0.65, sw)), smoothstep(0.02, 0.3, up)) : uHorizon * 0.18; totalEmissiveRadiance += sky * fz * 0.9; inside *= 1.0 - fz; }
+if (glass) totalEmissiveRadiance += inside * (1.0 - 0.75 * uNightLights) * 0.8 + (vEmis > 0.0 ? roomLit * vec3(1.0, 0.72, 0.38) * uNightLights * vEmis * 1.6 : vec3(0.0));
+else if (vEmis > 0.0 && li != 12 && li != 14) totalEmissiveRadiance += diffuseColor.rgb * mix(0.5, 2.2, uNightLights) * vEmis;`);
   };
   return m;
 }

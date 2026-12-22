@@ -87,7 +87,7 @@ export class Lighting {
     this.sun.intensity = m.sunPow;
     this.hemi.color.copy(lin(m.hemiSky));
     this.hemi.groundColor.copy(lin(m.hemiGround));
-    this.base = m.hemiPow * 1.35;
+    this.base = m.hemiPow * 1.22;
     NIGHT.value = m.look.night;
   }
 

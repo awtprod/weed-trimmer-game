@@ -7,10 +7,32 @@ const VERT = /* glsl */ `out vec2 vUv; void main(){ vUv = uv; gl_Position = vec4
 const COMP = /* glsl */ `
 precision highp float;
 in vec2 vUv; out vec4 outColor;
-uniform sampler2D uScene; uniform sampler2D uDepth; uniform sampler2D uAtmos;
+uniform sampler2D uScene; uniform sampler2D uDepth; uniform sampler2D uAtmos; uniform sampler2D uAo; uniform float uAoOn; uniform vec2 uAoPx; uniform mat4 uViewProj; uniform float uTime; uniform highp sampler3D uNoise3; uniform float uSsr;
 uniform vec2 uAtmosSize; uniform mat4 uInvViewProj; uniform vec3 uCam; uniform float uFar; uniform float uNear;
 ${GLSL_HAZE}
 float lin(float d){ return uNear * uFar / (uFar - d * (uFar - uNear)); }
+float occ(float z){
+  float s = 0.0, w = 0.0; vec2 b = (floor(vUv / uAoPx - 0.5) + 0.5) * uAoPx;
+  for (int x = -1; x <= 2; x++) for (int y = -1; y <= 2; y++){ vec2 t = texture(uAo, b + vec2(x, y) * uAoPx).rg; float k = 1.0 / (0.02 + abs(t.g - z) / z * 12.0); s += t.r * k; w += k; }
+  return s / w;
+}
+// What a level puddle mirrors: the scene where the ray lands on it, otherwise the live sky, tornado included.
+vec3 mirror(vec3 P, vec3 rd){
+  float st = 0.35, t = 0.0; vec2 last = vUv; float edge = 1.0;
+  for (int i = 0; i < 22; i++){
+    t += st; st *= 1.27; vec4 c = uViewProj * vec4(P + rd * t, 1.0); if (c.w <= 0.0) break; vec2 uv = c.xy / c.w * 0.5 + 0.5;
+    if (uv.y > 1.0 || abs(uv.x - 0.5) > 0.5) break;
+    float zs = lin(texture(uDepth, uv).r), dz = c.w - zs;
+    if (dz > 0.0 && dz < st * 1.4 + 0.3){
+      float a = t - st / 1.27, b = t; for (int k = 0; k < 4; k++){ float m = (a + b) * 0.5; vec4 q = uViewProj * vec4(P + rd * m, 1.0); vec2 u = q.xy / q.w * 0.5 + 0.5; if (q.w > lin(texture(uDepth, u).r)) { b = m; uv = u; } else a = m; }
+      vec4 h = texture(uScene, uv); if (h.a > 0.5) return min(h.rgb / max(min(h.a, 1.0), 0.05), vec3(9.0));
+    }
+  }
+  vec4 f = uViewProj * vec4(uCam + rd * 4000.0, 1.0); vec2 uv = f.xy / f.w * 0.5 + 0.5; vec3 hz = haze(rd);
+  if (f.w <= 0.0) return hz;
+  float in1 = smoothstep(0.0, 0.08, 1.0 - uv.y) * smoothstep(0.0, 0.05, 0.5 - abs(uv.x - 0.5)); uv = clamp(uv, 0.002, 0.998);
+  vec4 s1 = texture(uAtmos, uv); return texture(uDepth, uv).r < 1.0 ? hz : mix(hz, s1.rgb, in1);
+}
 void main(){
   float d = texture(uDepth, vUv).r;
   // Resolved MSAA alpha is coverage, so thin wires and leaf edges blend into the sky behind them.
@@ -36,7 +58,7 @@ void main(){
     vec4 q = vec4(0.0); float qw = 0.0;
     for (int x = -2; x <= 2; x++) for (int y = -2; y <= 2; y++){
       vec2 uv = vUv + vec2(x, y) * px;
-      float k = (3.0 - abs(float(x))) * (3.0 - abs(float(y))) * step(0.99999, texture(uDepth, uv).r);
+      float k = (1.6 - 0.75 * abs(float(x))) * (1.6 - 0.75 * abs(float(y))) * step(0.99999, texture(uDepth, uv).r);
       q += texture(uAtmos, uv) * k; qw += k;
     }
     if (qw > 0.0) sky = (q / qw).rgb;
@@ -46,12 +68,57 @@ void main(){
     vec3 v = p.xyz / p.w - uCam;
     float t = length(v);
     vec3 rd = v / t;
+    if (uAoOn > 0.5 && t < 160.0){ float a = occ(ld); float lum = dot(c, vec3(0.3, 0.6, 0.1)); a = mix(a, 1.0, smoothstep(0.8, 2.0, lum)); c *= mix(vec3(a), sqrt(vec3(a)), clamp(c * 1.6, 0.0, 1.0)); }
+    float wet = clamp(sc.a - 1.0, 0.0, 1.0);
+    if (wet > 0.02 && uSsr > 0.5 && t < 260.0){
+      vec3 P = uCam + v; vec2 rp = P.xz * 1.1; float k = uRain * (1.0 - smoothstep(5.0, 45.0, t));
+      vec3 nn = normalize(vec3((texture(uNoise3, vec3(rp, uTime * 0.9)).r - 0.5) * 0.10 * k + (texture(uNoise3, vec3(P.xz * 0.9, 0.3)).g - 0.5) * 0.05 * (1.0 - wet), 1.0, (texture(uNoise3, vec3(rp + 0.37, uTime * 0.9)).r - 0.5) * 0.10 * k));
+      vec3 rr = reflect(rd, nn); rr.y = abs(rr.y) + 0.01;
+      float F = 0.03 + 0.97 * pow(1.0 - clamp(-dot(rd, nn), 0.0, 1.0), 5.0);
+      c = mix(c, mirror(P + vec3(0.0, 0.04, 0.0), normalize(rr)), clamp(F * wet * 1.15, 0.0, 0.92));
+    }
     float fog = 1.0 - exp(-pow(t * uFog * (1.0 + uRain * 1.4), 1.25));
     c = mix(c, haze(vec3(rd.x, 0.02, rd.z)), clamp(fog, 0.0, 1.0));
     c = c * at.a + at.rgb;
   }
   c = mix(sky, c, cov);
   outColor = vec4(c, 1.0);
+}`;
+
+/** Contact shading: how much of the sky each point can see, from the depth image. */
+const AO = /* glsl */ `
+precision highp float; in vec2 vUv; out vec4 outColor;
+uniform sampler2D uDepth; uniform mat4 uInvProj; uniform vec2 uPx; uniform float uScale; uniform float uFar; uniform float uNear; uniform int uN;
+vec3 pos(vec2 uv){ float d = texture(uDepth, uv).r; vec4 p = uInvProj * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0); return p.xyz / p.w; }
+void main(){
+  vec3 p = pos(vUv); float z = -p.z;
+  if (z > 160.0){ outColor = vec4(1.0, z, 0.0, 1.0); return; }
+  // Normal from the nearer neighbour on each axis, so silhouettes stay clean.
+  vec3 r = pos(vUv + vec2(uPx.x, 0.0)) - p, l = p - pos(vUv - vec2(uPx.x, 0.0)), u = pos(vUv + vec2(0.0, uPx.y)) - p, d = p - pos(vUv - vec2(0.0, uPx.y));
+  vec3 n = normalize(cross(abs(r.z) < abs(l.z) ? r : l, abs(u.z) < abs(d.z) ? u : d));
+  ivec2 c = ivec2(gl_FragCoord.xy) & 3; float j = float((c.x * 5 + c.y * 7 + (c.x ^ c.y) * 3) & 15) / 16.0;
+  float R = mix(1.1, 3.2, smoothstep(8.0, 60.0, z)), rs = min(R * uScale / z, 0.16), o = 0.0;
+  for (int i = 0; i < uN; i++){
+    float k = (float(i) + j) / float(uN), a = (float(i) * 2.39996 + j * 6.2831853); float q = max(rs * k * k, uPx.y * 1.5);
+    vec3 v = pos(vUv + vec2(cos(a) * uPx.x / uPx.y, sin(a)) * q) - p; float vv = dot(v, v);
+    o += max(0.0, dot(v, n) - 0.012 * z * 0.12 - 0.015) / (sqrt(vv) + 0.02) * clamp(1.0 - vv / (R * R), 0.0, 1.0);
+  }
+  float ao = clamp(1.0 - o * 2.3 / float(uN), 0.0, 1.0);
+  outColor = vec4(mix(ao, 1.0, smoothstep(90.0, 160.0, z)), z, 0.0, 1.0);
+}`;
+
+/** Blends this frame's noisy sky with where the same patch of sky was last frame. */
+const HIST = /* glsl */ `
+precision highp float; in vec2 vUv; out vec4 outColor; uniform sampler2D uNew; uniform sampler2D uOld; uniform sampler2D uDepth; uniform mat4 uInvViewProj; uniform mat4 uPrev; uniform vec3 uCam; uniform vec2 uPx; uniform float uKeep;
+void main(){
+  vec4 n = texture(uNew, vUv); if (texture(uDepth, vUv).r < 1.0){ outColor = vec4(n.rgb, max(n.a, 0.004)); return; }
+  vec4 p = uInvViewProj * vec4(vUv * 2.0 - 1.0, 1.0, 1.0); vec4 q = uPrev * vec4(uCam + normalize(p.xyz / p.w - uCam) * 6000.0, 1.0);
+  vec3 m1 = vec3(0.0), m2 = vec3(0.0); float w = 0.0;
+  for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++){ vec2 u = vUv + vec2(x, y) * uPx; float k = step(1.0, texture(uDepth, u).r); vec3 c = texture(uNew, u).rgb; m1 += c * k; m2 += c * c * k; w += k; }
+  m1 /= w; vec3 sd = sqrt(max(m2 / w - m1 * m1, 0.0)) * 1.6 + 0.004;
+  vec2 u = q.xy / q.w * 0.5 + 0.5; vec3 c = m1;
+  if (q.w > 0.0 && u.x > 0.0 && u.y > 0.0 && u.x < 1.0 && u.y < 1.0){ vec4 o = texture(uOld, u); if (o.a < 0.002) c = mix(n.rgb, clamp(o.rgb, m1 - sd, m1 + sd), uKeep); }
+  outColor = vec4(c, 0.0);
 }`;
 
 const DOWN = /* glsl */ `
@@ -94,9 +161,9 @@ vec3 drops(vec2 uv, float t){
     vec2 id = floor(g); vec2 f = fract(g) - 0.5;
     vec2 r = h22(id + float(L) * 17.0);
     float life = fract(r.x * 7.0 + t * (0.05 + r.y * 0.1));
-    float on = step(r.y, 0.45) * smoothstep(0.0, 0.05, life) * smoothstep(1.0, 0.6, life);
+    float on = step(r.y, 0.3) * smoothstep(0.0, 0.05, life) * smoothstep(1.0, 0.6, life);
     vec2 d = f - (r - 0.5) * 0.6;
-    float rad = 0.10 + r.x * 0.16;
+    float rad = 0.05 + r.x * r.x * 0.16;
     float k = smoothstep(rad, rad * 0.55, length(d)) * on;
     off += d * k * 1.1 / sc * 3.0; m = max(m, k);
   }
@@ -146,7 +213,7 @@ void main(){
   col = pow(col, vec3(1.0 / 2.2));
   col = mix(col, col * col * (3.0 - 2.0 * col), 0.28);
   col *= 1.0 - 0.55 * pow(length(c * vec2(1.0, 0.86)) * 1.25, 3.2);
-  col += (h(gl_FragCoord.xy + fract(uTime2 * 7.13) * 911.0) - 0.5) * (0.022 + uNight * 0.05);
+  col += (h(gl_FragCoord.xy + fract(uTime2 * 7.13) * 911.0) - 0.5) * (0.014 + uNight * 0.03);
   outColor = vec4(col, 1.0);
 }`;
 
@@ -175,7 +242,7 @@ class Pass {
 }
 
 export interface Look { exposure: number; saturation: number; tint: [number, number, number]; night: number; bloom: number }
-export interface ViewOpts { samples: number; skySteps: number; funnelSteps: number; atmosScale: number; bloomLevels: number }
+export interface ViewOpts { ao?: number; ssr?: boolean; samples: number; skySteps: number; funnelSteps: number; atmosScale: number; bloomLevels: number }
 
 const haze = () => ({
   uSunDir: U.uSunDir, uSunCol: U.uSunCol, uHorizon: U.uHorizon, uZenith: U.uZenith, uCloudDark: U.uCloudDark, uCloudLight: U.uCloudLight,
@@ -192,13 +259,18 @@ export class View {
   comp!: THREE.WebGLRenderTarget;
   private mips: THREE.WebGLRenderTarget[] = [];
   private ups: THREE.WebGLRenderTarget[] = [];
+  private inv = new THREE.Matrix4();
+  private pos = new THREE.Vector3();
   private pAtmos: Pass;
   private pComp: Pass;
+  private pAo: Pass;
+  private pHist = new Pass(HIST, { uNew: { value: null }, uOld: { value: null }, uDepth: { value: null }, uInvViewProj: { value: this.inv }, uPrev: { value: new THREE.Matrix4() }, uCam: { value: this.pos }, uPx: { value: new THREE.Vector2() }, uKeep: { value: 0.88 } });
+  private hist: THREE.WebGLRenderTarget[] = [];
+  private aoT!: THREE.WebGLRenderTarget;
+  private vp = new THREE.Matrix4();
   private pDown = new Pass(DOWN, { uTex: { value: null }, uPx: { value: new THREE.Vector2() }, uFirst: { value: 0 } });
   private pUp = new Pass(UP, { uTex: { value: null }, uPx: { value: new THREE.Vector2() } });
   readonly pFinal: Pass;
-  private inv = new THREE.Matrix4();
-  private pos = new THREE.Vector3();
   private frame = 0;
   w = 0;
   h = 0;
@@ -212,6 +284,8 @@ export class View {
       ...haze(), uScene: { value: null }, uDepth: { value: null }, uAtmos: { value: null }, uAtmosSize: { value: new THREE.Vector2() },
       uInvViewProj: { value: this.inv }, uCam: { value: this.pos }, uFar: { value: 1 }, uNear: { value: 1 },
     });
+    Object.assign(this.pComp.u, { uAo: { value: null }, uAoOn: { value: 0 }, uAoPx: { value: new THREE.Vector2() }, uViewProj: { value: this.vp }, uTime: U.uTime, uNoise3: U.uNoise3, uSsr: { value: 0 } });
+    this.pAo = new Pass(AO, { uDepth: { value: null }, uInvProj: { value: new THREE.Matrix4() }, uPx: { value: new THREE.Vector2() }, uScale: { value: 1 }, uFar: { value: 1 }, uNear: { value: 1 }, uN: { value: 8 } });
     this.pFinal = new Pass(FINAL, {
       uTex: { value: null }, uBloom: { value: null }, uBloomAmt: { value: 0.5 }, uTime2: { value: 0 }, uExposure: { value: 1 }, uBlur: { value: 0 }, uLens: { value: 0 },
       uShake: { value: 0 }, uSat: { value: 1 }, uTint: { value: new THREE.Vector3(1, 1, 1) }, uNight: { value: 0 }, uAspect: { value: 1.7 }, uMirror: { value: 0 }, uCrack: { value: 0 }, uCrackAt: { value: new THREE.Vector2(0.3, 0.6) },
@@ -229,7 +303,9 @@ export class View {
     this.scene = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: this.opts.samples, depthTexture });
     const lin = { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter } as const;
     this.atmos = new THREE.WebGLRenderTarget(Math.ceil(w * this.opts.atmosScale), Math.ceil(h * this.opts.atmosScale), lin);
+    this.hist = [0, 1].map(() => this.atmos.clone());
     this.comp = new THREE.WebGLRenderTarget(w, h, lin);
+    this.aoT = new THREE.WebGLRenderTarget(Math.ceil(w / 2), Math.ceil(h / 2), { type: THREE.HalfFloatType, format: THREE.RGFormat, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
     for (let i = 0; i < this.opts.bloomLevels; i++) {
       const s = 2 << i;
       this.mips.push(new THREE.WebGLRenderTarget(Math.max(2, Math.ceil(w / s)), Math.max(2, Math.ceil(h / s)), lin));
@@ -243,6 +319,8 @@ export class View {
     this.scene.dispose();
     this.atmos.dispose();
     this.comp.dispose();
+    this.aoT.dispose();
+    for (const t of this.hist) t.dispose();
     for (const t of [...this.mips, ...this.ups]) t.dispose();
     this.mips = [];
     this.ups = [];
@@ -264,10 +342,32 @@ export class View {
     a.uSkySteps.value = this.opts.skySteps;
     a.uFunnelSteps.value = this.opts.funnelSteps;
     this.pAtmos.draw(r, this.atmos);
+    const hs = this.pHist.u;
+    hs.uNew.value = this.atmos.texture;
+    hs.uOld.value = this.hist[1].texture;
+    hs.uDepth.value = this.scene.depthTexture;
+    hs.uPrev.value.copy(this.vp);
+    hs.uPx.value.set(1 / this.atmos.width, 1 / this.atmos.height);
+    this.pHist.draw(r, this.hist[0]);
+    this.hist.reverse();
     const c = this.pComp.u;
+    this.vp.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    c.uAoOn.value = this.opts.ao ? 1 : 0;
+    c.uSsr.value = this.opts.ssr ? 1 : 0;
+    if (this.opts.ao) {
+      const o = this.pAo.u;
+      o.uDepth.value = this.scene.depthTexture;
+      o.uInvProj.value = cam.projectionMatrixInverse;
+      o.uPx.value.set(1 / this.aoT.width, 1 / this.aoT.height);
+      o.uScale.value = cam.projectionMatrix.elements[5] * 0.5;
+      o.uN.value = this.opts.ao;
+      this.pAo.draw(r, this.aoT);
+      c.uAo.value = this.aoT.texture;
+      c.uAoPx.value.copy(o.uPx.value);
+    }
     c.uScene.value = this.scene.texture;
     c.uDepth.value = this.scene.depthTexture;
-    c.uAtmos.value = this.atmos.texture;
+    c.uAtmos.value = this.hist[1].texture;
     c.uAtmosSize.value.set(this.atmos.width, this.atmos.height);
     c.uFar.value = cam.far;
     c.uNear.value = cam.near;

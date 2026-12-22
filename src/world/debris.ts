@@ -81,10 +81,10 @@ export class Debris {
       this.group.add(mesh);
     }
     treeGeo.forEach((g, k) => {
-      const mesh = new THREE.InstancedMesh(g, treeMat[k], 16);
+      const mesh = new THREE.InstancedMesh(g, treeMat[k], 10);
       mesh.frustumCulled = false;
       const list: Piece[] = [];
-      for (let i = 0; i < 16; i++) {
+      for (let i = 0; i < 10; i++) {
         list.push(mk('tree', i));
         mesh.setMatrixAt(i, zero);
       }
@@ -118,7 +118,7 @@ export class Debris {
   }
 
   spawnTree(t: Tree) {
-    const pool = this.trees[t.kind];
+    const pool = this.trees[t.model];
     const d = pool.list[pool.next];
     pool.next = (pool.next + 1) % pool.list.length;
     d.on = true;
@@ -214,6 +214,9 @@ export class Debris {
       if (dirty) mesh.instanceMatrix.needsUpdate = true;
     };
     for (const k of PRIMS) write(this.pools[k].mesh, this.pools[k].list);
-    for (const t of this.trees) write(t.mesh, t.list);
+    for (const t of this.trees) {
+      write(t.mesh, t.list);
+      t.mesh.visible = t.list.some((d) => d.on);
+    }
   }
 }

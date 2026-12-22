@@ -22,11 +22,13 @@ const _e = new THREE.Vector3();
 const _iq = new THREE.Quaternion();
 const AXES = ['x', 'y', 'z'] as const;
 
+/** Drawing size in pixels, for lines that must not get thinner than one. */
+export const WIRE_VIEW = { value: new THREE.Vector2(1280, 720) };
 /** The whole of Mulch County: ground, roads, everything built on it, and how it comes apart. */
 export class World {
   readonly scene = new THREE.Scene();
   readonly land = new Land();
-  readonly forest = new Forest();
+  readonly forest: Forest;
   readonly debris: Debris;
   readonly signs = new Signs();
   readonly structures: Structure[] = [];
@@ -44,7 +46,8 @@ export class World {
   private falling: { s: Structure; p: Part; t: number }[] = [];
   private signAt = new Map<Structure, Sign>();
   private occupied: { x: number; z: number; r: number }[] = [];
-  private wires!: THREE.LineSegments;
+  private wires!: THREE.Mesh;
+  private wireBuf!: THREE.InstancedInterleavedBuffer;
   private spans: Span[] = [];
   private spansOf = new Map<Structure, Span[]>();
   private brokenSpans: Span[] = [];
@@ -53,8 +56,10 @@ export class World {
   /** Gas station on Highway 9 where the first mission ends, and other named places. */
   readonly places: Record<string, { x: number; z: number }> = {};
 
-  constructor(renderer: THREE.WebGLRenderer, grassDensity: number) {
-    const mat = partMaterial(bakeSurfaces(renderer));
+  constructor(renderer: THREE.WebGLRenderer, grassDensity: number, texSize: number, detail: number) {
+    this.forest = new Forest(detail);
+    const surf = bakeSurfaces(renderer, texSize);
+    const mat = partMaterial(surf);
     this.field = new PartField(mat);
     this.town();
     this.farms();
@@ -62,13 +67,13 @@ export class World {
     this.vegetation();
     this.land.commit();
     this.field.build();
-    this.forest.build();
+    this.forest.build(renderer);
     this.signs.build();
     this.buildWires();
-    this.terrain = new TerrainMesh(this.land);
+    this.terrain = new TerrainMesh(this.land, surf);
     this.grass = new Grass(this.land, grassDensity);
-    this.debris = new Debris(this.land, mat, this.forest.nearGeo, this.forest.mats);
-    this.scene.add(this.terrain.group, buildRoads(this.land), buildRiver(this.land), this.field.group, this.forest.group, this.signs.mesh, this.grass.group, this.debris.group, this.wires);
+    this.debris = new Debris(this.land, mat, this.forest.farGeo, this.forest.mats);
+    this.scene.add(this.terrain.group, buildRoads(this.land, surf), buildRiver(this.land), this.field.group, this.forest.group, this.signs.mesh, this.grass.group, this.debris.group, this.wires);
   }
 
   get partCount() {
@@ -375,7 +380,19 @@ export class World {
             const off = r.range(16, 44);
             plant(s.x - s.tz * off * side, s.z + s.tx * off * side, r.pick([0, 0, 1, 2, 3]), r.range(0.6, 1.15));
           }
-    for (const t of this.forest.trees) this.treeHash.add(t.x, t.z, t);
+    // Scrub: along fence lines and ditches, at the feet of trees, and beside houses.
+    for (const t of [...this.forest.trees]) if (t.kind !== 3 && r.chance(0.3)) for (let k = r.int(1, 3); k > 0; k--) {
+      const a = r.range(0, 6.28), d = r.range(1.2, 4.5);
+      if (this.clearOfRoad(t.x + Math.cos(a) * d, t.z + Math.sin(a) * d, 5)) this.forest.plant(t.x + Math.cos(a) * d, L.terrain(t.x + Math.cos(a) * d, t.z + Math.sin(a) * d) - 0.05, t.z + Math.sin(a) * d, 4, r.range(0.5, 1.2), r.range(0, 6.28));
+    }
+    for (const road of L.roads.roads)
+      if (road.kind !== 'street')
+        for (const s of road.samples)
+          if (r.chance(0.11)) {
+            const side = r.chance(0.5) ? 1 : -1, off = road.half + r.range(6, 13), x = s.x - s.tz * off * side, z = s.z + s.tx * off * side;
+            if (this.clearOfRoad(x, z, 5) && this.free(x, z, 2)) this.forest.plant(x, L.terrain(x, z) - 0.05, z, 4, r.range(0.35, 1.05), r.range(0, 6.28));
+          }
+    for (const t of this.forest.trees) if (t.kind !== 4) this.treeHash.add(t.x, t.z, t);
     // Bales in cut fields.
     for (let x = -HALF + 80; x < HALF - 80; x += 27)
       for (let z = -HALF + 80; z < HALF - 80; z += 31) {
@@ -409,19 +426,30 @@ export class World {
       }
       s.n = pos.length / 3 - s.start;
     }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    const wm = new THREE.LineBasicMaterial({ color: '#17191a' });
-    wm.onBeforeCompile = (s) => {
-      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying float vD;').replace('#include <project_vertex>', '#include <project_vertex>\nvD = -mvPosition.z;');
-      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vD;').replace('#include <clipping_planes_fragment>', 'if (vD > 330.0) discard;');
-    };
-    this.wires = new THREE.LineSegments(g, wm);
+    // Each span piece is a ribbon at least a pixel wide that fades instead of breaking into dashes.
+    const g = new THREE.InstancedBufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute([0, -1, 0, 1, -1, 0, 1, 1, 0, 0, 1, 0], 3));
+    g.setIndex([0, 1, 2, 0, 2, 3]);
+    this.wireBuf = new THREE.InstancedInterleavedBuffer(new Float32Array(pos), 6);
+    g.setAttribute('aA', new THREE.InterleavedBufferAttribute(this.wireBuf, 3, 0));
+    g.setAttribute('aB', new THREE.InterleavedBufferAttribute(this.wireBuf, 3, 3));
+    g.instanceCount = pos.length / 6;
+    const wm = new THREE.ShaderMaterial({
+      side: THREE.DoubleSide, alphaToCoverage: true, uniforms: { uView: WIRE_VIEW },
+      vertexShader: `attribute vec3 aA; attribute vec3 aB; uniform vec2 uView; varying float vA;
+void main(){ vec4 a = viewMatrix * vec4(aA, 1.0), b = viewMatrix * vec4(aB, 1.0); a.z = min(a.z, -0.2); b.z = min(b.z, -0.2);
+  vec4 ca = projectionMatrix * a, cb = projectionMatrix * b; vec4 c = position.x < 0.5 ? ca : cb;
+  vec2 d = (cb.xy / cb.w - ca.xy / ca.w) * uView; d = normalize(d + 1e-5); float px = 0.022 * projectionMatrix[1][1] * uView.y * 0.5 / c.w; float w = max(px, 1.25);
+  vA = clamp(px / w * 1.7 + 0.22, 0.0, 1.0) * smoothstep(420.0, 220.0, c.w);
+  c.xy += vec2(-d.y, d.x) * position.y * w / uView * c.w; gl_Position = c; }`,
+      fragmentShader: 'varying float vA; void main(){ if (vA < 0.03) discard; gl_FragColor = vec4(vec3(0.008) * vA, vA); }',
+    });
+    this.wires = new THREE.Mesh(g, wm);
     this.wires.frustumCulled = false;
   }
 
   private cutWires(s: Structure) {
-    const attr = this.wires.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const attr = this.wireBuf;
     let cut = false;
     for (const sp of this.spansOf.get(s) ?? []) {
       if (!sp.on) continue;
@@ -429,7 +457,7 @@ export class World {
       this.brokenSpans.push(sp);
       const old = (attr.array as Float32Array).slice(sp.start * 3, (sp.start + sp.n) * 3);
       this.wireBackup.set(sp, old);
-      for (let i = 0; i < sp.n; i++) attr.setXYZ(sp.start + i, 0, -500, 0);
+      for (let i = 0; i < sp.n; i++) attr.array.set([0, -500, 0], (sp.start + i) * 3);
       cut = true;
     }
     if (cut) attr.needsUpdate = true;
@@ -586,7 +614,7 @@ export class World {
       if (g && !g.alive) this.signs.set(g, true);
     }
     for (const t of this.forest.trees) if (!t.alive) this.forest.set(t, true);
-    const attr = this.wires.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const attr = this.wireBuf;
     for (const sp of this.brokenSpans) {
       sp.on = true;
       (attr.array as Float32Array).set(this.wireBackup.get(sp)!, sp.start * 3);
@@ -696,7 +724,7 @@ export class World {
   /** Fast repositioning for a second camera in the same frame. */
   focus(cam: THREE.Vector3, dir: THREE.Vector3) {
     this.terrain.update(cam);
-    this.grass.update(cam, dir);
+    this.grass.update(cam, dir, true);
   }
 
   road(id: string): Road {

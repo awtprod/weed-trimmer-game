@@ -1,24 +1,53 @@
 import * as THREE from 'three';
 
-/** Surface layers baked on the GPU at load: rgb is an albedo multiplier, a is height (used for bump and roughness). */
+/** Surface layers. Photo surfaces come from files (tools/art/surfaces.py), the rest are drawn on the GPU at load. */
 export enum Tex {
   Plain, Clapboard, Shingle, Brick, Corrugated, BarnWood, Concrete, Rust, Hay, Bark, Hide, Stucco, Window, Door, Storefront, GarageDoor,
+  Grass, Weeds, Dirt, Gravel, Asphalt, Soil,
 }
-export const TEX_COUNT = 16;
+export const TEX_COUNT = 22;
+/** Which layers are photographs, and the file each one uses. */
+const PHOTO: Partial<Record<Tex, string>> = {
+  [Tex.Clapboard]: 'clapboard', [Tex.Shingle]: 'shingle', [Tex.Brick]: 'brick', [Tex.Corrugated]: 'steel', [Tex.BarnWood]: 'barn', [Tex.Concrete]: 'concrete',
+  [Tex.Rust]: 'rust', [Tex.Hay]: 'hay', [Tex.Bark]: 'bark', [Tex.Stucco]: 'stucco', [Tex.Grass]: 'grass', [Tex.Weeds]: 'weeds', [Tex.Dirt]: 'dirt',
+  [Tex.Gravel]: 'gravel', [Tex.Asphalt]: 'asphalt', [Tex.Soil]: 'soil',
+};
 /** Metres covered by one repeat for tiling layers. */
-export const TEX_SCALE = [2, 2.4, 2.4, 2, 2, 2.4, 3, 2.5, 1.2, 1.5, 1.6, 2.2, 1, 1, 1, 1];
-export const TEX_ROUGH = [0.55, 0.7, 0.95, 0.92, 0.42, 0.9, 0.9, 0.8, 1, 1, 0.9, 0.95, 0.1, 0.5, 0.08, 0.5];
-export const TEX_METAL = [0, 0, 0, 0, 0.55, 0, 0, 0.4, 0, 0, 0, 0, 0.1, 0, 0.1, 0.1];
+export const TEX_SCALE = [2, 1.44, 2, 1.12, 1.9, 1.45, 2.8, 2.2, 1.3, 1.2, 1.6, 2.2, 1, 1, 1, 1];
+export const TEX_ROUGH = [0.55, 0.62, 0.95, 0.92, 0.45, 0.85, 0.92, 0.75, 1, 1, 0.9, 0.95, 0.1, 0.5, 0.08, 0.5];
+export const TEX_METAL = [0, 0, 0, 0, 0.35, 0, 0, 0.3, 0, 0, 0, 0, 0.1, 0, 0.1, 0.1];
+
+export interface Surfaces { col: THREE.Texture; nrm: THREE.Texture }
+const images = new Map<string, ImageBitmap>();
+/** Downloads the photo surfaces. */
+export async function loadSurfaces(onEach: () => void) {
+  const l = new THREE.ImageBitmapLoader();
+  await Promise.all(Object.values(PHOTO).flatMap((n) => [n, `${n}_n`]).map(async (n) => {
+    const url = `tex/${n}.webp`;
+    images.set(n, await l.loadAsync(url).catch(() => l.loadAsync(url)));
+    onEach();
+  }));
+}
+export const SURFACE_FILES = Object.keys(PHOTO).length * 2;
+
+/** Colour is a multiplier around 1. The second array holds normal xy, roughness and height. */
+export const GLSL_SURF = /* glsl */ `
+precision highp sampler2DArray; uniform sampler2DArray uSurf; uniform sampler2DArray uSurfN;
+vec3 sCol(vec2 uv, float L){ vec3 e = texture(uSurf, vec3(uv, L)).rgb; return 2.0 * e * e; }
+vec4 sNrm(vec2 uv, float L){ vec4 n = texture(uSurfN, vec3(uv, L)); return vec4(n.xy * 2.0 - 1.0, n.zw); }
+vec3 sColG(vec2 uv, float L, vec2 dx, vec2 dy){ vec3 e = textureGrad(uSurf, vec3(uv, L), dx, dy).rgb; return 2.0 * e * e; }
+vec4 sNrmG(vec2 uv, float L, vec2 dx, vec2 dy){ vec4 n = textureGrad(uSurfN, vec3(uv, L), dx, dy); return vec4(n.xy * 2.0 - 1.0, n.zw); }
+`;
 
 const FRAG = /* glsl */ `
-precision highp float; in vec2 vUv; out vec4 o; uniform float uL;
+precision highp float; in vec2 vUv; out vec4 o; uniform float uL; uniform int uMode; uniform sampler2D uImg;
 float h1(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float vn(vec2 p, float P){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
   #define H(a,b) h1(mod(i + vec2(a,b), P) + 0.13)
   return mix(mix(H(0.,0.),H(1.,0.),f.x), mix(H(0.,1.),H(1.,1.),f.x), f.y); }
 float fb(vec2 u, float P){ float s=0.,a=.5; for(int i=0;i<6;i++){ s+=a*vn(u*P,P); P*=2.; a*=.5; } return s; }
-void main(){
-  vec2 u = vUv; vec3 c = vec3(1.0); float h = 0.5; int L = int(uL + 0.5);
+vec4 surf(vec2 u){
+  u = fract(u); vec3 c = vec3(1.0); float h = 0.5; int L = int(uL + 0.5);
   float dirt = fb(u, 4.0), fine = fb(u + 0.37, 32.0);
   float streak = fb(vec2(u.x, u.y * 0.125 + 0.3), 16.0);
   if (L == 0) { c = vec3(0.90 + 0.12 * dirt); h = 0.6 + 0.04 * fine; }
@@ -53,19 +82,32 @@ void main(){
   else if (L == 14) { vec2 g = vec2(u.x * 3.0, u.y); vec2 f = fract(g); float fr = step(0.03, min(f.x, 1.0 - f.x)) * step(0.05, u.y) * step(u.y, 0.96) * step(0.012, abs(u.y - 0.74));
     vec3 gl = mix(vec3(0.05, 0.06, 0.07), vec3(0.24, 0.30, 0.33), u.y); float shelf = step(0.5, fract(u.y * 5.0)) * step(u.y, 0.6); gl += shelf * 0.12 * vec3(h1(floor(vec2(u.x * 26.0, u.y * 5.0))), h1(floor(vec2(u.x * 26.0, u.y * 5.0)) + 3.0), h1(floor(vec2(u.x * 26.0, u.y * 5.0)) + 9.0)); c = mix(vec3(0.35), gl, fr); h = mix(1.0, 0.2, fr); }
   else { float r = fract(u.y * 5.0); float l = smoothstep(0.0, 0.05, r) * smoothstep(1.0, 0.95, r); vec2 p = fract(u * vec2(4.0, 5.0)); vec2 e = min(p, 1.0 - p); float pan = smoothstep(0.08, 0.13, min(e.x, e.y)); c = vec3(mix(0.45, 1.0, l) * mix(1.0, 0.9, pan) * (0.88 + 0.15 * streak)); h = l * (1.0 - 0.3 * pan); }
-  o = vec4(clamp(c * 0.8, 0.0, 1.0), clamp(h, 0.0, 1.0));
+  return vec4(clamp(c, 0.0, 2.0), clamp(h, 0.0, 1.0));
+}
+void main(){
+  if (uMode == 0) { o = vec4(sqrt(surf(vUv).rgb * 0.5), 1.0); return; }
+  if (uMode == 1) { float e = 1.0 / 512.0; vec4 s = surf(vUv);
+    vec2 g = vec2(surf(vUv - vec2(e, 0.0)).a - surf(vUv + vec2(e, 0.0)).a, surf(vUv - vec2(0.0, e)).a - surf(vUv + vec2(0.0, e)).a) * 1.1;
+    vec3 n = normalize(vec3(g, 1.0)); o = vec4(n.xy * 0.5 + 0.5, 0.5, s.a); return; }
+  if (uMode == 2) { o = vec4(texture(uImg, vec2(vUv.x, 1.0 - vUv.y)).rgb, 1.0); return; }
+  float y = clamp((1.0 - vUv.y) * 0.25, 0.0006, 0.2494); 
+  o = vec4(texture(uImg, vec2(vUv.x, y)).r, texture(uImg, vec2(vUv.x, y + 0.25)).r, texture(uImg, vec2(vUv.x, y + 0.5)).r, texture(uImg, vec2(vUv.x, y + 0.75)).r);
 }`;
 
-export function bakeSurfaces(r: THREE.WebGLRenderer) {
-  const rt = new THREE.WebGLArrayRenderTarget(512, 512, TEX_COUNT, { depthBuffer: false });
-  const t = rt.texture;
-  t.generateMipmaps = true;
-  t.minFilter = THREE.LinearMipmapLinearFilter;
-  t.magFilter = THREE.LinearFilter;
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.anisotropy = Math.min(8, r.capabilities.getMaxAnisotropy());
+export function bakeSurfaces(r: THREE.WebGLRenderer, size: number): Surfaces {
+  const target = (n: number) => {
+    const rt = new THREE.WebGLArrayRenderTarget(n, n, TEX_COUNT, { depthBuffer: false });
+    const t = rt.texture;
+    t.generateMipmaps = true;
+    t.minFilter = THREE.LinearMipmapLinearFilter;
+    t.magFilter = THREE.LinearFilter;
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = Math.min(8, r.capabilities.getMaxAnisotropy());
+    return rt;
+  };
+  const col = target(size), nrm = target(Math.min(size, 512));
   const m = new THREE.ShaderMaterial({
-    glslVersion: THREE.GLSL3, uniforms: { uL: { value: 0 } }, fragmentShader: FRAG, depthTest: false,
+    glslVersion: THREE.GLSL3, uniforms: { uL: { value: 0 }, uMode: { value: 0 }, uImg: { value: null } }, fragmentShader: FRAG, depthTest: false,
     vertexShader: 'out vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
   });
   const q = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), m);
@@ -73,12 +115,32 @@ export function bakeSurfaces(r: THREE.WebGLRenderer) {
   const s = new THREE.Scene();
   s.add(q);
   const c = new THREE.Camera();
-  for (let i = 0; i < TEX_COUNT; i++) {
+  const pass = (rt: THREE.WebGLArrayRenderTarget, i: number, mode: number, img?: string) => {
+    let t: THREE.Texture | null = null;
+    if (img) {
+      t = new THREE.Texture(images.get(img)!);
+      t.flipY = false;
+      t.generateMipmaps = false;
+      t.minFilter = THREE.LinearFilter;
+      t.needsUpdate = true;
+    }
     m.uniforms.uL.value = i;
+    m.uniforms.uMode.value = mode;
+    m.uniforms.uImg.value = t;
+    // Mipmaps are built once, on the last layer.
+    rt.texture.generateMipmaps = i === TEX_COUNT - 1;
     r.setRenderTarget(rt, i);
     r.render(s, c);
+    t?.dispose();
+  };
+  for (let i = 0; i < TEX_COUNT; i++) {
+    const f = PHOTO[i as Tex];
+    pass(col, i, f ? 2 : 0, f);
+    pass(nrm, i, f ? 3 : 1, f && `${f}_n`);
   }
   r.setRenderTarget(null);
   m.dispose();
-  return t;
+  for (const b of images.values()) b.close();
+  images.clear();
+  return { col: col.texture, nrm: nrm.texture };
 }

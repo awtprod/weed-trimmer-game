@@ -69,7 +69,10 @@ float deck(vec3 p, vec2 c, out float lower){
   float base = BASE - lower * 150.0 - wall * 130.0 * clamp(uCover, 0.0, 1.0) + (n - 0.55) * 760.0 + (n2 - 0.5) * 230.0 - bands * 70.0 * (0.25 + lower);
   float edge = 1.0 - smoothstep(uStormR * 0.62, uStormR, r + (n - 0.5) * 2600.0);
   float cover = smoothstep(0.0, 0.25, uCover - (1.0 - n) * 0.95 * (1.0 - uCover));
-  return smoothstep(0.0, 130.0, p.y - base) * edge * cover;
+  float dn = smoothstep(0.0, 130.0, p.y - base) * edge * cover;
+  // Fine torn edges, only looked up where the cloud is thin enough to show them.
+  if (dn > 0.01 && dn < 0.97){ float e = texture(uNoise3, vec3(q * 0.0062, p.y * 0.0075 - uTime * 0.012)).r * 0.65 + texture(uNoise3, vec3(q * 0.017, p.y * 0.019 - uTime * 0.02)).r * 0.35; dn = clamp(dn - (1.0 - dn) * (e - 0.36) * 1.9, 0.0, 1.0); }
+  return dn;
 }
 
 vec4 clouds(vec3 ro, vec3 rd, float j){
