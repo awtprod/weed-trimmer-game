@@ -4,9 +4,11 @@ import type { Sound } from './engine';
 export type Who = 'weed' | 'dana' | 'earl';
 export interface Line { id: string; who: Who; text: string; scream: number }
 const LINES = new Map((script.lines as Line[]).map((l) => [l.id, l]));
+/** Lines that fit a different moment than their name suggests. */
+const MOVED: Record<string, string> = { backup_11: 'stuck', title_01: 'boost' };
 const GROUPS = new Map<string, Line[]>();
 for (const l of LINES.values()) {
-  const g = l.id.replace(/_\d+$/, '');
+  const g = MOVED[l.id] ?? l.id.replace(/_\d+$/, '');
   GROUPS.set(g, [...(GROUPS.get(g) ?? []), l]);
 }
 
@@ -114,7 +116,8 @@ export class Voice {
     this.now += dt;
     if (this.speaking && this.now > this.until) {
       const n = this.queue.shift();
-      if (n) void this.play(n, 9);
+      // Follow-up lines give way if something urgent happens.
+      if (n) void this.play(n, 2);
       else {
         this.speaking = null;
         this.src = null;

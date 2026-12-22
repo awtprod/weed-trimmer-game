@@ -30,7 +30,7 @@ const _u = new THREE.Vector3();
 
 interface Pickup { on: boolean; kind: 'drink' | 'wrench'; x: number; y: number; z: number; mesh: THREE.Group }
 interface Probe { x: number; z: number; min: number; done: boolean; mesh: THREE.Object3D }
-interface Drop { cow: Cow; x: number; y: number; z: number; t: number; T: number; ring: THREE.Mesh }
+interface Drop { cow: Cow; x0: number; z0: number; x: number; y: number; z: number; t: number; T: number; ring: THREE.Mesh }
 
 /** Runs one chase: rules, director, camera and score. Rendering is left to main. */
 export class Game {
@@ -100,6 +100,7 @@ export class Game {
   private hitch = 0;
   private holdT = 0;
   private bestStart = 0;
+  private lookUp = 0;
   private hitAt = -9;
   private finish: THREE.Group;
   private zone: THREE.Mesh;
@@ -305,6 +306,7 @@ export class Game {
       roof: [], missed: 0, dropT: 5, endless: 0, stage: 0, strain: 0, strainV: 0, insideT: 0, rocket: null, freeT: 0, filmed: 0, crack: 0, trauma: 0, hitAt: -9, hitch: 0, holdT: 0,
     });
     this.hud.balance = null;
+    U.uEye.value = 0;
   }
 
   /** Idle scene behind the menus. */
@@ -565,6 +567,7 @@ export class Game {
     if (live) this.feet += moved;
     this.top = Math.max(this.top, Math.max(0, -vl));
 
+    const m0 = this.road;
     const gap = this.tornado.gapTo(tr.p.x, tr.p.z);
     const storm = this.tornado.strength > 0.35;
     this.mult = !storm ? 1 : gap < 55 ? 5 : gap < 120 ? 3 : gap < 230 ? 2 : 1;
@@ -576,7 +579,7 @@ export class Game {
       this.fillRoad(false);
       this.collect(dt);
     }
-    this.tornado.update(dt, { x: tr.p.x, z: tr.p.z, v: tr.speed });
+    this.tornado.update(dt, { x: tr.p.x, z: tr.p.z, v: tr.speed, s: near && near.road === m0 && near.dist < 24 ? near.s : null });
     this.traffic.update(dt, tr);
     this.roofCows();
     this.cattle.update(dt, tr, this.time);
@@ -646,9 +649,9 @@ export class Game {
       if (left < m.length / 2 && left > m.length / 2 - 40) this.voice.say('dana_half', 4, 60);
       if (left <= 0) this.win();
     } else if (m.kind === 'film') {
-      if (framed && gap < 420) this.viewers += dt * 5400 * heat * (tr.long < -4 ? 1 : 0.45);
+      if (framed && gap < 420) this.viewers += dt * 13000 * heat * (tr.long < -4 ? 1 : 0.45);
       else {
-        this.viewers = Math.max(4, this.viewers - dt * (9000 + this.viewers * 0.03));
+        this.viewers = Math.max(4, this.viewers - dt * (6000 + this.viewers * 0.022));
         if (this.t > 12) this.voice.say('shot_03', 3, 9);
       }
       if (framed) this.voice.say('shot_01', 1, 24);
@@ -685,6 +688,7 @@ export class Game {
       }
     } else if (m.kind === 'finale') this.finaleRules(dt, gap);
     else this.freeRules(dt, gap, framed, heat);
+    if (m.reverseOnly && this.stage === 0 && (!near || near.dist > 24)) h.hint = 'It is coming straight for you. Get back on the road.';
     this.peak = Math.max(this.peak, this.viewers);
     if (this.save.vol.master >= 0) h.viewers = this.viewers;
   }
@@ -716,7 +720,7 @@ export class Game {
         ring.position.set(x, y + 0.25, z);
         ring.renderOrder = 20;
         this.world.scene.add(ring);
-        this.drops.push({ cow, x, y, z, t: 0, T, ring });
+        this.drops.push({ cow, x0: this.tornado.x, z0: this.tornado.z, x, y, z, t: 0, T, ring });
         this.snd.moo(true, 0.8);
         this.voice.say('haz_cow_air', 3, 7);
       }
@@ -726,8 +730,16 @@ export class Game {
       d.t += dt;
       const k = 1 - d.t / d.T;
       d.ring.scale.setScalar(1 + k * 2.4);
+      // Flung hard, then falling almost straight down, so the ring is an honest target.
+      if (k > 0) {
+        const e = k * k;
+        d.cow.v.x = (-2 * k * (d.x0 - d.x)) / d.T;
+        d.cow.v.z = (-2 * k * (d.z0 - d.z)) / d.T;
+        d.cow.p.x = d.x + (d.x0 - d.x) * e;
+        d.cow.p.z = d.z + (d.z0 - d.z) * e;
+      }
       const p = _u.copy(d.cow.p).applyMatrix4(inv);
-      if (p.y < 2.3 && p.y > 0.2 && d.cow.v.y < 0 && Math.abs(p.x) < 1.95 && p.z > -3.6 && p.z < 2.0) {
+      if (p.y < 2.3 && p.y > 0.2 && d.cow.v.y < 0 && Math.abs(p.x) < 2.2 && p.z > -4.2 && p.z < 2.8) {
         d.cow.state = 'roof';
         d.cow.target = null;
         d.cow.slot = this.roof.length;
@@ -874,6 +886,7 @@ export class Game {
         if (Math.random() < dt * 2) this.wx.burst('spark', 8, tr.p.x, tr.p.y, tr.p.z, 4, 3);
       } else {
         this.strainV = 0;
+        U.uEye.value = damp(U.uEye.value, 1, 1.4, dt);
         h.big = this.rocket ? 'Data incoming' : this.input.usingTouch ? 'Tap Use to launch' : 'Press E to launch';
         h.hint = 'The eye. Put the rocket up it.';
         this.voice.say('anchor_03', 5, 30);
@@ -881,7 +894,7 @@ export class Game {
       if (this.rocket) {
         const r = this.rocket;
         r.t += dt;
-        r.v += 46 * dt;
+        r.v += 15 * dt;
         r.mesh.position.y += r.v * dt;
         r.mesh.rotation.y += dt * 8;
         this.wx.burst('smoke', 2, r.mesh.position.x, r.mesh.position.y - 1, r.mesh.position.z, 0.6, -2, 0, 0, 1.6);
@@ -899,10 +912,11 @@ export class Game {
     const m = new Mesher().cyl(0, 0, 0, 0.11, 1.3, '#f4f2ea').cyl(0, 0.85, 0, 0.11, 0.42, '#b3261c', [0, 0, 0], 0.01);
     for (let i = 0; i < 3; i++) m.box(Math.cos(i * 2.094) * 0.18, -0.55, Math.sin(i * 2.094) * 0.18, 0.22, 0.32, 0.03, '#b3261c', [0, -i * 2.094, 0]);
     g.add(new THREE.Mesh(m.build(), new THREE.MeshStandardMaterial({ vertexColors: true, emissive: '#ffffff', emissiveIntensity: 0.15 })));
+    g.scale.setScalar(1.9);
     g.position.copy(this.truck.p);
-    g.position.y += 2.3;
+    g.position.y += 2.6;
     this.world.scene.add(g);
-    this.rocket = { mesh: g, v: 6, t: 0 };
+    this.rocket = { mesh: g, v: 2, t: 0 };
     this.voice.say('rocket_01', 8, 0);
     this.snd.boost();
   }
@@ -936,7 +950,8 @@ export class Game {
     h.big = `$${fmt(this.filmed)}`;
     h.hint = t.want < 0.5 ? 'Nothing on the ground yet.' : framed && gap < 650 ? (this.truck.long < -3 ? 'Filming in reverse pays double.' : 'Filming. Back up to double it.') : 'Point the nose at the storm to film it.';
     const g = this.world.places.gas;
-    if (Math.hypot(this.truck.p.x - g.x, this.truck.p.z - g.z) < 17 && this.truck.speed < 2 && this.truck.health < 100) {
+    if (this.truck.health < 60) h.hint = 'Stop at the gas station in Mulch to fix the truck.';
+    if (Math.hypot(this.truck.p.x - g.x, this.truck.p.z - g.z) < 27 && this.truck.speed < 2 && this.truck.health < 100) {
       this.truck.health = Math.min(100, this.truck.health + dt * 22);
       if (this.truck.health >= 100) {
         this.hero.repair();
@@ -1057,7 +1072,8 @@ export class Game {
     const m = this.mission;
     const tr = this.truck;
     if (m.kind !== 'free' && m.kind !== 'trailer' && this.prog + 200 > this.pickS) {
-      const p = this.pickups.find((q) => !q.on && (q.kind === 'drink' || tr.health < 75));
+      const kind = tr.health < 35 || (tr.health < 75 && Math.random() < 0.6) ? 'wrench' : 'drink';
+      const p = this.pickups.find((q) => !q.on && q.kind === kind);
       const s = m.s + m.dir * (this.pickS + 90);
       this.pickS += 300 + Math.random() * 200;
       if (p && (this.road.closed || (s > 10 && s < this.road.length - 10)) && (!m.length || this.pickS < m.length)) {
@@ -1116,7 +1132,7 @@ export class Game {
       const f = tr.forward(_v);
       this.wx.puff('smoke', tr.p.x + f.x * 2, tr.p.y + 0.6, tr.p.z + f.z * 2, tr.v.x * 0.6, 1.5, tr.v.z * 0.6, 1.2);
     }
-    if (tr.boosting) {
+    if (tr.boosting && this.mode !== 'cab') {
       const f = tr.forward(_v);
       for (const s of [-1, 1]) {
         const x = tr.p.x + f.z * s * 1.02 - f.x * 2.2;
@@ -1136,7 +1152,7 @@ export class Game {
     const sk = (this.trauma ** 2 * 0.7 + rumble * 0.25) * sh;
     const T = this.time;
     const n = (a: number, b: number) => Math.sin(T * a + b) * 0.6 + Math.sin(T * a * 1.9 + b * 2) * 0.4;
-    this.speedBlur = damp(this.speedBlur, sat((tr.speed - 17) / 22) * 0.075 + (tr.boosting ? 0.06 : 0), 4, dt);
+    this.speedBlur = damp(this.speedBlur, sat((tr.speed - 18) / 22) * 0.04 + (tr.boosting ? 0.05 : 0), 4, dt);
     let fov = 60 + sat(tr.speed / 34) * 10 + (tr.boosting ? 8 : 0);
     cam.up.set(0, 1, 0);
 
@@ -1156,7 +1172,7 @@ export class Game {
       fov = 52;
     } else if (this.mode === 'cab') {
       this.hero.root.updateMatrixWorld(true);
-      cam.position.set(0.44, 0.93 + n(17, 1) * 0.004 * (1 + tr.speed * 0.1), 0.1).applyMatrix4(this.hero.root.matrixWorld);
+      cam.position.set(0.44, 1.0 + n(17, 1) * 0.004 * (1 + tr.speed * 0.1), 0.1).applyMatrix4(this.hero.root.matrixWorld);
       const yaw = this.input.glance ? Math.PI * 0.97 : -this.input.lookX * 0.9;
       this.camYaw = damp(this.camYaw, yaw, 12, dt);
       const d = _v.set(Math.sin(this.camYaw), 0.05 - this.input.lookY * 0.35, Math.cos(this.camYaw)).transformDirection(this.hero.root.matrixWorld);
@@ -1180,7 +1196,8 @@ export class Game {
       this.camPos.y = Math.max(this.camPos.y, this.world.land.ground(this.camPos.x, this.camPos.z) + 0.7);
       cam.position.copy(this.camPos);
       // Facing the storm, tilt up as it nears so the funnel towers.
-      const tilt = look ? -0.13 : 0.035 + 0.1 * sat(1 - gap / 380) * this.tornado.strength - lift * 0.03;
+      this.lookUp = damp(this.lookUp, this.rocket ? clamp((this.rocket.mesh.position.y - tr.p.y - 3) / 9, 0.2, 3.2) : U.uEye.value * 0.25, this.rocket ? 5 : 1.3, dt);
+      const tilt = look ? -0.13 : this.lookUp + 0.035 + 0.1 * sat(1 - gap / 380) * this.tornado.strength - lift * 0.03;
       cam.lookAt(cam.position.x - sx * 10, cam.position.y + tilt * 10, cam.position.z - cz * 10);
     }
     cam.position.x += n(31, 0) * sk * 0.5;
@@ -1210,7 +1227,7 @@ export class Game {
     h.gapFt = gap * FT;
     h.hideStorm = !storm;
     h.stormName = `${SHAPES[(Object.keys(SHAPES) as ShapeId[]).reduce((a, b) => (Math.abs(SHAPES[a].r0 - this.tornado.shape.r0) + Math.abs(SHAPES[a].r1 - this.tornado.shape.r1) < Math.abs(SHAPES[b].r0 - this.tornado.shape.r0) + Math.abs(SHAPES[b].r1 - this.tornado.shape.r1) ? a : b))].name}${this.mult > 1 ? `, score x${this.mult}` : ''}`;
-    h.danger = storm ? sat(1 - gap / 75) : 0;
+    h.danger = storm ? sat(1 - gap / 75) * (1 - U.uEye.value) : 0;
     h.steer = tr.steer;
     h.viewers = this.viewers;
     this.ui.update(dt, h, this.voice.level);
@@ -1251,6 +1268,7 @@ export class Game {
     this.music.intensity = damp(this.music.intensity, this.tornado.strength * sat(1.15 - gap / 330), 0.8, dt);
     this.music.update();
     this.voice.update(dt);
+    this.snd.talking = !!this.voice.speaking;
     if (this.phase !== 'title') {
       const slip = Math.max(...tr.wheels.map((w) => w.slip));
       const pol = Math.min(...this.traffic.cars.map((c) => (c.on && c.kind === 'police' ? c.p.distanceTo(tr.p) : 999)));

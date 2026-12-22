@@ -15,6 +15,8 @@ export const U = {
   uTShape: { value: new THREE.Vector4(0, 0, 60, 70) },
   /** x accumulated spin, y profile power, z condensation reaching the ground 0..1, w sub-vortices */
   uTRot: { value: new THREE.Vector4(0, 1.6, 1, 0) },
+  /** 0..1, hollows out the funnel for the finale. */
+  uEye: { value: 0 },
   uWind: { value: new THREE.Vector2(3, 1) },
   uFlash: { value: 0 },
   uFlashDir: { value: new THREE.Vector3(0, 0.3, -1) },
@@ -56,6 +58,7 @@ uniform vec2 uTTop;
 uniform vec4 uTR;
 uniform vec4 uTShape;
 uniform vec4 uTRot;
+uniform float uEye;
 uniform vec2 uWind;
 vec2 funnelCenter(float h){
   float t = clamp(h / uTR.z, 0.0, 1.0);
@@ -81,7 +84,7 @@ vec2 stormWind(vec2 p){
 /** Adds the storm uniforms to a built-in material's shader. */
 export function linkStorm(shader: { uniforms: Record<string, THREE.IUniform> }) {
   Object.assign(shader.uniforms, {
-    uTime: U.uTime, uTPos: U.uTPos, uTTop: U.uTTop, uTR: U.uTR, uTShape: U.uTShape, uTRot: U.uTRot, uWind: U.uWind, uWet: U.uWet,
+    uTime: U.uTime, uTPos: U.uTPos, uTTop: U.uTTop, uTR: U.uTR, uTShape: U.uTShape, uTRot: U.uTRot, uEye: U.uEye, uWind: U.uWind, uWet: U.uWet,
   });
 }
 

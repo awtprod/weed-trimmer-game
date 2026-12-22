@@ -13,7 +13,7 @@ p.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !m.text(
 p.on('pageerror', (e) => console.log('[pageerror]', e.stack?.slice(0, 900)));
 await p.addInitScript((q) => localStorage.setItem('back-up-save', JSON.stringify({ v: 1, seenHelp: true, quality: q })), arg('q', 'high'));
 const t0 = Date.now();
-await p.goto(`${process.env.URL ?? 'http://127.0.0.1:5199/'}?manual`);
+await p.goto(`${process.env.URL || 'http://127.0.0.1:5199/'}?manual`);
 await p.waitForFunction(() => window.bu, null, { timeout: 45000 });
 console.log('boot', Date.now() - t0, 'ms');
 if (id === 'title') {
@@ -77,7 +77,7 @@ await p.evaluate(({ id, bot, mode, tk }) => {
     i.boost = gap < 60 && g.scream > 0.3;
     if (m.kind === 'probes') {
       if (gap < 150) window.want = 1;
-      if (g.probes.every((q) => q.done) || g.probes.length - g.probes.filter((q) => q.done).length < 2) g.action('use');
+      if (g.probes.every((q) => q.done || Math.hypot(q.x - tr.p.x, q.z - tr.p.z) > 60) || 0 && g.probes.length - g.probes.filter((q) => q.done).length < 2) g.action('use');
     }
     if (m.kind === 'finale' && g.stage >= 1) { i.back = 0; i.steer = 0; i.brake = tr.speed > 1 ? 1 : 0; i.anchor = true; if (g.stage === 2) { i.steer = Math.max(-1, Math.min(1, -(g.strain * 3 + g.strainV * 1.6))); if (g.insideT > 14) g.action('use'); } }
   };

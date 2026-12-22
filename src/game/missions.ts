@@ -38,35 +38,35 @@ const base = { gap: 105, min: 7.5, max: 25, lunge: 21, traffic: 3, oncoming: 2, 
 export const MISSIONS: Mission[] = [
   {
     ...base, id: 'backup', exit: '1', title: 'Back up!', kind: 'reach', mood: 'supercell', road: 'hwy9', s: 1180, dir: 1, length: 2150, shape: 'cone', gap0: 190, max: 23, gap: 120, traffic: 2, oncoming: 1,
-    blurb: 'The gearbox only has reverse and there is a tornado on the hood. Back up through Mulch to the gas station.', goal: 'Back up to the gas station', silver: 9000, gold: 14000, intro: ['m1_dana', 'm1_weed'],
+    blurb: 'The gearbox only has reverse and there is a tornado on the hood. Back up through Mulch to the gas station.', goal: 'Back up to the gas station', silver: 11000, gold: 17000, intro: ['backup_02', 'm1_weed', 'm1_dana'],
   },
   {
-    ...base, id: 'shot', exit: '2', title: 'Get the shot', kind: 'film', mood: 'golden', road: 'loop', s: 900, dir: 1, length: 0, shape: 'stovepipe', gap0: 230, gap: 95, max: 24, bolts: 0, rain: 0,
+    ...base, id: 'shot', exit: '2', title: 'Get the shot', kind: 'film', mood: 'golden', road: 'loop', s: 900, dir: 1, length: 0, shape: 'stovepipe', gap0: 230, gap: 95, max: 24, bolts: 0, rain: 0, traffic: 2, oncoming: 1,
     blurb: 'Four people are watching the stream. Keep the nose on the tornado. The closer it is, the faster they come.', goal: 'Reach 1 million viewers', silver: 9000, gold: 15000, intro: ['m2_dana', 'm2_weed'],
   },
   {
     ...base, id: 'cows', exit: '3', title: 'Cow-lateral damage', kind: 'cows', mood: 'green', road: 'cr140', s: 900, dir: 1, length: 0, shape: 'cone', gap0: 220, gap: 125, max: 21, hail: 0.25, rain: 0.35, traffic: 1, oncoming: 0, parked: 0,
-    blurb: "Earl's herd is airborne. There is a mattress on the roof. Get under the shadow before the cow does.", goal: 'Catch 5 cows on the roof', silver: 8000, gold: 13000, intro: ['m3_earl', 'm3_weed'],
+    blurb: "Earl's herd is airborne. There is a mattress on the roof. Get under the shadow before the cow does.", goal: 'Catch 5 cows on the roof', silver: 13000, gold: 20000, intro: ['m3_earl', 'm3_weed'],
   },
   {
     ...base, id: 'trailer', exit: '4', title: 'Trailer trouble', kind: 'trailer', mood: 'supercell', road: 'stump', s: 120, dir: 1, length: 960, shape: 'rope', gap0: 190, gap: 85, min: 2.5, max: 6.2, lunge: 0, traffic: 0, oncoming: 0, parked: 0,
-    blurb: "Back Dana's radar trailer down a dirt road without folding it in half. The storm is slow. So are you.", goal: 'Deliver the radar in one piece', silver: 5000, gold: 8000, intro: ['m4_dana', 'm4_weed'],
+    blurb: "Back Dana's radar trailer down a dirt road without folding it in half. The storm is slow. So are you.", goal: 'Deliver the radar in one piece', silver: 7000, gold: 10000, intro: ['m4_dana', 'm4_weed'],
   },
   {
     ...base, id: 'probes', exit: '5', title: 'Five probes', kind: 'probes', mood: 'steel', road: 'loop', s: 5200, dir: 1, length: 0, shape: 'drill', gap0: 260, gap: 115, max: 23, rain: 0.4,
-    blurb: 'Drop a probe on the road, back away, and let the core run it over. Do it five times.', goal: 'Get 5 probes hit by the core', silver: 9000, gold: 14000, intro: ['m5_dana', 'm5_weed'],
+    blurb: 'Drop a probe on the road, back away, and let the core run it over. Do it five times.', goal: 'Get 5 probes hit by the core', silver: 10000, gold: 15000, intro: ['m5_dana', 'm5_weed'],
   },
   {
-    ...base, id: 'convoy', exit: '6', title: 'Chaser convergence', kind: 'convoy', mood: 'steel', road: 'loop', s: 8300, dir: -1, length: 2500, shape: 'multi', gap0: 260, gap: 120, max: 21, traffic: 6, oncoming: 5, parked: 7, rain: 0.25,
+    ...base, id: 'convoy', exit: '6', title: 'Chaser convergence', kind: 'convoy', mood: 'steel', road: 'loop', s: 8300, dir: -1, length: 2200, shape: 'multi', gap0: 260, gap: 120, max: 21, traffic: 5, oncoming: 4, parked: 7, rain: 0.25,
     blurb: 'Every storm chaser in the state is on this road and none of them are backing up. Thread it.', goal: 'Back through the convoy', silver: 11000, gold: 18000, intro: ['m6_dana', 'm6_weed'],
   },
   {
     ...base, id: 'night', exit: '7', title: "Can't see it", kind: 'reach', mood: 'night', road: 'cr140', s: 5300, dir: -1, length: 2500, shape: 'stovepipe', gap0: 220, gap: 100, max: 22, traffic: 2, oncoming: 1, parked: 0, rain: 1, hail: 0.1, bolts: 3.2,
-    blurb: 'Rain-wrapped, after dark. You only see it when the lightning lets you.', goal: 'Back up to the edge of the storm', silver: 10000, gold: 16000, intro: ['m7_dana', 'm7_weed'],
+    blurb: 'Rain-wrapped, after dark. You only see it when the lightning lets you.', goal: 'Back up to the edge of the storm', silver: 15000, gold: 23000, intro: ['m7_dana', 'm7_weed'],
   },
   {
     ...base, id: 'finale', exit: '8', title: 'The Denominator', kind: 'finale', mood: 'green', road: 'hwy9', s: 1180, dir: 1, length: 2380, shape: 'wedge', gap0: 330, gap: 170, max: 24, lunge: 17, hail: 0.4, rain: 0.5, bolts: 4,
-    blurb: 'A mile-wide wedge is headed for town. Back through Mulch, drop the spikes, and let it go over you.', goal: 'Back through Mulch, then drop anchor', silver: 14000, gold: 22000, intro: ['m8_dana', 'm8_weed'],
+    blurb: 'A mile-wide wedge is headed for town. Back through Mulch, drop the spikes, and let it go over you.', goal: 'Back through Mulch, then drop anchor', silver: 15000, gold: 22000, intro: ['m8_dana', 'm8_weed'],
   },
 ];
 export const ENDLESS: Mission = {
@@ -80,7 +80,7 @@ export const FREE: Mission = {
 export const ALL = [...MISSIONS, ENDLESS, FREE];
 
 const CHAT: Record<string, string[]> = {
-  idle: ['first', 'is he ok', 'audio is fine, he just talks like that', 'mods can we get a decibel counter', 'who is driving', 'driver never speaks. legend', 'hi from Tulsa', 'my dog left the room', 'he does this in the drive-through too', 'love the air freshener', 'is that Earl\'s field', 'does the truck even have a drive gear', 'watching this at work, muted, still loud'],
+  idle: ['first', 'is he ok', 'audio is fine, he just talks like that', 'mods can we get a decibel counter', 'who is driving', 'driver never speaks. legend', 'hi from Tulsa', 'my dog left the room', 'he does this in the drive-through too', 'love the air freshener', 'is that Earl\'s field', 'does the truck even have a drive gear', 'watching this at work, muted, still loud', 'turn him down', 'turn him UP', 'why is there a couch cushion on the dash', 'my roof is in that', 'somebody check on the driver', 'he said it was a rental', 'what mile marker', 'can he hear us', 'chat is this legal', 'my cat is backing up', 'who gave him a radar', 'that is a lot of antennas', 'is he wearing two headsets', 'we had one of these in 99', 'love from Mulch'],
   close: ['BACK UP', 'BACK UP BACK UP BACK UP', 'why is it bigger', 'GO', 'sir that is a tornado', 'ears popped through my phone', 'nope nope nope', 'my mom says back up', 'IT IS RIGHT THERE', 'not like this', 'BACK UPPPPPP'],
   hit: ['that was a mailbox', 'insurance speedrun', 'F bumper', 'load bearing!!', 'driver hit something again', 'clip that', 'add it to the tab'],
   near: ['HOW', 'clean', 'driver is built different', 'threaded it', 'clip it clip it', 'zero stars, would ride again'],
@@ -91,7 +91,15 @@ const CHAT: Record<string, string[]> = {
   lose: ['o7', 'worth it', 'Gary Hail is calling', 'that\'s coming out of the deposit', 'is the camera still rolling'],
 };
 const NAMES = ['hailstorm_hank', 'mulchmom', 'dewpoint_dave', 'cape5000', 'OK_Linda', 'roof_guy_rick', 'capslock', 'isobarbie', 'tater', 'wx_nerd', 'gustfront', 'earl_beef', 'sirenhead42', 'mesoMike', 'bucket_truck', 'inflow_jo'];
+const seen: string[] = [];
+/** Something from a list that has not been on screen lately. */
+function fresh(l: string[]) {
+  const f = l.filter((t) => !seen.includes(t));
+  const t = (f.length ? f : l)[Math.floor(Math.random() * (f.length || l.length))];
+  seen.unshift(t);
+  seen.length = Math.min(seen.length, 26);
+  return t;
+}
 export function chatLine(topic: string) {
-  const l = CHAT[topic] ?? CHAT.idle;
-  return { name: NAMES[Math.floor(Math.random() * NAMES.length)], text: l[Math.floor(Math.random() * l.length)], hot: topic === 'close' };
+  return { name: fresh(NAMES), text: fresh(CHAT[topic] ?? CHAT.idle), hot: topic === 'close' };
 }

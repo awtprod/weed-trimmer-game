@@ -205,7 +205,7 @@ export class View {
 
   constructor(private r: THREE.WebGLRenderer, public opts: ViewOpts) {
     this.pAtmos = new Pass(ATMOS_FRAG, {
-      ...haze(), uTime: U.uTime, uNoise3: U.uNoise3, uTPos: U.uTPos, uTTop: U.uTTop, uTR: U.uTR, uTShape: U.uTShape, uTRot: U.uTRot, uWind: U.uWind, uDust: U.uDust,
+      ...haze(), uTime: U.uTime, uNoise3: U.uNoise3, uTPos: U.uTPos, uTTop: U.uTTop, uTR: U.uTR, uTShape: U.uTShape, uTRot: U.uTRot, uEye: U.uEye, uWind: U.uWind, uDust: U.uDust,
       uDepth: { value: null }, uInvViewProj: { value: this.inv }, uCam: { value: this.pos }, uFrame: { value: 0 }, uSkySteps: { value: 16 }, uFunnelSteps: { value: 40 },
     });
     this.pComp = new Pass(COMP, {

@@ -87,7 +87,11 @@ export class Tornado {
     return Math.hypot(x - this.x, z - this.z) - this.core;
   }
 
-  update(dt: number, truck: { x: number; z: number; v: number }) {
+  /** Off the road and coming straight for the truck. */
+  hunting = false;
+
+  /** `s` is the truck's place on the chased road, or null when it has left it. */
+  update(dt: number, truck: { x: number; z: number; v: number; s?: number | null }) {
     this.t += dt;
     this.strength = damp(this.strength, this.want, 0.7, dt);
     const k = 1 - Math.exp(-0.35 * dt);
@@ -110,6 +114,23 @@ export class Tornado {
       // It keeps up with a clean run, sprints in a lunge, and only closes for good on mistakes.
       const cap = this.lunging > 0 ? Math.max(c.max, truck.v + 9) : c.max + clamp((gap - g) * 0.16, 0, 9);
       const v = clamp(truck.v + (gap - g) * 0.16, c.min, cap);
+      let ahead = truck.s == null ? -1 : (truck.s - this.s) * c.dir;
+      if (c.road.closed && truck.s != null) ahead = ((((ahead + c.road.length / 2) % c.road.length) + c.road.length) % c.road.length) - c.road.length / 2;
+      // Leaving the road or slipping past it does not get you out of this.
+      if (ahead < 0) {
+        this.hunting = true;
+        this.speed = damp(this.speed, Math.max(v, Math.min(c.max, 13)), 1.3, dt);
+        const dx = truck.x - this.x;
+        const dz = truck.z - this.z;
+        const d = Math.hypot(dx, dz) || 1;
+        this.x += (dx / d) * Math.min(d, this.speed * dt);
+        this.z += (dz / d) * Math.min(d, this.speed * dt);
+        this.write(dt, (this.x - px) / Math.max(dt, 1e-4), (this.z - pz) / Math.max(dt, 1e-4));
+        const n = this.world.land.roads.nearest(this.x, this.z, 400, c.road);
+        if (n) this.s = n.s;
+        return;
+      }
+      this.hunting = false;
       this.speed = damp(this.speed, v, 1.3, dt);
       this.s += this.speed * c.dir * dt;
       this.lat = (Math.sin(this.t * 0.31) * 0.7 + Math.sin(this.t * 0.83 + 1) * 0.3) * (c.sway ?? 18);

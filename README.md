@@ -1,5 +1,42 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+# Back up!
 
-# weed-trimmer-game
+A browser game about reversing away from tornadoes while storm chaser Weed Trimmer screams "back up!" at you. three.js, TypeScript, Vite. No game assets are downloaded: the county, vehicles, people, storm, music and effects are all generated in code. Only the voice lines are files.
 
-Created in [T3 Code](https://t3.codes).
+Play: https://example.com/ (tailnet only)
+
+## Run it
+
+    npm ci
+    npm run dev        # http://127.0.0.1:5199
+    npm run build      # static site in dist/, works from any folder or host
+    tools/publish.sh   # build and update the tailnet copy
+
+Needs WebGL 2. If it runs slowly it lowers its own resolution; Settings has four graphics levels.
+
+## Where things are
+
+| Path | What |
+|---|---|
+| `src/game/game.ts` | Rules, scoring, camera, what Weed reacts to |
+| `src/game/missions.ts` | The eight missions, endless and open chase: goals, storm, traffic, medal scores |
+| `src/storm/` | Tornado movement, cloud and funnel ray-marcher, rain, hail, lightning, light moods |
+| `src/world/` | Terrain, roads, buildings, crops, trees, wires, and how they break |
+| `src/vehicle/` | Truck physics and model, traffic, trailer |
+| `src/audio/` | Engine and storm sound, music, voice director |
+| `tools/voice/` | The script (`lines.json`) and the generator for the voice files |
+
+To rename the chaser, change `Weed` in `src/ui/menu.ts`, `src/game/missions.ts` and `tools/voice/lines.json`, then regenerate the lines that say it.
+
+## Voices
+
+Synthetic. They were made with Chatterbox from stock Kokoro voices, not from recordings of any real person. See `tools/voice/README.md`.
+
+## Tests
+
+These drive the real game in Chrome with a GPU. Start the dev server first.
+
+    node tools/play.mjs backup                  # a scripted driver plays a mission; --bot sloppy steers like a keyboard
+    node tools/ui.mjs d                         # walks every menu; SIZE=390x844 for a phone
+    URL=http://… node tools/careless.mjs        # corrupt save, key mashing, resize, pause, fail, retry
+    node tools/perf.mjs high,medium             # real-time frame rate
+    node tools/listen.mjs backup 20 out.webm    # records the sound

@@ -31,7 +31,7 @@ export class FaceCam {
       b.rotation.z = rz;
       o.add(b);
     };
-    const seat = new THREE.MeshStandardMaterial({ color: '#4a4036', roughness: 1 });
+    const seat = new THREE.MeshStandardMaterial({ color: '#23292a', roughness: 1 });
     box(0, 0.5, -0.24, 0.58, 0.8, 0.16, seat);
     box(0, 0.98, -0.25, 0.3, 0.2, 0.12, seat);
     box(0.62, 0.35, -0.1, 0.06, 0.75, 1.6);

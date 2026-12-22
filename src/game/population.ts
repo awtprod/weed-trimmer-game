@@ -237,7 +237,7 @@ export class Traffic {
           if (c.hitT < 0) {
             c.hitT = 0.4;
             c.passed = true;
-            this.onHit(c, -vn * share * 1.5);
+            this.onHit(c, -vn * share * 1.2);
           }
         }
       }

@@ -114,6 +114,7 @@ vec4 clouds(vec3 ro, vec3 rd, float j){
 }
 
 // Density of the condensation funnel and of the debris cloud, plus the local normal for shading.
+vec3 gFine;
 vec2 funnel(vec3 p, out float rel, out vec2 nrm, out float detail){
   float h = p.y - uTPos.y;
   vec2 c = funnelCenter(h);
@@ -127,6 +128,8 @@ vec2 funnel(vec3 p, out float rel, out vec2 nrm, out float detail){
   vec2 q = mat2(ca, -sa, sa, ca) * d;
   float sc = 1.0 / (R * 2.4 + 60.0);
   vec3 np = vec3(q * sc, h * sc * 0.42 - uTime * 0.09);
+  // Thin streaks wrapped around the wall, looked up only where they will be seen.
+  gFine = vec3(q * 0.021, h * 0.0052 - uTime * 0.13);
   float n = texture(uNoise3, np).r;
   float n2 = texture(uNoise3, np * 3.1 + 0.37).r;
   detail = n * 0.65 + n2 * 0.35;
@@ -149,7 +152,9 @@ vec2 funnel(vec3 p, out float rel, out vec2 nrm, out float detail){
   float dn2 = texture(uNoise3, vec3(q * 0.026, h * 0.02 - uTime * 0.2)).r;
   float deb = (1.0 - smoothstep(0.35, 1.0, r / dr + (dn - 0.5) * 1.25 + (dn2 - 0.5) * 0.4));
   deb *= 1.0 - smoothstep(0.25, 1.0, h / uTShape.w + (dn - 0.5) * 0.9);
-  return vec2(cond, deb) * uTR.w;
+  // The eye: clear air in the middle with the wall turning around it.
+  float wall = mix(1.0, smoothstep(0.42, 0.80, r / max(R, 24.0) + (detail - 0.5) * 0.35), uEye);
+  return vec2(cond, deb) * uTR.w * wall;
 }
 
 vec4 tornado(vec3 ro, vec3 rd, float maxT, float j){
@@ -188,6 +193,8 @@ vec4 tornado(vec3 ro, vec3 rd, float maxT, float j){
     float dens = d.x * 0.10 + d.y * 0.050;
     if (dens > 0.0004){
       float th = clamp(h / H, 0.0, 1.0);
+      float fine = texture(uNoise3, gFine).r * 0.6 + texture(uNoise3, gFine * 2.7 + 0.2).r * 0.4;
+      det = clamp(det + (fine - 0.5) * 0.75, 0.0, 1.0);
       float lam = dot(nrm, sunH) * 0.5 + 0.5;
       float edge = smoothstep(0.45, 1.0, rel);
       vec3 cc = mix(uCloudDark * 0.75, uCloudLight * 0.95 + uHorizon * 0.16, lam * lam * lam * 0.9 + 0.05);

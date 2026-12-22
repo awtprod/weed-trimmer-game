@@ -1,0 +1,37 @@
+// Records the game's audio for a few real-time seconds of play. node tools/listen.mjs <mission> <seconds> <out.webm>
+import { chromium } from 'playwright-core';
+import { writeFileSync } from 'node:fs';
+const [id, secs, out] = process.argv.slice(2);
+const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox', '--ignore-gpu-blocklist', '--use-angle=vulkan', '--enable-features=Vulkan', '--autoplay-policy=no-user-gesture-required'] });
+const p = await b.newPage({ viewport: { width: 640, height: 360 } });
+p.on('pageerror', (e) => console.log('[pageerror]', e.stack?.slice(0, 600)));
+p.on('console', (m) => m.type() === 'error' && console.log('[error]', m.text().slice(0, 300)));
+await p.addInitScript(() => localStorage.setItem('back-up-save', JSON.stringify({ v: 1, seenHelp: true, quality: 'low' })));
+await p.goto('http://127.0.0.1:5199/');
+await p.waitForFunction(() => window.bu && document.title === 'Back up!' && document.querySelector('[data-do]'), null, { timeout: 45000 });
+const r = await p.evaluate(async ({ id, secs }) => {
+  bu.input.poll = () => Object.assign(bu.input, { back: 1, steer: 0, brake: 0, boost: bu.game.t > 5 && bu.game.t < 8 });
+  const lines = [];
+  const o = bu.voice.onLine;
+  bu.voice.onLine = (l) => { if (l) lines.push(`${bu.game.t.toFixed(1)} ${l.id}`); o(l); };
+  bu.menu.h.play(bu.missions.find((m) => m.id === id));
+  const c = bu.snd.ctx;
+  const d = c.createMediaStreamDestination();
+  bu.snd.tap(d);
+  const rec = new MediaRecorder(d.stream, { audioBitsPerSecond: 160000 });
+  const ch = [];
+  rec.ondataavailable = (e) => ch.push(e.data);
+  rec.start();
+  let peak = 0;
+  const iv = setInterval(() => (peak = Math.max(peak, bu.voice.level)), 30);
+  await new Promise((f) => setTimeout(f, secs * 1000));
+  clearInterval(iv);
+  await new Promise((f) => { rec.onstop = f; rec.stop(); });
+  const buf = new Uint8Array(await new Blob(ch).arrayBuffer());
+  let s = '';
+  for (let i = 0; i < buf.length; i += 8192) s += String.fromCharCode(...buf.subarray(i, i + 8192));
+  return { b64: btoa(s), lines, peak, state: c.state, phase: bu.game.phase };
+}, { id, secs: Number(secs) });
+writeFileSync(out, Buffer.from(r.b64, 'base64'));
+console.log(r.state, r.phase, 'mouth peak', r.peak.toFixed(2), r.lines.join(', '));
+await b.close();

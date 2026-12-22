@@ -7,7 +7,7 @@ const MAP: Record<string, Action> = { KeyC: 'camera', KeyE: 'use', KeyH: 'horn',
 export class Input {
   private keys = new Set<string>();
   private pads: boolean[] = [];
-  touch = { left: false, right: false, gas: false, brake: false, boost: false };
+  touch = { left: false, right: false, gas: false, brake: false, boost: false, anchor: false };
   usingTouch = false;
   back = 0;
   brake = 0;
@@ -45,7 +45,7 @@ export class Input {
     let brake = k('ArrowUp', 'KeyW') || this.touch.brake ? 1 : 0;
     this.boost = k('Space') || this.touch.boost;
     this.hand = k('ShiftLeft', 'ShiftRight');
-    this.anchor = k('KeyF');
+    this.anchor = k('KeyF') || this.touch.anchor;
     this.glance = k('KeyQ');
     const gp = navigator.getGamepads?.().find((g) => g?.connected && g.mapping === 'standard');
     if (gp) {

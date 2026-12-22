@@ -22,6 +22,9 @@ const CHUNK = `<div class="keys">
 <kbd>Space</kbd><span>Scream boost</span><kbd>Shift</kbd><span>Handbrake</span><kbd>C</kbd><span>Change camera</span><kbd>Q</kbd><span>Hold to look the other way</span>
 <kbd>E</kbd><span>Drop a probe, launch the rocket</span><kbd>F</kbd><span>Hold to drop the spikes</span><kbd>H</kbd><span>Horn</span><kbd>M</kbd><span>Radio station</span><kbd>R</kbd><span>Restart</span><kbd>Esc</kbd><span>Pause</span></div>`;
 
+const BASICS = `<div class="keys"><kbd>S or Down</kbd><span>Back up</span><kbd>A D or Left Right</kbd><span>Steer</span><kbd>W or Up</kbd><span>Brake</span><kbd>Space</kbd><span>Scream boost</span><kbd>Q</kbd><span>Hold to look where you are going</span><kbd>C</kbd><span>Change camera</span></div>`;
+const TOUCH = '<p class="say">Hold Back up with your right thumb and steer with your left. Scream is a speed boost. Turn the phone sideways for a wider view.</p>';
+
 export interface MenuHost {
   save: Save;
   play(m: Mission): void;
@@ -126,7 +129,7 @@ export class Menu {
       this.h.play(m);
       return;
     }
-    this.show('help', `<div class="screen over"><div class="sign"><h2 style="font-size:46px">How to back up</h2><p class="say">You face the storm and drive away from it. The mirror at the top shows where you are going. Left is always left on your screen.</p>${CHUNK}<div class="row" style="margin-top:24px"><button class="go" data-do="go" data-first>Start backing up</button></div></div></div>`, () => this.title(), {
+    this.show('help', `<div class="screen over"><div class="sign"><h2 style="font-size:46px">How to back up</h2><p class="say">You face the storm and drive away from it. The mirror at the top shows where you are going. Left is always left on your screen.</p>${matchMedia('(pointer: coarse)').matches ? TOUCH : BASICS}<div class="row" style="margin-top:24px"><button class="go" data-do="go" data-first>Start backing up</button></div></div></div>`, () => this.title(), {
       go: () => {
         this.h.save.seenHelp = true;
         store(this.h.save);
@@ -149,7 +152,7 @@ export class Menu {
       },
     });
     // On a narrow screen the details sit below the list.
-    if (matchMedia('(max-width: 860px)').matches && document.activeElement instanceof HTMLElement && document.activeElement.dataset.id) this.root.querySelector('.detail')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    if (matchMedia('(max-width: 700px)').matches && document.activeElement instanceof HTMLElement && document.activeElement.dataset.id) this.root.querySelector('.detail')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
 
   garage() {
@@ -161,7 +164,7 @@ export class Menu {
     }).join('');
     const paint = PAINTS.map((p) => {
       const own = s.owned.includes(p.id);
-      return `<button class="paint" data-do="paint" data-k="p-${p.id}" data-id="${p.id}" aria-pressed="${s.paint === p.id}" ${!own && s.cash < p.price ? 'disabled style="opacity:.6"' : ''}><i style="background:linear-gradient(100deg, ${p.body} 68%, ${p.trim} 68%)"></i><span>${p.name}</span><span>${s.paint === p.id ? 'On' : own ? 'Owned' : `$${fmt(p.price)}`}</span></button>`;
+      return `<button class="paint" data-do="paint" data-k="p-${p.id}" data-id="${p.id}" aria-pressed="${s.paint === p.id}" ${!own && s.cash < p.price ? 'disabled' : ''}><i style="background:linear-gradient(100deg, ${p.body} 68%, ${p.trim} 68%)"></i><span>${p.name}</span><span>${s.paint === p.id ? 'On' : own ? 'Owned' : `$${fmt(p.price)}`}</span></button>`;
     }).join('');
     this.show('garage', `<div class="screen shop"><div class="top"><h2>Garage</h2><div class="row"><h2>$${fmt(s.cash)}</h2><button class="plain" data-do="back" data-first>Back to title</button></div></div><div class="cols"><div class="sign"><h3>Upgrades</h3>${ups}</div><div class="sign"><h3>Paint</h3>${paint}</div></div></div>`, () => this.title(), {
       back: () => this.title(),
@@ -201,7 +204,7 @@ export class Menu {
     this.show('settings', `<div class="screen shop"><div class="top"><h2>Settings and controls</h2><button class="plain" data-do="back" data-first>${inGame ? 'Back to pause' : 'Back to title'}</button></div><div class="cols"><div class="sign"><h3>Controls</h3>${CHUNK}<p style="margin-top:16px">Controller: left trigger backs up, right trigger brakes, A screams.</p></div>
 <div class="sign"><h3>Sound</h3><div class="set">${vol('master', 'Everything')}${vol('voice', 'Weed and radio')}${vol('sfx', 'Storm and truck')}${vol('music', 'Music')}</div><h3 style="margin-top:22px">Picture</h3><div class="set">
 ${inGame ? '' : `<label for="q">Graphics</label><select id="q">${['low', 'medium', 'high', 'ultra'].map((q) => `<option value="${q}"${q === s.quality ? ' selected' : ''}>${q[0].toUpperCase() + q.slice(1)}</option>`).join('')}</select>`}
-<label for="shk">Camera shake</label><input id="shk" type="checkbox"${s.shake ? ' checked' : ''}><label for="sbs">Left is left on screen in Road view</label><input id="sbs" type="checkbox"${s.steerByScreen ? ' checked' : ''}></div>${inGame ? '' : '<p style="margin-top:14px;font-size:16px">Changing graphics reloads the game. Progress is saved.</p>'}</div></div></div>`, done, { back: done });
+<label for="shk">Camera shake</label><input id="shk" type="checkbox"${s.shake ? ' checked' : ''}><label for="sbs">Road view steers by screen</label><input id="sbs" type="checkbox"${s.steerByScreen ? ' checked' : ''}></div>${inGame ? '' : '<p style="margin-top:14px;font-size:16px">Changing graphics reloads the game. Progress is saved.</p>'}</div></div></div>`, done, { back: done });
     for (const e of this.root.querySelectorAll<HTMLInputElement>('[data-vol]')) {
       e.addEventListener('input', () => {
         s.vol[e.dataset.vol as keyof Save['vol']] = Number(e.value);

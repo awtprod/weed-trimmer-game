@@ -61,9 +61,8 @@ export class Hud {
   }
 
   private pads(box: HTMLElement, input: Input) {
-    const add = (label: string, css: string, on: (v: boolean) => void) => {
-      const b = el('button', '', label);
-      b.style.cssText = css;
+    const add = (label: string, cls: string, on: (v: boolean) => void) => {
+      const b = el('button', cls, label);
       const set = (v: boolean) => (e: Event) => {
         e.preventDefault();
         b.classList.toggle('on', v);
@@ -73,18 +72,21 @@ export class Hud {
       for (const t of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(t, set(false));
       box.append(b);
     };
-    add('Left', 'left:18px;bottom:24px', (v) => (input.touch.left = v));
-    add('Right', 'left:112px;bottom:24px', (v) => (input.touch.right = v));
-    add('Back up', 'right:18px;bottom:24px;width:104px;height:104px', (v) => (input.touch.gas = v));
-    add('Brake', 'right:134px;bottom:20px', (v) => (input.touch.brake = v));
-    add('Scream', 'right:92px;bottom:122px', (v) => (input.touch.boost = v));
-    add('Use', 'left:66px;bottom:114px', (v) => {
-      input.anchor = v;
+    add('Left', 'left', (v) => (input.touch.left = v));
+    add('Right', 'right', (v) => (input.touch.right = v));
+    add('Back up', 'gas', (v) => (input.touch.gas = v));
+    add('Brake', 'brake', (v) => (input.touch.brake = v));
+    add('Scream', 'boost', (v) => (input.touch.boost = v));
+    add('Use', 'use', (v) => {
+      input.touch.anchor = v;
       if (v) input.onAction('use');
     });
+    add('Pause', 'pause', (v) => v && input.onAction('pause'));
+    add('View', 'view', (v) => v && input.onAction('camera'));
     addEventListener('touchstart', () => {
       input.usingTouch = true;
       document.body.classList.add('touch');
+      dispatchEvent(new Event('resize'));
     }, { once: true, passive: true });
   }
 

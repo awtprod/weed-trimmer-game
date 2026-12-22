@@ -23,6 +23,13 @@ export class Sound {
   private hailT = 0;
   private sirenPh = 0;
   private rpm = 0;
+  private out: AudioNode | null = null;
+  private duck!: GainNode;
+  talking = false;
+  /** Feeds the final mix somewhere else as well, for recording. */
+  tap(to: AudioNode) {
+    this.out?.connect(to);
+  }
   vol = { master: 0.9, sfx: 0.9, music: 0.55, voice: 1 };
 
   /** Must be called from a click or key press. */
@@ -38,17 +45,23 @@ export class Sound {
     comp.attack.value = 0.004;
     comp.release.value = 0.18;
     comp.connect(c.destination);
+    this.out = comp;
     const bus = (v: number) => {
       const g = c.createGain();
       g.gain.value = v;
       return g;
     };
-    this.master = bus(this.vol.master);
+    this.master = bus(this.vol.master * 0.52);
     this.master.connect(comp);
     this.sfx = bus(this.vol.sfx);
     this.music = bus(this.vol.music);
     this.voice = bus(this.vol.voice);
-    for (const b of [this.sfx, this.music, this.voice]) b.connect(this.master);
+    // Everything else drops back while someone is talking, so the lines stay clear of the roar.
+    this.duck = bus(1);
+    this.duck.connect(this.master);
+    this.sfx.connect(this.duck);
+    this.music.connect(this.duck);
+    this.voice.connect(this.master);
     const make = (sec: number, brown: boolean) => {
       const b = c.createBuffer(1, c.sampleRate * sec, c.sampleRate);
       const d = b.getChannelData(0);
@@ -127,7 +140,7 @@ export class Sound {
   applyVolumes() {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
-    this.master.gain.setTargetAtTime(this.vol.master, t, 0.05);
+    this.master.gain.setTargetAtTime(this.vol.master * 0.52, t, 0.05);
     this.sfx.gain.setTargetAtTime(this.vol.sfx, t, 0.05);
     this.music.gain.setTargetAtTime(this.vol.music, t, 0.05);
     this.voice.gain.setTargetAtTime(this.vol.voice, t, 0.05);
@@ -182,6 +195,7 @@ export class Sound {
       }
     } else this.beepT = 0;
 
+    this.set(this.duck.gain, this.talking ? 0.5 : 1, this.talking ? 0.05 : 0.3);
     const near = s.tornadoPower * Math.pow(sat(1 - s.tornadoGap / 1100), 2.2);
     const wob = 0.82 + 0.18 * Math.sin(this.ctx.currentTime * 7.3) * Math.sin(this.ctx.currentTime * 2.1);
     this.set(this.g.roar.gain, near * 1.05 * (1 - s.inside * 0.75), 0.15);

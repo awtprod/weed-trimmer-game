@@ -469,7 +469,7 @@ diffuseColor.rgb = base;`)
     this.rev.emissiveIntensity = reversing ? 1.6 + night * 1.6 : 0.05;
     this.tail.emissiveIntensity = braking ? 3 : 0.5 + night * 0.6;
     this.head.emissiveIntensity = 1 + night * 3;
-    for (const l of this.lamps) l.intensity = 8 + night * 190;
+    for (const l of this.lamps) l.intensity = 1.6 + night * 196;
     this.backLamp.intensity = reversing ? 6 + night * 230 : night * 14;
     if (t.speed > 3) {
       const mud = t.wheels.some((w) => w.contact && w.surface !== 'road') ? 0.012 : U.uWet.value * -0.001;
