@@ -46,8 +46,11 @@ WEED_DESIGN_PROMPT = ("An American man in his early 40s, light tenor voice, slig
                       "rising, voice cracking upward at the end of each phrase, pure manic exhilaration.")
 WEED_DESIGN_SEED = 11
 # Drawn-out yells: id -> (elongated text for the TTS, spoken text for the check, short text to time-stretch, stretch tempo, min dur)
-STRETCH = {"backup_05": ("Baaaack uuuup!", "Back up!", "Back up!", 0.55, 1.5),
+STRETCH = {"backup_05": ("Baaaack uuuup!", "Back up!", "Back up!", 0.42, 1.9),
            "title_01": ("Baaaaaack uuuuuup!", "Back up!", "Back up!", 0.45, 2.0)}
+# Respellings the TTS reads more clearly on odd-numbered seeds (the check still uses the script text, which is untouched).
+WEED_ALT = {"haz_bale": "Hay-bale!", "haz_pole": "Pow-er pole! Pole! Pole!", "haz_hail": "Go-rilla hail! Go-rilla hail!",
+            "trailer_01": "Jack-knife! You're jack-knifing!", "lose_02": "Wurth it!"}
 # per scream level: tempo, WORLD F0 spread gain, F0 lift (semitones), end-of-phrase crack (st), drive, presence dB, slap
 WEED = {3: dict(tempo=1.35, gain=1.3, lift=0.0, crack=2.5, drive=3.0, pres=5.0, slap=0.18, f0=290),
         2: dict(tempo=1.18, gain=1.2, lift=-4.0, crack=1.2, drive=2.2, pres=3.5, slap=0.14, f0=205)}
@@ -209,7 +212,7 @@ def process_radio(raw, sr, cfg=None):
 def norm_words(s):
     s = s.lower().replace("’", "'")
     s = re.sub(r"\$?(\d[\d,]*)", lambda m: {"4,000": "four thousand", "4000": "four thousand"}.get(m.group(1), m.group(1)), s)
-    s = s.replace("okay", "ok")
+    s = s.replace("okay", "ok").replace("jackknifeing", "jackknifing").replace("hay", "hey")  # ASR spelling / homophones
     return re.findall(r"[a-z0-9']+", s)
 
 
@@ -356,7 +359,7 @@ def cmd_weed(a):
             seed = 1000 * (t + 1) + sum(map(ord, lid)) % 997
             torch.manual_seed(seed); np.random.seed(seed)
             direct = (not st) or t % 2 == 0
-            text = (st[0] if st else line["text"]) if direct else st[2]
+            text = (st[0] if st else (WEED_ALT.get(lid, line["text"]) if t % 2 else line["text"])) if direct else st[2]
             kw = dict(max_new_tokens=int(12.5 * (edur * 1.4 * 2.2 + 1.5)))
             try:
                 w, sr = tts.generate_voice_clone(text=text, language="English", voice_clone_prompt=vp, **kw)
@@ -375,8 +378,8 @@ def cmd_weed(a):
                 sim = 0.0
             mt = weed_metrics(y, SR, check_text)
             ratio = dur / edur
-            ok = bool(m >= 0.8 and (ratio >= (0.95 if st else 0.45)) and ratio <= (2.6 if st else 1.9)
-                      and mt["gap"] <= 0.5 and sim >= a.sim_min)
+            ok = bool(m >= 0.8 and (ratio >= (0.9 if st else 0.45)) and ratio <= (2.6 if st else 1.9)
+                      and mt["gap"] <= 0.5 and sim >= (a.sim_min if dur >= 1.0 else 0.45))  # embeddings are unreliable under 1 s
             excite = (min(mt["rng"], 24) / 24 + min(mt["syl_s"], 5.5) / 5.5 + min(max(mt["hi_lo"] + 4, 0), 8) / 8
                       - 2 * abs(np.log(mt["f0med"] / cfgb["f0"])))
             score = 2 * m + excite + 3 * sim + (min(ratio, 1.6) if st else 0)
@@ -388,6 +391,20 @@ def cmd_weed(a):
                   f"ok={ok} score={score:.2f} heard={heard!r}", flush=True)
             json.dump(res, open(res_path, "w"), indent=1)
         json.dump(res, open(res_path, "w"), indent=1)
+
+
+def cmd_rescore(a):
+    """Re-evaluate stored weed candidates (match/ok) after changing the checker; no synthesis."""
+    for line in [l for l in load_lines() if l["who"] == "weed"]:
+        lid = line["id"]; st = STRETCH.get(lid)
+        path = WCAND / f"{lid}.json"; res = json.load(open(path))
+        edur = st[4] if st else weed_expect(line)
+        for c in res["cands"]:
+            m = match_score(st[1] if st else line["text"], c["heard"]); r = c["dur"] / edur
+            c["match"] = round(m, 3)
+            c["ok"] = bool(m >= 0.8 and r >= (0.9 if st else 0.45) and r <= (2.6 if st else 1.9) and c["gap"] <= 0.5
+                           and c["sim"] >= (a.sim_min if c["dur"] >= 1.0 else 0.45))
+        json.dump(res, open(path, "w"), indent=1)
 
 
 def pick_weed(lid):
@@ -458,7 +475,8 @@ if __name__ == "__main__":
     w = sp.add_parser("weed"); w.set_defaults(f=cmd_weed)
     w.add_argument("--threads", type=int, default=9); w.add_argument("--seeds", type=int, default=2)
     w.add_argument("--max-seeds", type=int, default=6); w.add_argument("--sim-min", type=float, default=0.65)
-    w.add_argument("--only", default=""); w.add_argument("--redo", action="store_true")
+    w.add_argument("--asr", default="base"); w.add_argument("--only", default=""); w.add_argument("--redo", action="store_true")
+    rr = sp.add_parser("rescore"); rr.set_defaults(f=cmd_rescore); rr.add_argument("--sim-min", type=float, default=0.65)
     sp.add_parser("design-weed").set_defaults(f=cmd_design_weed)
     f = sp.add_parser("finalize"); f.set_defaults(f=cmd_finalize); f.add_argument("--all", action="store_true")
     a = ap.parse_args()

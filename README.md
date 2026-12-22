@@ -33,7 +33,7 @@ To rename the chaser, change `Weed` in `src/ui/menu.ts`, `src/game/missions.ts` 
 
 ## Voices
 
-Synthetic. They were made with Chatterbox from stock Kokoro voices, not from recordings of any real person. See `tools/voice/README.md`.
+Synthetic. Weed is an original voice designed from a text prompt with Qwen3-TTS (Apache-2.0); the radio voices were made with Chatterbox (MIT) from stock Kokoro voices. No recording of a real person was used. See `tools/voice/README.md`.
 
 ## Tests
 
