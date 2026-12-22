@@ -16,19 +16,19 @@ const lin = (h: string) => new THREE.Color(h);
 export const MOODS = {
   /** Late-afternoon plains light sneaking in under a dark base. */
   supercell: {
-    horizon: '#d6cc94', zenith: '#5d7a80', dark: '#28343a', light: '#8a9a94', dust: '#8a6446', sun: [0.75, 0.2, 0.45], sunCol: '#ffdfa6', sunPow: 2.6,
+    horizon: '#d6cc94', zenith: '#5d7a80', dark: '#28343a', light: '#8a9a94', dust: '#85674c', sun: [0.75, 0.2, 0.45], sunCol: '#ffdfa6', sunPow: 2.6,
     hemiSky: '#93a6a4', hemiGround: '#6a5b41', hemiPow: 1.5, cover: 1, stormR: 5200, fog: 0.00021, rain: 0.85, wet: 0.25, wind: [5, 2],
     look: { exposure: 1.02, saturation: 1.08, tint: [1, 1, 0.98], night: 0, bloom: 0.45 },
   },
   /** The sick green sky that means hail. */
   green: {
-    horizon: '#a9b98a', zenith: '#3f6560', dark: '#1c2e2e', light: '#6f8d7e', dust: '#6d5640', sun: [-0.6, 0.24, 0.5], sunCol: '#e6f0c0', sunPow: 1.5,
-    hemiSky: '#86a899', hemiGround: '#4c5138', hemiPow: 1.5, cover: 1, stormR: 5600, fog: 0.0003, rain: 1, wet: 0.8, wind: [8, -3],
-    look: { exposure: 1.08, saturation: 1.05, tint: [0.96, 1.03, 0.97], night: 0, bloom: 0.45 },
+    horizon: '#b9c39a', zenith: '#3f6560', dark: '#1c2e2e', light: '#6f8d7e', dust: '#6d5640', sun: [-0.6, 0.24, 0.5], sunCol: '#e6f0c0', sunPow: 2.3,
+    hemiSky: '#86a899', hemiGround: '#4c5138', hemiPow: 1.75, cover: 1, stormR: 5600, fog: 0.0003, rain: 1, wet: 0.8, wind: [8, -3],
+    look: { exposure: 1.2, saturation: 1.0, tint: [0.99, 1.02, 0.96], night: 0, bloom: 0.45 },
   },
   /** Low sun, long shadows, orange dust. */
   golden: {
-    horizon: '#f0b063', zenith: '#6d7d95', dark: '#3a3338', light: '#b68d74', dust: '#a86a40', sun: [0.85, 0.12, -0.35], sunCol: '#ffb868', sunPow: 4.2,
+    horizon: '#f0b063', zenith: '#6d7d95', dark: '#3a3338', light: '#b68d74', dust: '#9c6c49', sun: [0.85, 0.12, -0.35], sunCol: '#ffb868', sunPow: 4.2,
     hemiSky: '#a598a0', hemiGround: '#7a5a3b', hemiPow: 1.25, cover: 0.95, stormR: 4600, fog: 0.00019, rain: 0.5, wet: 0.1, wind: [4, 4],
     look: { exposure: 1, saturation: 1.1, tint: [1.03, 1, 0.94], night: 0, bloom: 0.6 },
   },
@@ -39,9 +39,9 @@ export const MOODS = {
     look: { exposure: 1.02, saturation: 0.98, tint: [0.99, 1, 1.02], night: 0, bloom: 0.4 },
   },
   night: {
-    horizon: '#1d2a38', zenith: '#0c141d', dark: '#070b10', light: '#1c2831', dust: '#2b231c', sun: [0.4, 0.5, -0.5], sunCol: '#8fb0d8', sunPow: 0.22,
-    hemiSky: '#33475c', hemiGround: '#1c1c1e', hemiPow: 0.55, cover: 1, stormR: 9000, fog: 0.0004, rain: 0.9, wet: 1, wind: [9, 3],
-    look: { exposure: 1.35, saturation: 0.95, tint: [0.95, 1, 1.08], night: 1, bloom: 0.9 },
+    horizon: '#26364a', zenith: '#0c141d', dark: '#070b10', light: '#1c2831', dust: '#2b231c', sun: [0.4, 0.5, -0.5], sunCol: '#8fb0d8', sunPow: 0.5,
+    hemiSky: '#33475c', hemiGround: '#1c1c1e', hemiPow: 0.95, cover: 1, stormR: 9000, fog: 0.0004, rain: 0.9, wet: 1, wind: [9, 3],
+    look: { exposure: 1.6, saturation: 0.95, tint: [0.95, 1, 1.08], night: 1, bloom: 0.9 },
   },
 } satisfies Record<string, Mood>;
 export type MoodId = keyof typeof MOODS;

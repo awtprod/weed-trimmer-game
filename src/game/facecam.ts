@@ -11,7 +11,7 @@ export class FaceCam {
   readonly weed = new Person('weed');
   private key = new THREE.DirectionalLight('#fff', 2);
   private hemi = new THREE.HemisphereLight('#fff', '#444', 1);
-  private dash = new THREE.PointLight('#cfe8dc', 0.25, 3, 1.5);
+  private dash = new THREE.PointLight('#cfe8dc', 0.25, 0, 0.3);
   private sky: THREE.MeshBasicMaterial;
   private posts = new THREE.Group();
   private kick = 0;
@@ -85,7 +85,7 @@ export class FaceCam {
     this.key.intensity = 2.3 * (1 - night * 0.86) + U.uFlash.value * 1.6;
     this.hemi.color.copy(U.uCloudLight.value).multiplyScalar(2.2);
     this.hemi.intensity = 1.5;
-    this.dash.intensity = 0.1 + night * 0.7;
+    this.dash.intensity = (0.1 + night * 0.7) * 1.7;
     this.posts.children.forEach((p, i) => {
       if (i > 6) return;
       p.position.x += speed * dt * 0.5;

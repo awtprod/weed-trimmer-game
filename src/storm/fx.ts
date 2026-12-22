@@ -110,11 +110,11 @@ void main(){
   vec4 mv = viewMatrix * vec4(q, 1.0); vZ = mv.z; vQ = position.xy;
   vA = smoothstep(9.0, 30.0, sp) * smoothstep(30.0, 20.0, length(p - cameraPosition)) * smoothstep(0.5, 1.5, -mv.z) * step(aRnd.w, smoothstep(6.0, 40.0, sp)) * (0.55 + leaf);
   gl_Position = projectionMatrix * mv;
-}`, `void main(){ if (vA < 0.02 || vZ < sceneZ()) discard; vec3 c = vA > 0.9 ? vec3(0.13, 0.15, 0.05) : vec3(0.42, 0.33, 0.16); gl_FragColor = vec4(c * (0.6 + uCloudLight), min(vA, 1.0) * 0.9); }`, { uVel: this.uVel });
+}`, `void main(){ if (vA < 0.02 || vZ < sceneZ()) discard; vec3 c = vA > 0.9 ? vec3(0.13, 0.15, 0.05) : vec3(0.42, 0.33, 0.16); gl_FragColor = vec4(c * (0.06 + uCloudLight * 2.4), min(vA, 1.0) * 0.9); }`, { uVel: this.uVel });
 
     // Boards and sheet metal circling the core, entirely on the GPU.
     this.orbit = mk(quads(Math.round(1500 * density), 4), `
-varying float vZ; varying vec2 vQ; varying float vA;
+varying vec4 vS; varying float vZ; varying vec2 vQ; varying float vA;
 void main(){
   float life = fract(aRnd.x + uTime * (0.035 + 0.05 * aRnd.w));
   float h = life * (uTShape.w * 1.6 + 190.0 * aRnd.y);
@@ -127,10 +127,10 @@ void main(){
   float s = mix(0.35, 2.6, aRnd.w * aRnd.w * aRnd.w) ;
   float d = length(p - cameraPosition); s = max(s, d * 0.0009);
   vec3 q = p + ax * position.x * s + ay * position.y * s * (0.25 + aRnd.z * 0.6);
-  vec4 mv = viewMatrix * vec4(q, 1.0); vZ = mv.z; vQ = vec2(aRnd.z, abs(ax.y));
+  vec4 mv = viewMatrix * vec4(q, 1.0); vZ = mv.z; vQ = vec2(aRnd.z, abs(ax.y)); vS = vec4(position.xy, aRnd.xw);
   vA = uTR.w * smoothstep(0.0, 0.06, life) * smoothstep(1.0, 0.75, life) * smoothstep(1500.0, 700.0, d);
   gl_Position = projectionMatrix * mv;
-}`, `void main(){ if (vA < 0.05 || vZ < sceneZ()) discard; vec3 c = mix(vec3(0.035, 0.03, 0.026), uDust * 0.55, vQ.x); c += uCloudLight * 0.35 * vQ.y * step(0.7, vQ.x); gl_FragColor = vec4(c + uFlash * 0.06, vA); }`, {});
+}`, `varying vec4 vS; void main(){ if (vA < 0.05 || vZ < sceneZ()) discard; vec2 e = vS.xy; float k = vS.z * 40.0; if (abs(e.x) > 0.8 + 0.2 * sin(e.y * 5.0 + k) || abs(e.y) > 0.72 + 0.28 * sin(e.x * 4.0 + k * 1.7) || e.x + e.y * sin(k) > 1.05 + 0.4 * sin(k * 3.1)) discard; vec3 c = mix(vec3(0.035, 0.03, 0.026), uDust * 0.55, vQ.x); c *= 0.25 + min(uCloudLight * 2.6, vec3(0.9)); c += uCloudLight * 0.35 * vQ.y * step(0.7, vQ.x); gl_FragColor = vec4(c + uFlash * 0.06, vA); }`, {});
 
     this.pGeo = quads(MAXP, 5);
     this.pGeo.setAttribute('aP', this.pPos);
@@ -152,7 +152,7 @@ void main(){
   if (vAdd > 0.5){ gl_FragColor = vec4(vC.rgb * (1.0 - r) * 6.0, (1.0 - r) * (vC.a - 2.0)); return; }
   float n = vn(vQ * 2.2 + vR * 37.0) * 0.65 + vn(vQ * 5.3 + vR * 17.0) * 0.35;
   float a = smoothstep(1.0, 0.25, r + (n - 0.5) * 0.9) * vC.a * clamp((vZ - z) * 0.9, 0.0, 1.0) * smoothstep(0.4, 1.8, -vZ);
-  vec3 l = vC.rgb * (uCloudLight * 1.5 + uHorizon * 0.65) * (0.7 + 0.5 * n + 0.25 * vQ.y) + uFlash * 0.12 * vC.rgb; gl_FragColor = vec4(l, a); }`, {});
+  vec3 l = vC.rgb * (uCloudLight * 0.85 + uHorizon * 0.34) * (0.45 + 0.75 * n + 0.3 * vQ.y) + uFlash * 0.12 * vC.rgb; gl_FragColor = vec4(l, a); }`, {});
     pm.renderOrder = 2;
 
     this.bolt = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.ShaderMaterial({
@@ -171,7 +171,7 @@ void main(){
     const r = Math.random;
     Object.assign(p, { x, y, z, vx: vx + (r() - 0.5) * 1.5, vy: vy + r() * 0.8, vz: vz + (r() - 0.5) * 1.5, life: 0, add: 0, g: 0, drag: 1.2, wind: 0.6 });
     if (kind === 'smoke') Object.assign(p, { max: 1.4 + r(), s: 0.35 * scale, grow: 1.9 * scale, r: 0.55, gr: 0.54, b: 0.53, a: 0.4 });
-    else if (kind === 'dust') Object.assign(p, { max: 1.6 + r() * 1.4, s: 0.45 * scale, grow: 2.4 * scale, r: 0.72, gr: 0.5, b: 0.34, a: 0.42 });
+    else if (kind === 'dust') Object.assign(p, { max: 1.6 + r() * 1.4, s: 0.45 * scale, grow: 2.4 * scale, r: 0.72, gr: 0.5, b: 0.34, a: 0.3 });
     else if (kind === 'mud') Object.assign(p, { max: 0.9, s: 0.06 * scale, grow: 0.05, r: 0.16, gr: 0.1, b: 0.07, a: 1, g: 9.8, drag: 0.2, wind: 0.05 });
     else if (kind === 'splash') Object.assign(p, { max: 0.5 + r() * 0.3, s: 0.22 * scale, grow: 1.7 * scale, r: 0.85, gr: 0.88, b: 0.9, a: 0.34, g: 6, drag: 1, wind: 0.3 });
     else if (kind === 'chip') Object.assign(p, { max: 1.1, s: 0.05 * scale, grow: 0, r: 0.6, gr: 0.5, b: 0.36, a: 1, g: 9.8, drag: 0.3, wind: 0.1 });

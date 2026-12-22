@@ -13,3 +13,11 @@ Work folder (not in git): `/path/to/work/game-art` holds the venv (`bpy` 5.2, no
     $A/pack.sh glb gt/node_modules/.bin/gltf-transform  # compress into public/models
 
 Vertex colour is data, not colour. Traffic: red = paint, green = head lamp, blue = tail lamp. Truck armour: red = paint, green = trim, alpha = baked shade.
+
+## Trees and surfaces
+
+    node $A/trees.mjs ez/package public/models/trees.bin          # EZ-Tree (npm pack @dgreenheck/ez-tree), two detail levels each
+    venv/bin/python -I $A/leaves.py ez/package public/tex          # leaf picture atlas
+    venv/bin/python -I $A/surfaces.py tex/src public/tex           # ambientCG 1K-JPG folders, one per asset id listed in the script
+
+Surface colour is a multiplier around 1, so any paint colour works over it. The `_n` file stacks normal x, normal y, roughness and height as one grey strip.

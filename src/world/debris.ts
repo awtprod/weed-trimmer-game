@@ -44,7 +44,7 @@ export interface Piece {
   hitCar: number;
 }
 
-const CAP: Record<Prim, number> = { box: 1100, cyl: 260, prism: 90, ball: 60, cone: 60 };
+const CAP: Record<Prim, number> = { box: 1700, cyl: 320, prism: 90, ball: 60, cone: 60 };
 
 /** Pieces that have come loose. Integrated on the CPU, drawn instanced, recycled oldest first. */
 export class Debris {

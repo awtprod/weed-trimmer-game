@@ -11,7 +11,7 @@ const step = async (n, f) => { try { console.log('ok  ', n, (await f()) ?? ''); 
 const txt = (s) => p.textContent(s);
 const wait = (ms) => p.waitForTimeout(ms);
 await p.addInitScript(() => { if (!localStorage.getItem('back-up-save')) localStorage.setItem('back-up-save', '{"v":1,"cash":"lots","up":null,"paint":7,"vol":{"master":99}}'); });
-await p.goto(process.env.URL);
+await p.goto(process.env.URL || 'http://127.0.0.1:5199/');
 await step('boots with a corrupt save', () => p.waitForSelector('[data-do=play]', { timeout: 45000 }).then(() => txt('[data-do=garage] small')));
 await step('keyboard only: arrows and Enter open the help sign', async () => { await p.keyboard.press('ArrowDown'); await p.keyboard.press('ArrowUp'); await p.keyboard.press('Enter'); return txt('#menu h2'); });
 await step('Enter starts mission 1', async () => { await p.keyboard.press('Enter'); await wait(700); return txt('#goal h2'); });

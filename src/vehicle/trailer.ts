@@ -25,7 +25,7 @@ export class Trailer {
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.5, metalness: 0.3 });
     const m = new Mesher(1);
     m.box(0, 0.72, -0.4, 2.1, 0.16, 4.0, '#2b2e2d').beam([-0.8, 0.72, 1.5], [0, 0.66, LEN], 0.12, 0.14, '#2b2e2d').beam([0.8, 0.72, 1.5], [0, 0.66, LEN], 0.12, 0.14, '#2b2e2d');
-    m.box(0, 1.35, -0.9, 1.9, 1.1, 2.0, '#e6e3d9').box(0, 1.35, 0.35, 1.7, 0.9, 0.5, '#8d928e').cyl(0, 2.15, -0.7, 0.36, 0.6, '#5b605d', [0, 0, 0], 0.28);
+    m.box(0, 1.35, -0.9, 1.9, 1.1, 2.0, '#e6e3d9').box(0, 1.35, 0.35, 1.7, 0.9, 0.5, '#8d928e').cyl(0, 2.0, -0.7, 0.42, 0.2, '#3a3f3d', [0, 0, 0], 0.4);
     for (const s of [-1, 1]) {
       m.box(s * 1.12, 0.82, 0, 0.34, 0.08, 1.15, '#2b2e2d').cyl(s * 1.12, 0.42, 0, 0.42, 0.26, '#171716', [0, 0, Math.PI / 2]).cyl(s * 1.26, 0.42, 0, 0.22, 0.03, '#a4a7a2', [0, 0, Math.PI / 2]);
       m.box(s * 0.85, 0.72, -2.42, 0.24, 0.14, 0.05, new THREE.Color(2.6, 0.12, 0.08));
@@ -34,11 +34,25 @@ export class Trailer {
     for (let i = 0; i < 8; i++) m.box(-0.92 + i * 0.263, 0.72, -2.44, 0.13, 0.14, 0.05, i % 2 ? '#e2a61c' : '#1a1c1b');
     const body = new THREE.Mesh(m.build(), mat);
     body.castShadow = body.receiveShadow = true;
-    const d = new Mesher(1).lathe([[0.02, 0], [0.5, 0.08], [0.95, 0.3], [1.25, 0.56], [1.22, 0.57], [0.92, 0.33], [0.02, 0.04]], '#f1efe6', new THREE.Matrix4().makeRotationX(Math.PI / 2 - 0.25), 30).beam([0, 0, 0], [0, 0.32, 1.1], 0.05, 0.05, '#777').box(0, 0.33, 1.12, 0.18, 0.18, 0.18, '#b3261c');
-    const dm = new THREE.Mesh(d.build(), mat);
-    dm.castShadow = true;
-    dm.position.y = 0.55;
-    this.dish.add(dm);
+    // A true parabola with a rolled rim, ribs behind, and a feed horn on three struts.
+    const tilt = new THREE.Group();
+    tilt.rotation.x = Math.PI / 2 - 0.25;
+    tilt.position.y = 0.55;
+    const prof: THREE.Vector2[] = [];
+    for (let i = 0; i <= 14; i++) prof.push(new THREE.Vector2(0.02 + (i / 14) * 1.23, 0.36 * (i / 14) ** 2 * 1.5));
+    for (let i = 0; i <= 5; i++) prof.push(new THREE.Vector2(1.25 + 0.035 * Math.sin((i / 5) * Math.PI), 0.54 + 0.035 * (1 - Math.cos((i / 5) * Math.PI)) - 0.05));
+    for (let i = 14; i >= 0; i--) prof.push(new THREE.Vector2(0.02 + (i / 14) * 1.23, 0.36 * (i / 14) ** 2 * 1.5 - 0.035));
+    const white = new THREE.MeshStandardMaterial({ color: '#d9d7ce', roughness: 0.42, metalness: 0.1, side: THREE.DoubleSide });
+    const steel = new THREE.MeshStandardMaterial({ color: '#5d6462', roughness: 0.4, metalness: 0.7 });
+    const add = (g: THREE.BufferGeometry, mt: THREE.Material, to: THREE.Object3D = tilt) => { const q = new THREE.Mesh(g, mt); q.castShadow = q.receiveShadow = true; to.add(q); return q; };
+    add(new THREE.LatheGeometry(prof, 56), white);
+    const rod = (a: THREE.Vector3, b: THREE.Vector3, r: number, mt: THREE.Material) => { const q = add(new THREE.CylinderGeometry(r, r, a.distanceTo(b), 8), mt); q.position.copy(a).lerp(b, 0.5); q.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize()); };
+    for (let i = 0; i < 3; i++) { const a = (i / 3) * Math.PI * 2 + 0.5; rod(new THREE.Vector3(Math.cos(a) * 1.12, 0.44, Math.sin(a) * 1.12), new THREE.Vector3(Math.cos(a) * 0.07, 1.12, Math.sin(a) * 0.07), 0.018, steel); }
+    for (let i = 0; i < 8; i++) { const a = (i / 8) * Math.PI * 2; rod(new THREE.Vector3(Math.cos(a) * 0.12, -0.2, Math.sin(a) * 0.12), new THREE.Vector3(Math.cos(a) * 1.05, 0.33, Math.sin(a) * 1.05), 0.022, steel); }
+    add(new THREE.CylinderGeometry(0.07, 0.11, 0.24, 20), new THREE.MeshStandardMaterial({ color: '#a3271c', roughness: 0.4 })).position.y = 1.12;
+    add(new THREE.CylinderGeometry(0.2, 0.26, 0.34, 24), steel).position.y = -0.2;
+    this.dish.add(tilt);
+    add(new THREE.CylinderGeometry(0.2, 0.3, 0.62, 28), steel, this.dish).position.y = 0.12;
     this.dish.position.set(0, 2.4, -0.7);
     this.group.add(body, this.dish);
     this.group.visible = false;

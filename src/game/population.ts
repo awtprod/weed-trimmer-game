@@ -75,7 +75,7 @@ export class Traffic {
   private rng = new Rng(4);
 
   constructor(private world: World) {
-    const kinds: CarKind[] = ['sedan', 'pickup', 'suv', 'suv', 'tour', 'pickup', 'sedan', 'police', 'news', 'tractor', 'semi', 'suv', 'pickup', 'sedan', 'suv', 'tour', 'pickup', 'suv', 'sedan', 'police'];
+    const kinds: CarKind[] = ['sedan', 'pickup', 'suv', 'suv', 'tour', 'pickup', 'sedan', 'police', 'news', 'tractor', 'semi', 'suv', 'pickup', 'sedan', 'suv', 'tour', 'pickup', 'suv', 'sedan', 'police', 'sedan', 'suv', 'pickup', 'sedan', 'suv', 'pickup'];
     kinds.forEach((k, i) => this.cars.push(this.make(k, PAINT[i % PAINT.length])));
   }
 
@@ -150,6 +150,33 @@ export class Traffic {
     return c;
   }
 
+  private curbT = 0;
+  private used = new Set<number>();
+  /** Fills the kerb on Main Street as you come into town. */
+  private kerb(dt: number, x: number, z: number) {
+    if ((this.curbT -= dt) > 0) return;
+    this.curbT = 0.4;
+    if (Math.abs(x) > 460 || Math.abs(z) > 200) return void this.used.clear();
+    const near = this.world.land.roads.nearest(0, 0, 40);
+    if (!near) return;
+    if (this.cars.reduce((n, c) => n + (c.on && c.state === 'parked' ? 1 : 0), 0) > 9) return;
+    let best = -1, bd = 230;
+    for (let i = 0; i < 44; i++) {
+      const cx = -215 + (i >> 1) * 20.5, d = Math.abs(cx - x);
+      // Leave gaps, the crossings, and anything already on screen alone.
+      if (this.used.has(i) || (i * 7919) % 5 > 2 || [-120, 0, 120].some((q) => Math.abs(q - cx) < 13) || d > bd || d < 60) continue;
+      best = i;
+      bd = d;
+    }
+    if (best < 0) return;
+    this.used.add(best);
+    const side = best & 1 ? 1 : -1, a = near.road.samples.findIndex((q, i, l) => i > 0 && (l[i - 1].x - (-215 + (best >> 1) * 20.5)) * (q.x - (-215 + (best >> 1) * 20.5)) <= 0 && Math.abs(q.z) < 20);
+    if (a < 0) return;
+    const s = near.road.samples[a].s;
+    if (this.cars.some((c) => c.on && c.road === near.road && Math.abs(c.s - s) < 8)) return;
+    this.place(near.road, s, side as 1 | -1, 'parked', 0, ['sedan', 'suv', 'pickup'], side * (near.road.half + 0.95));
+  }
+
   private follow(c: Car, dt: number) {
     const a = this.world.land.roads.at(c.road!, c.s);
     c.p.set(a.x - a.tz * c.lane, 0, a.z + a.tx * c.lane);
@@ -166,6 +193,7 @@ export class Traffic {
   update(dt: number, truck: Truck) {
     const s = Math.sin(truck.heading);
     const co = Math.cos(truck.heading);
+    this.kerb(dt, truck.p.x, truck.p.z);
     for (const c of this.cars) {
       if (!c.on) continue;
       c.hitT -= dt;

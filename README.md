@@ -23,7 +23,9 @@ Needs WebGL 2. If it runs slowly it lowers its own resolution; Settings has four
 | `src/world/` | Terrain, roads, buildings, crops, trees, wires, and how they break |
 | `src/vehicle/` | Truck physics and model, traffic, trailer |
 | `src/audio/` | Engine and storm sound, music, voice director |
-| `tools/art/` | Blender scripts that build every file in `public/models/` |
+| `tools/art/` | Scripts that build every file in `public/models/` and `public/tex/` |
+| `tools/shoot.sh`, `tools/round.sh` | Stills and gameplay frames, tiled into one sheet for judging the art |
+| `tools/cost.mjs` | What each part of a frame costs |
 | `src/ui/credits.ts` | Model authors and licences. Must stay reachable by players (CC BY 4.0) |
 | `tools/voice/` | The script (`lines.json`) and the generator for the voice files |
 

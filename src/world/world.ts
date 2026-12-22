@@ -17,6 +17,7 @@ interface Span { a: Structure; b: Structure; start: number; n: number; on: boole
 
 const _w = new THREE.Vector3();
 const _d = new THREE.Vector3();
+const _w2 = new THREE.Vector3();
 const _o = new THREE.Vector3();
 const _e = new THREE.Vector3();
 const _iq = new THREE.Quaternion();
@@ -131,6 +132,17 @@ export class World {
         for (let i = 0; i < 3; i++) this.reg(Kit.streetLight(f, a + 14 + i * 34, gy(a + 14 + i * 34, side * 7) + 0.2, side * 6.9, side > 0 ? Math.PI : 0));
         this.reg(Kit.bench(f, a + 24, gy(a + 24, side * 10) + 0.2, side * 11.2, side > 0 ? Math.PI : 0));
         this.reg(Kit.bench(f, a + 60, gy(a + 60, side * 10) + 0.2, side * 11.2, side > 0 ? Math.PI : 0));
+        const top = (x: number, z: number) => gy(x, z) + 0.2;
+        for (let x = a + 7, k = 0; x < b - 5; x += 6.4, k++) {
+          const cz = side * 6.7, wz = side * 10.9;
+          if (k % 3 === 0) {
+            this.reg(Kit.planter(f, x, top(x, cz) - 0.02, side * 7.3, 0));
+            this.forest.plant(x, top(x, cz) + 0.1, side * 7.3, r.pick([0, 0, 1]), r.range(0.42, 0.58), r.range(0, 6));
+          } else this.reg(Kit.meter(f, x, top(x, cz), side * 6.1, side > 0 ? Math.PI : 0));
+          if (k % 5 === 2) this.reg(Kit.newsBoxes(f, r, x + 2.4, top(x + 2.4, cz), cz, side > 0 ? Math.PI : 0));
+          if (k % 7 === 3) this.reg(Kit.hydrant(f, x + 1.6, top(x, cz), side * 6.2));
+          if (r.chance(0.3)) this.reg(Kit.aBoard(f, r, x + r.range(-1, 1), top(x, wz), wz, r.range(-0.3, 0.3)));
+        }
         this.reg(Kit.parkedDumpster(f, a + 40, gy(a + 40, side * 38), side * 39, 0));
       }
     for (let x = -250; x <= 250; x += 5) for (const z of [-8, 8]) L.paint(x, z, 6, Field.Yard, 0.9);
@@ -679,7 +691,7 @@ void main(){ vec4 a = viewMatrix * vec4(aA, 1.0), b = viewMatrix * vec4(aB, 1.0)
         s.touched = true;
         this.field.hide(part);
         s.alive--;
-        this.debris.spawn(part, _d.copy(_w).multiplyScalar(0.3 + Math.random() * 0.25), 5);
+        this.tear(part, _d.copy(_w).multiplyScalar(0.3 + Math.random() * 0.25));
       }
       if (n && s.alive < s.parts.length * 0.35 && s.colliders.some((c) => c.on)) this.finish(s, 'storm');
     });
@@ -697,6 +709,31 @@ void main(){ vec4 a = viewMatrix * vec4(aA, 1.0), b = viewMatrix * vec4(aB, 1.0)
     if (this.wakeT > 0.5) {
       this.wakeT = 0;
       this.debris.wake();
+    }
+  }
+
+  /** Wind takes a piece. Big walls and roofs break into sheets as they go. */
+  private tear(p: Part, v: THREE.Vector3) {
+    const d = [p.size.x, p.size.y, p.size.z];
+    const thin = d.indexOf(Math.min(...d));
+    const [a, b] = [0, 1, 2].filter((i) => i !== thin);
+    const na = p.prim === 'box' ? clamp(Math.round(d[a] / 2.4), 1, 4) : 1, nb = p.prim === 'box' ? clamp(Math.round(d[b] / 2.4), 1, 4) : 1;
+    if (na * nb === 1) return void this.debris.spawn(p, v, 5);
+    const vx = v.x, vy = v.y, vz = v.z;
+    // Uneven cuts, so it never looks like a grid.
+    const cuts = (n: number) => { const c = [0]; for (let i = 1; i < n; i++) c.push((i + (Math.random() - 0.5) * 0.6) / n); return [...c, 1]; };
+    const ca = cuts(na);
+    for (let i = 0; i < na; i++) {
+      const cb = cuts(nb);
+      for (let j = 0; j < nb; j++) {
+        const s = [...d], o = [0, 0, 0];
+        s[a] = d[a] * (ca[i + 1] - ca[i]);
+        s[b] = d[b] * (cb[j + 1] - cb[j]);
+        o[a] = ((ca[i + 1] + ca[i]) / 2 - 0.5) * d[a];
+        o[b] = ((cb[j + 1] + cb[j]) / 2 - 0.5) * d[b];
+        const pos = new THREE.Vector3(o[0], o[1], o[2]).applyQuaternion(p.quat).add(p.pos), k = 0.75 + Math.random() * 0.5;
+        this.debris.spawn({ ...p, pos, size: new THREE.Vector3(s[0], s[1], s[2]) }, _w2.set(vx * k + (Math.random() - 0.5) * 4, vy * k + Math.random() * 3, vz * k + (Math.random() - 0.5) * 4), 6);
+      }
     }
   }
 

@@ -460,3 +460,54 @@ export function parkedDumpster(f: PartField, x: number, y: number, z: number, ro
   b.collide(0, 0, 1, 0.65, 1.4, 500);
   return b.st;
 }
+
+/** Raised brick bed for a street tree. The tree itself is planted by the caller. */
+export function planter(f: PartField, x: number, y: number, z: number, rot: number): Structure {
+  const b = new Builder(f, 'bench', x, y, z, rot, 1.2);
+  for (const s of [-1, 1]) {
+    b.box(s * 0.72, 0.2, 0, 0.16, 0.5, 1.6, Tex.Brick, '#96503a', { hold: 90 });
+    b.box(0, 0.2, s * 0.72, 1.3, 0.5, 0.16, Tex.Brick, '#96503a', { hold: 90 });
+  }
+  b.box(0, 0.28, 0, 1.3, 0.12, 1.3, Tex.Soil, '#4a3226', { hold: 200 });
+  b.collide(0, 0, 0.8, 0.8, 0.5, 160);
+  return b.st;
+}
+export function hydrant(f: PartField, x: number, y: number, z: number): Structure {
+  const b = new Builder(f, 'bench', x, y, z, 0, 0.6);
+  b.add('cyl', 0, 0.05, 0, 0.34, 0.1, 0.34, Tex.Plain, '#8f2118', { hold: 80 });
+  b.add('cyl', 0, 0.36, 0, 0.2, 0.6, 0.2, Tex.Plain, '#b3291d', { hold: 80 });
+  b.add('ball', 0, 0.68, 0, 0.25, 0.2, 0.25, Tex.Plain, '#d8d4c8', { hold: 80 });
+  b.add('cyl', 0, 0.48, 0, 0.13, 0.42, 0.13, Tex.Plain, '#d8d4c8', { rz: Math.PI / 2, hold: 80 });
+  b.collide(0, 0, 0.14, 0.14, 0.8, 180);
+  return b.st;
+}
+export function meter(f: PartField, x: number, y: number, z: number, rot: number): Structure {
+  const b = new Builder(f, 'bench', x, y, z, rot, 0.4);
+  b.add('cyl', 0, 0.55, 0, 0.06, 1.1, 0.06, Tex.Plain, '#6f7572', { hold: 55 });
+  b.box(0, 1.2, 0, 0.17, 0.28, 0.13, Tex.Plain, '#3c4442', { hold: 50 });
+  b.add('cyl', 0, 1.35, 0, 0.17, 0.13, 0.17, Tex.Plain, '#aab0ac', { rx: Math.PI / 2, hold: 50 });
+  b.collide(0, 0, 0.06, 0.06, 1.3, 25);
+  return b.st;
+}
+export function newsBoxes(f: PartField, r: Rng, x: number, y: number, z: number, rot: number): Structure {
+  const b = new Builder(f, 'bench', x, y, z, rot, 1);
+  const n = r.int(1, 3);
+  for (let i = 0; i < n; i++) {
+    const cx = (i - (n - 1) / 2) * 0.56, c = r.pick(['#1f4f86', '#a52a22', '#d6a01c', '#2c6a4a']);
+    b.box(cx, 0.75, 0, 0.48, 0.7, 0.42, Tex.Plain, c, { hold: 26 });
+    b.box(cx, 0.88, 0.215, 0.36, 0.3, 0.01, Tex.Plain, '#d9d6cc', { hold: 26 });
+    b.box(cx, 0.2, 0, 0.3, 0.42, 0.3, Tex.Plain, '#25292a', { hold: 28 });
+  }
+  b.collide(0, 0, n * 0.27, 0.22, 1.1, 40);
+  return b.st;
+}
+/** Folding pavement board. */
+export function aBoard(f: PartField, r: Rng, x: number, y: number, z: number, rot: number): Structure {
+  const b = new Builder(f, 'bench', x, y, z, rot, 0.6);
+  for (const s of [-1, 1]) {
+    b.box(0, 0.5, s * 0.17, 0.62, 1, 0.03, Tex.Plain, '#5b3d26', { rx: -s * 0.24, hold: 16 });
+    b.box(0, 0.53, s * 0.19, 0.52, 0.82, 0.02, Tex.Plain, r.pick(['#20302a', '#27282c', '#7b2a22']), { rx: -s * 0.24, hold: 16 });
+  }
+  b.collide(0, 0, 0.3, 0.25, 1, 12);
+  return b.st;
+}

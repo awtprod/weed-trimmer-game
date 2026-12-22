@@ -193,7 +193,7 @@ vec4 tornado(vec3 ro, vec3 rd, float maxT, float j){
     float dist = length(p.xz - funnelCenter(h));
     float gap = min(dist - funnelRadius(h) * 1.35, dist - uTShape.z * 1.4 + max(0.0, h - uTShape.w) * 10.0);
     float stp = max(minStep, gap * 0.6);
-    float dens = d.x * 0.10 + d.y * 0.050;
+    float dens = d.x * 0.15 + d.y * 0.046;
     if (dens > 0.0004){
       float th = clamp(h / H, 0.0, 1.0);
       float fine = texture(uNoise3, gFine).r * 0.6 + texture(uNoise3, gFine * 2.7 + 0.2).r * 0.4;
@@ -201,12 +201,12 @@ vec4 tornado(vec3 ro, vec3 rd, float maxT, float j){
       float lam = dot(nrm, sunH) * 0.5 + 0.5;
       float edge = smoothstep(0.45, 1.0, rel);
       vec3 cc = mix(uCloudDark * 0.75, uCloudLight * 0.95 + uHorizon * 0.16, lam * lam * lam * 0.9 + 0.05);
-      cc *= 0.30 + 2.5 * pow(det, 2.6);
+      cc *= 0.24 + 2.7 * pow(det, 2.4);
       cc += uHorizon * 0.10 * edge * (1.0 - th);
       cc = mix(cc, uCloudDark * 0.9 + uCloudLight * 0.12, smoothstep(0.55, 1.0, th) * 0.7);
       vec3 dc = uDust * (0.30 + 0.85 * lam * lam) * (0.35 + 1.1 * det);
-      cc = mix(cc, mix(cc, uDust * 1.3, 0.6), (1.0 - smoothstep(0.0, 0.45, th)) * 0.6);
-      vec3 col = mix(cc, dc, d.y * 0.050 / max(dens, 1e-5));
+      cc = mix(cc, mix(cc, uDust * 1.3, 0.6), (1.0 - smoothstep(0.0, 0.3, th)) * 0.45);
+      vec3 col = mix(cc, dc, d.y * 0.046 / max(dens, 1e-5));
       col += vec3(0.7, 0.78, 1.05) * uFlash * (0.25 + 0.75 * max(0.0, dot(nrm, normalize(uFlashDir.xz)))) * 0.16;
       float al = 1.0 - exp(-dens * stp);
       vec3 hz = haze(vec3(rd.x, 0.0, rd.z));

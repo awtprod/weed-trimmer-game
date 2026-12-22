@@ -206,9 +206,9 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`);
       this.body.add(sl, sl.target);
       this.lamps.push(sl);
     }
-    this.backLamp = new THREE.SpotLight('#f4f7ff', 0, 60, 0.75, 0.8, 1.3);
+    this.backLamp = new THREE.SpotLight('#f4f7ff', 0, 70, 1.02, 0.85, 1.15);
     this.backLamp.position.set(0, 1.4, -2.3);
-    this.backLamp.target.position.set(0, -1.2, -14);
+    this.backLamp.target.position.set(0, -1.2, -9);
     this.body.add(this.backLamp, this.backLamp.target);
   }
 
@@ -361,10 +361,10 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`);
     this.tail.emissiveIntensity = braking ? 3 : 0.5 + night * 0.6;
     this.head.emissiveIntensity = 1 + night * 3;
     for (const l of this.lamps) l.intensity = 1.6 + night * 196;
-    this.backLamp.intensity = reversing ? 6 + night * 230 : night * 14;
+    this.backLamp.intensity = reversing ? 6 + night * 150 : night * 14;
     if (t.speed > 3) {
       const mud = t.wheels.some((w) => w.contact && w.surface !== 'road') ? 0.012 : U.uWet.value * -0.001;
-      this.uDirt.value = clamp(this.uDirt.value + mud * dt * 3, 0.1, 1);
+      this.uDirt.value = clamp(this.uDirt.value + mud * dt * 3, 0.1, 0.62);
     }
     // Air freshener is a free pendulum driven by cabin acceleration.
     const f = this.truck.w;
