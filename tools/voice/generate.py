@@ -1,14 +1,22 @@
 #!/usr/bin/env python3
 """Generate the voice lines for Weed Trimmer (parody game) fully locally on CPU.
 
-Engine: Resemble AI Chatterbox TTS (MIT), conditioned on freely licensed
-*synthetic* reference voices made with Kokoro-82M (Apache-2.0). No real person
-is cloned. Quality gate: faster-whisper transcript check, up to 4 seeds/line.
+Weed Trimmer (the storm chaser): Qwen3-TTS (Apache-2.0). The identity is an
+original synthetic voice made with Qwen3-TTS-12Hz-1.7B-VoiceDesign from a text
+description (tools/voice/weed_ref.wav is the chosen take); every line is then
+made with Qwen3-TTS-12Hz-1.7B-Base cloning that synthetic clip, followed by DSP
+(WORLD pitch widening, tempo, compression, saturation, presence, cabin slap).
+No real person is cloned or used as a reference.
+Dana and Earl: Resemble AI Chatterbox TTS (MIT) conditioned on synthetic Kokoro-82M
+references (unchanged; finalize never rewrites them).
+Quality gate (all voices): faster-whisper transcript check + for weed F0/rate/
+brightness metrics and resemblyzer speaker-consistency, several seeds per line.
 
 Steps (see README.md):
-  generate.py refs                       make the 3 synthetic reference voices
-  generate.py synth --shard I/N          synth+process+check lines (run N shards in parallel)
-  generate.py finalize                   normalise, encode mp3, write manifest.json
+  generate.py refs                       Kokoro refs for dana/earl; weed ref = weed_ref.wav (or --design-weed)
+  generate.py synth --shard I/N          dana/earl lines (Chatterbox venv)
+  generate.py weed [--seeds N]           weed lines with Qwen3-TTS (venv2), picks best seed
+  generate.py finalize                   normalise, encode mp3, write manifest.json (weed only; --all = every line)
 """
 import argparse, difflib, json, os, re, subprocess, sys, tempfile
 from pathlib import Path
@@ -19,25 +27,30 @@ HERE = Path(__file__).resolve().parent
 PROJECT = HERE.parent.parent
 OUT = PROJECT / "public" / "audio" / "vo"
 BUILD = Path(os.environ.get("VOICE_BUILD", "/path/to/work/voice-build"))
-REFS, CAND = BUILD / "refs", BUILD / "cand"
+REFS, CAND, WCAND = BUILD / "refs", BUILD / "cand", BUILD / "cand_qwen"
 SR = 44100
 MAX_TRIES = 4
 
 # Reference voices: Kokoro stock voices (synthetic, Apache-2.0).
-REF_VOICES = {"weed": ("am_michael", 1.1), "earl": ("am_fenrir", 0.85), "dana": ("af_nicole", 1.0)}
+REF_VOICES = {"earl": ("am_fenrir", 0.85), "dana": ("af_nicole", 1.0)}
 REF_TEXT = ("The storm is coming in from the southwest, and we need to keep moving "
             "along the road before it gets any closer to us.")
 
-# Drawn-out yells: synthesise the short phrase, then time-stretch.
-STRETCH = {"backup_05": ("Back up!", 0.45), "title_01": ("Back up!", 0.42)}
-STRETCH_EXPECT = {"backup_05": 1.8, "title_01": 2.4}
-
-# per-treatment: chatterbox exaggeration, cfg, pitch semitones, speed, saturation drive, presence dB, slap gain
-WEED = {3: dict(ex=1.4, cfg=0.25, pitch=3.0, speed=1.10, drive=3.0, pres=5.0, slap=0.22),
-        2: dict(ex=1.0, cfg=0.30, pitch=1.5, speed=1.04, drive=2.0, pres=3.5, slap=0.14)}
-# Second-pass respellings for lines the ASR check could not hear (script text is untouched).
-SOFT_TEXT = {"haz_bale": "Hay bale!", "rocket_01": "Rocket away! Go, little guy!", "lose_02": "Worth it!",
-             "haz_pole": "Power pole! Pole! Pole!"}
+# Weed voice (Qwen3-TTS). Identity = synthetic VoiceDesign clip, cloned per line.
+QWEN_DESIGN = "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign"
+QWEN_BASE = "Qwen/Qwen3-TTS-12Hz-1.7B-Base"
+WEED_REF = HERE / "weed_ref.wav"
+WEED_REF_TEXT = "This is insane! This is absolutely insane!"
+WEED_DESIGN_PROMPT = ("An American man in his early 40s, light tenor voice, slight upper-Midwestern accent. SCREAMING at the top "
+                      "of his lungs over howling wind, thrilled and breathless, hoarse and raspy, very fast, high pitched and "
+                      "rising, voice cracking upward at the end of each phrase, pure manic exhilaration.")
+WEED_DESIGN_SEED = 11
+# Drawn-out yells: id -> (elongated text for the TTS, spoken text for the check, short text to time-stretch, stretch tempo, min dur)
+STRETCH = {"backup_05": ("Baaaack uuuup!", "Back up!", "Back up!", 0.55, 1.5),
+           "title_01": ("Baaaaaack uuuuuup!", "Back up!", "Back up!", 0.45, 2.0)}
+# per scream level: tempo, WORLD F0 spread gain, F0 lift (semitones), end-of-phrase crack (st), drive, presence dB, slap
+WEED = {3: dict(tempo=1.35, gain=1.3, lift=0.0, crack=2.5, drive=3.0, pres=5.0, slap=0.18, f0=290),
+        2: dict(tempo=1.18, gain=1.2, lift=-4.0, crack=1.2, drive=2.2, pres=3.5, slap=0.14, f0=205)}
 RADIO = {"dana": dict(ex=0.35, cfg=0.5), "earl": dict(ex=0.4, cfg=0.5)}
 
 
@@ -116,21 +129,70 @@ def squelch(x, sr, level):
     return y
 
 
+def world_widen(x, sr, gain=1.3, lift=0.0, crack=2.0):
+    """Widen the F0 contour around its own smoothed trend, optional lift, upward crack on phrase ends."""
+    import pyworld as pw
+    from scipy.ndimage import uniform_filter1d
+    x = x.astype(np.float64)
+    f0, t = pw.harvest(x, sr, f0_floor=110, f0_ceil=800, frame_period=5.0)
+    sp, ap = pw.cheaptrick(x, f0, t, sr), pw.d4c(x, f0, t, sr)
+    v = f0 > 0
+    if v.sum() < 10:
+        return x.astype(np.float32)
+    lf = np.log(f0[v]); med = np.median(lf)
+    sm = uniform_filter1d(lf, size=41, mode="nearest")
+    f2 = f0.copy(); f2[v] = np.exp(med + (sm - med) * gain + (lf - sm) * 1.3 + lift / 12 * np.log(2))
+    idx = np.where(v)[0]; ends = list(idx[np.where(np.diff(idx) > 8)[0]]) + [idx[-1]]
+    for e in ends:
+        n = min(16, e); seg = slice(e - n + 1, e + 1)
+        f2[seg] = np.where(v[seg], f2[seg] * 2 ** (np.linspace(0, crack, n) / 12), f2[seg])
+    return pw.synthesize(np.clip(f2, 0, 950), sp, ap, sr, 5.0).astype(np.float32)
+
+
 def process_weed(raw, sr, cfg, stretch=None):
     x = resample(raw, sr, SR)
-    if stretch:
-        x = ff_filter(x, SR, f"rubberband=tempo={stretch}:pitch={2 ** (cfg['pitch'] / 12)}:formant=preserved")
-    else:
-        x = ff_filter(x, SR, f"rubberband=tempo={cfg['speed']}:pitch={2 ** (cfg['pitch'] / 12)}:formant=preserved")
-    x = ff_filter(x, SR, "highpass=f=120,acompressor=threshold=0.04:ratio=9:attack=3:release=70:makeup=4,"
-                         "acompressor=threshold=0.12:ratio=6:attack=1:release=40")
+    x = world_widen(x, SR, cfg["gain"], cfg["lift"], cfg["crack"])
+    tempo = stretch if stretch else cfg["tempo"]
+    x = ff_filter(x, SR, f"rubberband=tempo={tempo}:formant=preserved:pitchq=quality")
+    x = ff_filter(x, SR, "highpass=f=140,acompressor=threshold=0.05:ratio=8:attack=3:release=60:makeup=4,"
+                         "acompressor=threshold=0.12:ratio=5:attack=1:release=40")
     x = tube(x / (np.max(np.abs(x)) + 1e-9), cfg["drive"])
-    x = peaking(x, SR, 3000, cfg["pres"], q=0.9)
-    x = peaking(x, SR, 220, -3.0, q=0.8)
-    d = int(SR * 0.042)  # short cabin slap
+    x = peaking(x, SR, 2800, cfg["pres"], q=0.8)   # shouted-speech 1-4 kHz energy
+    x = peaking(x, SR, 1500, 2.5, q=0.8)
+    x = peaking(x, SR, 250, -4.0, q=0.8)
+    d = int(SR * 0.04)  # small cabin slap
     y = np.zeros(len(x) + d, np.float32); y[:len(x)] += x; y[d:] += x * cfg["slap"]
-    y = trim_pad(y, SR, 30)
-    return y
+    return trim_pad(y, SR, 30)
+
+
+def weed_metrics(x, sr, text):
+    """F0 median/p95/range (st), syllable rate, HNR, 1-4 kHz vs 100-1000 Hz energy (dB), longest internal gap (s)."""
+    import parselmouth
+    from parselmouth.praat import call
+    s = parselmouth.Sound(x.astype(np.float64), sr)
+    f = s.to_pitch_ac(time_step=0.01, pitch_floor=100, pitch_ceiling=900).selected_array["frequency"]; f = f[f > 0]
+    if len(f) < 5:
+        f = np.full(5, 100.0)
+    try:
+        hnr = float(call(s.to_harmonicity_cc(0.01, 100, 0.1, 1.0), "Get mean", 0, 0))
+    except Exception:
+        hnr = float("nan")
+    X = np.abs(np.fft.rfft(x)) ** 2; fr = np.fft.rfftfreq(len(x), 1 / sr)
+    hl = 10 * np.log10(X[(fr >= 1000) & (fr < 4000)].sum() / (X[(fr >= 100) & (fr < 1000)].sum() + 1e-12) + 1e-12)
+    e = np.abs(x); idx = np.where(e > e.max() * 0.02)[0]
+    act = (idx[-1] - idx[0]) / sr if len(idx) else len(x) / sr
+    syl = sum(max(1, len(re.findall(r"[aeiouy]+", w.lower()))) for w in re.findall(r"[A-Za-z']+", text))
+    fl = int(sr * 0.02); n = len(x) // fl
+    r = np.sqrt((x[:n * fl].reshape(n, fl) ** 2).mean(1)) + 1e-9
+    quiet = 20 * np.log10(r / r.max()) < -40
+    gap = run = 0
+    nz = np.where(~quiet)[0]
+    for q in (quiet[nz[0]:nz[-1] + 1] if len(nz) else []):
+        run = run + 1 if q else 0
+        gap = max(gap, run)
+    return dict(f0med=round(float(np.median(f))), f0p95=round(float(np.percentile(f, 95))),
+                rng=round(float(12 * np.log2(np.percentile(f, 95) / np.percentile(f, 5))), 1), hnr=round(hnr, 1),
+                hi_lo=round(float(hl), 1), syl_s=round(syl / max(act, 0.1), 1), gap=round(gap * 0.02, 2))
 
 
 def process_radio(raw, sr, cfg=None):
@@ -163,8 +225,6 @@ def match_score(expected, heard):
 
 
 def expect_dur(line):
-    if line["id"] in STRETCH_EXPECT:
-        return STRETCH_EXPECT[line["id"]]
     n = len(line["text"].split())
     return (0.45 + 0.36 * n) * (1.0 if line["who"] != "earl" else 1.3)
 
@@ -192,9 +252,10 @@ def cmd_synth(a):
     i, n = map(int, a.shard.split("/"))
     torch.set_num_threads(a.threads)
     CAND.mkdir(parents=True, exist_ok=True)
-    lines = [l for k, l in enumerate(load_lines()) if k % n == i]
+    allowed = [l for l in load_lines() if l["who"] != "weed"]   # weed lines: see cmd_weed
+    lines = [l for k, l in enumerate(allowed) if k % n == i]
     if a.only:
-        lines = [l for l in load_lines() if l["id"] in a.only.split(",")]
+        lines = [l for l in allowed if l["id"] in a.only.split(",")]
     tts = ChatterboxTTS.from_pretrained(device="cpu")
     asr = WhisperModel("base", device="cpu", compute_type="int8", cpu_threads=2)
     for line in lines:
@@ -202,13 +263,13 @@ def cmd_synth(a):
         res_path = CAND / f"{lid}.json"
         if res_path.exists() and not a.redo:
             continue
-        text = STRETCH[lid][0] if lid in STRETCH else (SOFT_TEXT.get(lid, line["text"]) if a.soft else line["text"])
-        expect_text = line["text"] if lid not in STRETCH else text
+        text = SOFT_TEXT.get(lid, line["text"]) if a.soft else line["text"]
+        expect_text = line["text"]
         edur = expect_dur(line)
         best = None
         for t in range(MAX_TRIES):
             seed = (5000 if a.soft else 0) + 1000 * (t + 1) + sum(map(ord, lid)) % 997
-            cfg = dict(WEED[sc] if who == "weed" else RADIO[who])
+            cfg = dict(RADIO[who])
             if a.soft:
                 cfg["ex"] = min(cfg["ex"], 1.1) - 0.1 * t
             elif t >= 2:
@@ -217,10 +278,7 @@ def cmd_synth(a):
             wav = tts.generate(text, audio_prompt_path=str(REFS / f"{who}.wav"),
                                exaggeration=cfg["ex"], cfg_weight=cfg["cfg"]).squeeze(0).numpy()
             raw_dur = len(wav) / tts.sr
-            if who == "weed":
-                y = process_weed(wav, tts.sr, cfg, STRETCH[lid][1] if lid in STRETCH else None)
-            else:
-                y = process_radio(wav, tts.sr)
+            y = process_radio(wav, tts.sr)
             dur = len(y) / SR
             y16 = resample(y / (np.max(np.abs(y)) + 1e-9) * 0.9, SR, 16000)
             segs, _ = asr.transcribe(y16, language="en", beam_size=1)
@@ -247,13 +305,110 @@ def cmd_synth(a):
         json.dump(best[1], open(res_path, "w"), indent=1)
 
 
-def cmd_finalize(_):
+def weed_expect(line):
+    return 0.25 + 0.24 * len(line["text"].split())      # seconds, after the tempo-up
+
+
+def cmd_design_weed(_):
+    """Re-create the synthetic weed identity clip (only needed if weed_ref.wav is lost)."""
+    import torch, soundfile as sf
+    from qwen_tts import Qwen3TTSModel
+    m = Qwen3TTSModel.from_pretrained(QWEN_DESIGN, device_map="cpu", dtype=torch.float32)
+    torch.manual_seed(WEED_DESIGN_SEED)
+    w, sr = m.generate_voice_design(text=WEED_REF_TEXT, language="English", instruct=WEED_DESIGN_PROMPT)
+    sf.write(str(BUILD / "weed_ref_new.wav"), w[0], sr)
+    print("wrote", BUILD / "weed_ref_new.wav", "- audition it, then copy over tools/voice/weed_ref.wav")
+
+
+def cmd_weed(a):
+    import torch
+    from qwen_tts import Qwen3TTSModel
+    from faster_whisper import WhisperModel
+    from resemblyzer import VoiceEncoder, preprocess_wav
+    torch.set_num_threads(a.threads)
+    WCAND.mkdir(parents=True, exist_ok=True)
+    lines = [l for l in load_lines() if l["who"] == "weed"]
+    if a.only:
+        lines = [l for l in lines if l["id"] in a.only.split(",")]
+    tts = Qwen3TTSModel.from_pretrained(QWEN_BASE, device_map="cpu", dtype=torch.float32)
+    vp = tts.create_voice_clone_prompt(ref_audio=str(WEED_REF), ref_text=WEED_REF_TEXT, x_vector_only_mode=False)
+    asr = WhisperModel("base", device="cpu", compute_type="int8", cpu_threads=min(4, a.threads))
+    _load = torch.load   # resemblyzer's bundled (trusted) checkpoint predates weights_only=True default
+    torch.load = lambda *a_, **k: _load(*a_, **{**k, "weights_only": False})
+    enc = VoiceEncoder("cpu")
+    torch.load = _load
+    emb = lambda y: enc.embed_utterance(preprocess_wav(resample(y / (np.max(np.abs(y)) + 1e-9) * 0.9, SR, 16000), source_sr=16000))
+    rx, rsr = read_wav(WEED_REF)
+    ref_emb = emb(process_weed(rx, rsr, WEED[3]))
+    for line in lines:
+        lid, sc = line["id"], line["scream"]
+        res_path = WCAND / f"{lid}.json"
+        res = json.load(open(res_path)) if res_path.exists() and not a.redo else {"id": lid, "cands": []}
+        cfgb = WEED[sc]
+        st = STRETCH.get(lid)
+        check_text = st[1] if st else line["text"]
+        edur = st[4] if st else weed_expect(line)
+        while len(res["cands"]) < a.max_seeds:
+            ok_n = [c for c in res["cands"] if c["ok"]]
+            if len(res["cands"]) >= a.seeds and ok_n:
+                break
+            t = len(res["cands"])
+            seed = 1000 * (t + 1) + sum(map(ord, lid)) % 997
+            torch.manual_seed(seed); np.random.seed(seed)
+            direct = (not st) or t % 2 == 0
+            text = (st[0] if st else line["text"]) if direct else st[2]
+            kw = dict(max_new_tokens=int(12.5 * (edur * 1.4 * 2.2 + 1.5)))
+            try:
+                w, sr = tts.generate_voice_clone(text=text, language="English", voice_clone_prompt=vp, **kw)
+            except TypeError:
+                w, sr = tts.generate_voice_clone(text=text, language="English", voice_clone_prompt=vp)
+            tempo = (1.0 if direct else st[3]) if st else None
+            y = process_weed(w[0], sr, cfgb, tempo)
+            dur = len(y) / SR
+            y16 = resample(y / (np.max(np.abs(y)) + 1e-9) * 0.9, SR, 16000)
+            segs, _ = asr.transcribe(y16, language="en", beam_size=1)
+            heard = " ".join(s.text for s in segs).strip()
+            m = match_score(check_text, heard)
+            try:
+                sim = float(np.dot(emb(y), ref_emb))
+            except Exception:
+                sim = 0.0
+            mt = weed_metrics(y, SR, check_text)
+            ratio = dur / edur
+            ok = bool(m >= 0.8 and (ratio >= (0.95 if st else 0.45)) and ratio <= (2.6 if st else 1.9)
+                      and mt["gap"] <= 0.5 and sim >= a.sim_min)
+            excite = (min(mt["rng"], 24) / 24 + min(mt["syl_s"], 5.5) / 5.5 + min(max(mt["hi_lo"] + 4, 0), 8) / 8
+                      - 2 * abs(np.log(mt["f0med"] / cfgb["f0"])))
+            score = 2 * m + excite + 3 * sim + (min(ratio, 1.6) if st else 0)
+            wpath = WCAND / f"{lid}.{t}.wav"
+            write_wav(wpath, y, SR)
+            res["cands"].append(dict(seed=seed, wav=str(wpath), match=round(m, 3), dur=round(dur, 2), sim=round(sim, 3),
+                                     ok=ok, score=round(float(score), 3), heard=heard, direct=bool(direct), **mt))
+            print(lid, t, f"match={m:.2f} sim={sim:.2f} dur={dur:.2f}/{edur:.2f} f0={mt['f0med']} rng={mt['rng']} syl/s={mt['syl_s']} "
+                  f"ok={ok} score={score:.2f} heard={heard!r}", flush=True)
+            json.dump(res, open(res_path, "w"), indent=1)
+        json.dump(res, open(res_path, "w"), indent=1)
+
+
+def pick_weed(lid):
+    res = json.load(open(WCAND / f"{lid}.json"))
+    pool = [c for c in res["cands"] if c["ok"]] or res["cands"]
+    return max(pool, key=lambda c: (c["ok"], c["score"] if c["ok"] else c["match"]))
+
+
+def cmd_finalize(a):
     import pyloudnorm as pyln
     OUT.mkdir(parents=True, exist_ok=True)
     manifest, report = {}, {}
+    old_manifest = json.load(open(OUT / "manifest.json")) if (OUT / "manifest.json").exists() else {}
+    if (BUILD / "report.json").exists():
+        report = json.load(open(BUILD / "report.json"))
     for line in load_lines():
         lid, who = line["id"], line["who"]
-        c = json.load(open(CAND / f"{lid}.json"))
+        if who != "weed" and not a.all:      # dana/earl mp3s are left byte-identical
+            manifest[lid] = old_manifest[lid]
+            continue
+        c = pick_weed(lid) if who == "weed" else json.load(open(CAND / f"{lid}.json"))
         x, _ = read_wav(c["wav"])
         target = -14.0 if who == "weed" else -18.0
         meter = pyln.Meter(SR)
@@ -300,6 +455,11 @@ if __name__ == "__main__":
     s = sp.add_parser("synth"); s.set_defaults(f=cmd_synth)
     s.add_argument("--shard", default="0/1"); s.add_argument("--threads", type=int, default=6)
     s.add_argument("--soft", action="store_true"); s.add_argument("--only", default=""); s.add_argument("--redo", action="store_true")
-    sp.add_parser("finalize").set_defaults(f=cmd_finalize)
+    w = sp.add_parser("weed"); w.set_defaults(f=cmd_weed)
+    w.add_argument("--threads", type=int, default=9); w.add_argument("--seeds", type=int, default=2)
+    w.add_argument("--max-seeds", type=int, default=6); w.add_argument("--sim-min", type=float, default=0.65)
+    w.add_argument("--only", default=""); w.add_argument("--redo", action="store_true")
+    sp.add_parser("design-weed").set_defaults(f=cmd_design_weed)
+    f = sp.add_parser("finalize"); f.set_defaults(f=cmd_finalize); f.add_argument("--all", action="store_true")
     a = ap.parse_args()
     a.f(a)
