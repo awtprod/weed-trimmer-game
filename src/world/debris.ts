@@ -53,6 +53,9 @@ export class Debris {
   private pools = {} as Record<Prim, { mesh: THREE.InstancedMesh; list: Piece[]; next: number; surf: THREE.InstancedBufferAttribute }>;
   private trees: { mesh: THREE.InstancedMesh; list: Piece[]; next: number }[] = [];
 
+  /** The truck, so rubble lands on it and gets shoved aside. */
+  readonly body = { x: 0, y: -999, z: 0, s: 0, c: 1, vx: 0, vz: 0 };
+
   constructor(private land: Land, mat: THREE.Material, treeGeo: THREE.BufferGeometry[], treeMat: THREE.Material[]) {
     const mk = (prim: Piece['prim'], slot: number): Piece => ({
       on: false, prim, slot, p: new THREE.Vector3(), v: new THREE.Vector3(), q: new THREE.Quaternion(), w: new THREE.Vector3(), s: new THREE.Vector3(1, 1, 1),
@@ -138,8 +141,27 @@ export class Debris {
 
   update(dt: number) {
     const tp = U.uTPos.value;
+    const b = this.body;
     for (const d of this.pieces) {
-      if (!d.on || d.rest > 1.2) continue;
+      if (!d.on) continue;
+      const bx = d.p.x - b.x, bz = d.p.z - b.z;
+      if (bx * bx + bz * bz < 12 && Math.abs(d.p.y - b.y) < 1.6) {
+        const lx = bx * b.c - bz * b.s, lz = bx * b.s + bz * b.c;
+        if (Math.abs(lx) < 1.25 + d.r && Math.abs(lz) < 3.05 + d.r && d.p.y < b.y + 1 + d.r) {
+          const sp = Math.hypot(b.vx, b.vz);
+          if (d.p.y > b.y + 0.55) {
+            // On the roof: ride along, then slide off.
+            d.p.y = b.y + 1 + d.r;
+            d.v.set(d.v.x * 0.9 + b.vx * 0.08 + Math.sign(lx || 1) * b.c * 0.25, Math.max(0.2, -d.v.y * 0.15), d.v.z * 0.9 + b.vz * 0.08 - Math.sign(lx || 1) * b.s * 0.25);
+          } else if (sp > 0.6) {
+            const out = Math.sign(lx || Math.random() - 0.5) * (1 + sp * 0.22);
+            d.v.set(b.vx * 0.75 + b.c * out, 0.6 + Math.random() * sp * 0.12, b.vz * 0.75 - b.s * out);
+            d.w.set(bz, Math.random() - 0.5, -bx).multiplyScalar(1.2);
+          }
+          d.rest = 0;
+        }
+      }
+      if (d.rest > 1.2) continue;
       d.age += dt;
       windAt(d.p.x, d.p.y, d.p.z, _w);
       const rel = _v.copy(_w).sub(d.v);

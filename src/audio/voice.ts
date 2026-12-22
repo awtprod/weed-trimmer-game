@@ -53,8 +53,10 @@ export class Voice {
 
   /** Says a random line from a group. Higher priority interrupts. Returns false if it stayed quiet. */
   say(group: string, pri = 1, cooldown = 4) {
-    const list = GROUPS.get(group) ?? (LINES.has(group) ? [LINES.get(group)!] : null);
-    if (!list) return false;
+    let list = GROUPS.get(group) ?? (LINES.has(group) ? [LINES.get(group)!] : null);
+    // Never caption a line that has no recording.
+    if (this.known.size) list = list?.filter((l) => this.known.has(l.id)) ?? null;
+    if (!list?.length) return false;
     if (this.now - (this.last.get(group) ?? -99) < cooldown) return false;
     if (this.speaking && pri <= this.pri) return false;
     const fresh = list.filter((l) => !this.recent.includes(l.id));

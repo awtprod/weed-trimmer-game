@@ -100,6 +100,14 @@ export class Trailer {
     for (const k of [0.6, 2.0]) {
       const cx = this.ax - Math.sin(nh) * (k - 0.9);
       const cz = this.az - Math.cos(nh) * (k - 0.9);
+      this.world.panelsNear(cx, cz, 1.2, (w) => {
+        const lx = Math.abs((cx - w.x) * w.c - (cz - w.z) * w.s) - w.hx;
+        const lz = Math.abs((cx - w.x) * w.s + (cz - w.z) * w.c) - (w.hz || w.hx);
+        if (Math.hypot(Math.max(0, lx), Math.max(0, lz)) > 1.05 || w.y0 > t.p.y + 1) return;
+        if (w.hold < 1e6) this.world.breakPanel(w, t.v);
+        t.v.multiplyScalar(w.hold < 1e6 ? 0.85 : 0.2);
+        this.bump(t, w.hold < 1e6 ? 0.6 : 1);
+      });
       this.world.colliders.query(cx, cz, 2, (c) => {
         if (!c.on) return;
         const lx = (cx - c.x) * c.c - (cz - c.z) * c.s;

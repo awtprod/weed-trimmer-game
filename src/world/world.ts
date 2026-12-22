@@ -5,7 +5,8 @@ import { Debris, windAt } from './debris';
 import { Forest, Grass, Tree } from './flora';
 import * as Kit from './kit';
 import { Field, Land } from './land';
-import { Builder, Collider, PartField, partMaterial, Structure } from './parts';
+import { BUILDINGS, Panel, panelsOf } from './panels';
+import { Builder, Collider, Part, PartField, partMaterial, Structure } from './parts';
 import { HALF, Road } from './roads';
 import { BILLBOARDS, SHOPS, Sign, Signs } from './signs';
 import { buildRiver, buildRoads, TerrainMesh } from './terrain';
@@ -16,6 +17,10 @@ interface Span { a: Structure; b: Structure; start: number; n: number; on: boole
 
 const _w = new THREE.Vector3();
 const _d = new THREE.Vector3();
+const _o = new THREE.Vector3();
+const _e = new THREE.Vector3();
+const _iq = new THREE.Quaternion();
+const AXES = ['x', 'y', 'z'] as const;
 
 /** The whole of Mulch County: ground, roads, everything built on it, and how it comes apart. */
 export class World {
@@ -32,6 +37,11 @@ export class World {
   private grass: Grass;
   private near = new SpatialHash<Structure>(64);
   private treeHash = new SpatialHash<Tree>(48);
+  private buildings = new SpatialHash<Structure>(24);
+  private seen = new Map<Structure, number>();
+  private visit = 0;
+  /** Pieces about to drop because what held them up is gone. */
+  private falling: { s: Structure; p: Part; t: number }[] = [];
   private signAt = new Map<Structure, Sign>();
   private occupied: { x: number; z: number; r: number }[] = [];
   private wires!: THREE.LineSegments;
@@ -68,7 +78,9 @@ export class World {
   private reg(s: Structure, pad = 0) {
     this.structures.push(s);
     this.near.add(s.x, s.z, s);
-    for (const c of s.colliders) this.colliders.add(c.x, c.z, c, Math.hypot(c.hx, c.hz));
+    // Buildings are met wall by wall. Everything else is one simple shape.
+    if (BUILDINGS.has(s.kind)) this.buildings.add(s.x, s.z, s, s.r + 3);
+    else for (const c of s.colliders) this.colliders.add(c.x, c.z, c, Math.hypot(c.hx, c.hz));
     if (pad) this.occupied.push({ x: s.x, z: s.z, r: pad });
     return s;
   }
@@ -425,14 +437,151 @@ export class World {
   }
   private wireBackup = new Map<Span, Float32Array>();
 
+  /** Buildings whose lot reaches a point. */
+  private lots(x: number, z: number, r: number, f: (s: Structure) => void) {
+    const id = ++this.visit;
+    this.buildings.query(x, z, r, (s) => {
+      if (this.seen.get(s) === id) return;
+      this.seen.set(s, id);
+      if (s.alive && Math.hypot(s.x - x, s.z - z) < s.r + r + 4) f(s);
+    });
+  }
+  /** Standing pieces of wall near a point. */
+  panelsNear(x: number, z: number, r: number, f: (p: Panel) => void) {
+    this.lots(x, z, r, (s) => {
+      s.panels ??= panelsOf(s);
+      for (const p of s.panels) if (p.part.live && Math.hypot(p.x - x, p.z - z) < r + p.hx + p.hz) f(p);
+    });
+  }
+
+  /** The last thing found in the way, for debugging. */
+  blocker: Part | null = null;
+  /** How far along a line you can see before a wall or roof, 0..1. */
+  sight(a: THREE.Vector3, b: THREE.Vector3, pad = 0.3) {
+    let best = 1;
+    const len = a.distanceTo(b);
+    this.lots((a.x + b.x) / 2, (a.z + b.z) / 2, len / 2 + 2, (s) => {
+      for (const p of s.parts) {
+        if (!p.live) continue;
+        const { x: sx, y: sy, z: sz } = p.size;
+        // Posts and trim flick past too quickly to be worth dodging.
+        if (sx + sy + sz - Math.max(sx, sy, sz) - Math.min(sx, sy, sz) < 0.6) continue;
+        if (Math.hypot(p.pos.x - a.x, p.pos.z - a.z) > len + Math.max(sx, sy, sz)) continue;
+        _iq.copy(p.quat).invert();
+        _o.copy(a).sub(p.pos).applyQuaternion(_iq);
+        _e.copy(b).sub(a).applyQuaternion(_iq);
+        const cut = (grow: number) => {
+          let t0 = 0, t1 = 1;
+          for (const k of AXES) {
+            const h = p.size[k] / 2 + grow;
+            if (Math.abs(_e[k]) < 1e-6) {
+              if (Math.abs(_o[k]) > h) return 2;
+              continue;
+            }
+            const u = (-h - _o[k]) / _e[k], v = (h - _o[k]) / _e[k];
+            t0 = Math.max(t0, Math.min(u, v));
+            t1 = Math.min(t1, Math.max(u, v));
+          }
+          return t0 <= t1 ? t0 : 2;
+        };
+        // Starting inside the padding only means the truck is touching it, so ask again without.
+        let t = cut(pad);
+        if (t === 0) t = cut(0);
+        if (t > 0 && t < best) {
+          best = t;
+          this.blocker = p;
+        }
+      }
+    });
+    return best;
+  }
+
+  /** Knocks one panel out of a building. Whatever was fixed to it goes too, and the roof may follow. */
+  breakPanel(k: Panel, vel: THREE.Vector3) {
+    const s = k.owner;
+    if (!k.part.live) return;
+    s.touched = true;
+    this.shatter(k.part, vel, k.stuff);
+    this.drop(s, k.part);
+    for (const p of s.parts) {
+      if (!p.live) continue;
+      const dx = p.pos.x - k.x, dz = p.pos.z - k.z;
+      const lx = Math.abs(dx * k.c - dz * k.s), lz = Math.abs(dx * k.s + dz * k.c);
+      if (lx < k.hx + 0.3 && lz < (k.hz || k.hx) + 0.3 && p.pos.y < k.y1 + 0.2 && p.size.x * p.size.y * p.size.z < 1.2) {
+        this.shatter(p, vel, k.stuff);
+        this.drop(s, p);
+      }
+    }
+    const g = this.signAt.get(s);
+    if (g?.alive && Math.hypot(g.x - k.x, g.z - k.z) < 3.4) this.dropSign(s);
+    this.sag(s);
+  }
+  private drop(s: Structure, p: Part) {
+    this.field.hide(p);
+    s.alive--;
+  }
+  /** Walls come apart as rubble, not as one flying sheet. */
+  private shatter(p: Part, vel: THREE.Vector3, stuff: Panel['stuff']) {
+    const w = Math.max(p.size.x, p.size.z), alongX = p.size.x >= p.size.z;
+    const chunk = stuff === 'brick' ? 0.95 : stuff === 'glass' ? 0.7 : 1.25;
+    const nx = clamp(Math.round(w / chunk), 1, 4), ny = clamp(Math.round(p.size.y / chunk), 1, 6);
+    for (let i = 0; i < nx; i++)
+      for (let j = 0; j < ny; j++) {
+        const u = (i + 0.5) / nx - 0.5, v = (j + 0.5) / ny - 0.5;
+        const size = alongX ? new THREE.Vector3(p.size.x / nx, p.size.y / ny, p.size.z) : new THREE.Vector3(p.size.x, p.size.y / ny, p.size.z / nx);
+        const pos = new THREE.Vector3(alongX ? u * p.size.x : 0, v * p.size.y, alongX ? 0 : u * p.size.z).applyQuaternion(p.quat).add(p.pos);
+        // Only the part the truck actually reaches is thrown. The rest just comes down.
+        const low = clamp(1.25 - (pos.y - this.land.terrain(pos.x, pos.z) - 1.2) * 0.45, 0.06, 1);
+        const k = low * (0.35 + Math.random() * 0.55);
+        _d.set(vel.x * k + (Math.random() - 0.5) * 3.2 * low, low * Math.random() * 2.6, vel.z * k + (Math.random() - 0.5) * 3.2 * low);
+        this.debris.spawn({ ...p, pos, size }, _d, 2 + low * 4);
+      }
+  }
+  /** Checks what is still held up, and brings down what is not. */
+  private sag(s: Structure) {
+    const walls = s.panels!.filter((k) => k.bears);
+    if (!walls.length) return;
+    const up = walls.filter((k) => k.part.live).length / walls.length;
+    const low = new Set(s.panels!.map((k) => k.part));
+    for (const p of s.parts) {
+      if (!p.live || (low.has(p) && up >= 0.5)) continue;
+      let all = 0, now = 0;
+      for (const k of walls) {
+        const w = 1 / (1 + Math.hypot(k.x - p.pos.x, k.z - p.pos.z));
+        all += w;
+        if (k.part.live) now += w;
+      }
+      if (up < 0.5 || now / all < 0.62) {
+        if (this.falling.some((f) => f.p === p)) continue;
+        this.falling.push({ s, p, t: 0.12 + Math.random() * (up < 0.5 ? 0.9 : 0.5) + Math.max(0, p.pos.y - s.y - 3) * 0.04 });
+      }
+    }
+    if (up < 0.5 && s.colliders.some((c) => c.on)) this.finish(s, 'car');
+  }
+  /** Lets go of loosened pieces a few at a time. */
+  settle(dt: number) {
+    if (!this.falling.length) return;
+    this.falling = this.falling.filter((f) => {
+      f.t -= dt;
+      if (f.t > 0) return true;
+      if (f.p.live) {
+        this.debris.spawn(f.p, _d.set((Math.random() - 0.5) * 1.6, -0.6, (Math.random() - 0.5) * 1.6), 0.7);
+        this.drop(f.s, f.p);
+      }
+      return false;
+    });
+  }
+
   /** Puts everything back for a new run. */
   restore() {
+    this.falling = [];
     for (const s of this.structures) {
       if (!s.touched) continue;
       s.touched = false;
       s.alive = s.parts.length;
       for (const p of s.parts) if (!p.live) this.field.show(p);
       for (const c of s.colliders) c.on = true;
+      for (const k of s.panels ?? []) k.stress = 0;
       const g = this.signAt.get(s);
       if (g && !g.alive) this.signs.set(g, true);
     }
@@ -466,6 +615,12 @@ export class World {
 
   private finish(s: Structure, by: 'storm' | 'car') {
     for (const c of s.colliders) c.on = false;
+    this.dropSign(s);
+    if (s.kind === 'pole') this.cutWires(s);
+    this.destroyed++;
+    this.onBreak({ kind: s.kind, x: s.x, y: s.y, z: s.z, by });
+  }
+  private dropSign(s: Structure) {
     const g = this.signAt.get(s);
     if (g?.alive) {
       this.signs.set(g, false);
@@ -473,9 +628,6 @@ export class World {
       windAt(g.x, g.y, g.z, _w).multiplyScalar(0.4);
       this.debris.spawn({ prim: 'box', pos: new THREE.Vector3(g.x, g.y, g.z), quat: q, size: new THREE.Vector3(g.w, g.h, 0.05), color: new THREE.Color(g.w > 5 ? '#8a6a55' : '#8b8f8c'), tex: Tex.Corrugated, emis: 0, hold: 0, index: 0, live: false }, _w.clone(), 6);
     }
-    if (s.kind === 'pole') this.cutWires(s);
-    this.destroyed++;
-    this.onBreak({ kind: s.kind, x: s.x, y: s.y, z: s.z, by });
   }
 
   /** Tears at everything within reach of the vortex. */
@@ -521,6 +673,13 @@ export class World {
   }
 
   /** Trees near a point, for collisions. */
+  fellTree(t: Tree, vel: THREE.Vector3) {
+    this.forest.set(t, false);
+    const d = this.debris.spawnTree(t);
+    d.v.set(vel.x * 0.35, 0.6, vel.z * 0.35);
+    d.w.set(vel.z * 0.09, (Math.random() - 0.5) * 0.5, -vel.x * 0.09);
+    this.onBreak({ kind: 'tree', x: t.x, y: t.y, z: t.z, by: 'car' });
+  }
   treesNear(x: number, z: number, r: number, f: (t: Tree) => void) {
     this.treeHash.query(x, z, r, (t) => t.alive && f(t));
   }

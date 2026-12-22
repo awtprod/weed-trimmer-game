@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { clamp, damp, sat } from '../core/math';
 import { U } from '../storm/shared';
 import { windAt } from '../world/debris';
-import type { Collider, Structure } from '../world/parts';
+import type { Panel } from '../world/panels';
+import type { Structure } from '../world/parts';
 import type { World } from '../world/world';
 
 export interface TruckSpec { reverse: number; forward: number; power: number; grip: number; armor: number; mass: number }
@@ -11,9 +12,10 @@ export const BASE_SPEC: TruckSpec = { reverse: 29, forward: 24, power: 11, grip:
 export interface Controls { throttle: number; steer: number; brake: number; boost: boolean; anchor: boolean }
 
 export interface HitInfo { speed: number; x: number; y: number; z: number; nx: number; nz: number; soft: boolean; kind: string }
+interface Touch { nx: number; nz: number; depth: number; cx: number; cz: number }
 
-const HX = 1.18;
-const HZ = 2.75;
+const HX = 1.2;
+const HZ = 3;
 const WHEELS = [
   [-0.994, 1.65], [0.994, 1.65], [-0.994, -1.69], [0.994, -1.69],
 ] as const;
@@ -49,6 +51,9 @@ export class Truck {
   onHit: (h: HitInfo) => void = () => {};
   private hitCool = new Map<Structure, number>();
   private clock = 0;
+  /** Which way the driver is pushing, along the nose. */
+  private push = 0;
+  private dt = 1 / 120;
 
   constructor(private world: World) {}
 
@@ -85,6 +90,8 @@ export class Truck {
 
   step(dt: number, c: Controls) {
     this.clock += dt;
+    this.dt = dt;
+    this.push = c.throttle;
     const m = this.spec.mass;
     const land = this.world.land;
     const up = _a.set(0, 1, 0).applyQuaternion(this.q).clone();
@@ -128,7 +135,7 @@ export class Truck {
       const mu = this.spec.grip * (wh.surface === 'road' ? 1 - U.uWet.value * 0.12 : wh.surface === 'dirt' ? 0.82 : 0.66);
       land.normal(at.x, at.z, _n);
       const spring = 74000 * clamp(comp, 0, 0.6) + (comp > 0.4 ? (comp - 0.4) * 260000 : 0);
-      const N = Math.max(0, spring - 7200 * pv.dot(_n));
+      const N = Math.max(0, spring - 10800 * pv.dot(_n));
       F.addScaledVector(_n, N);
       T.add(_c.crossVectors(arm, _b.copy(_n).multiplyScalar(N)));
       wh.comp = target;
@@ -219,16 +226,68 @@ export class Truck {
     const h = this.heading;
     const s = Math.sin(h);
     const c = Math.cos(h);
+    this.world.panelsNear(this.p.x, this.p.z, 3.4, (k) => {
+      if (k.y0 > this.p.y + 0.95 || k.y1 < this.p.y - 0.5) return;
+      const o = this.touch(k, s, c);
+      if (o) this.hitPanel(k, o);
+    });
     this.world.colliders.query(this.p.x, this.p.z, 4, (k) => {
       if (!k.on || this.p.y > k.y1 + 0.6 || this.p.y < k.y0 - 3) return;
-      this.hitCollider(k, s, c);
+      const o = this.touch(k, s, c);
+      if (o) this.resolve(o, k.mass, k.owner.kind, k.owner);
     });
     this.world.treesNear(this.p.x, this.p.z, 5, (t) => {
-      const rr = 0.32 * t.s;
-      const o = this.vsCircle(t.x, t.z, rr, s, c);
+      const o = this.vsCircle(t.x, t.z, 0.32 * t.s, s, c);
       if (!o) return;
-      this.resolve(o, 2600, 'tree', null);
+      const vn = -this.closing(o);
+      // A trunk snaps if it is hit hard enough. Below that it wins.
+      if (vn > 6 + t.s * 3) {
+        const dv = vn * (0.22 + t.s * 0.13);
+        this.impulse(o, dv);
+        this.world.fellTree(t, this.v);
+        this.onHit({ speed: dv * 1.7, x: o.cx, y: this.p.y, z: o.cz, nx: o.nx, nz: o.nz, soft: false, kind: 'tree' });
+      } else this.resolve(o, 2600, 'tree', null);
     });
+  }
+
+  /** Speed of the touched corner along the contact normal. Negative means closing. */
+  private closing(o: Touch) {
+    const vx = this.v.x + this.w.y * (o.cz - this.p.z);
+    const vz = this.v.z - this.w.y * (o.cx - this.p.x);
+    return vx * o.nx + vz * o.nz;
+  }
+  /** Takes dv of speed off at the contact point, turning the truck if the hit is off centre. */
+  private impulse(o: Touch, dv: number) {
+    const rx = o.cx - this.p.x;
+    const rz = o.cz - this.p.z;
+    const rn = rz * o.nx - rx * o.nz;
+    const j = dv / (1 + (rn * rn) / 3.6);
+    this.v.x += o.nx * j;
+    this.v.z += o.nz * j;
+    this.w.y += clamp((rn * j) / 3.6, -1.2, 1.2);
+    // The nose or tail digs in as the weight carries on.
+    _c.set(-o.nz, 0, o.nx);
+    this.w.addScaledVector(_c, clamp(j * 0.03, 0, 0.3));
+  }
+
+  /** A wall either holds, wears down, or gives way and takes some speed with it. */
+  private hitPanel(k: Panel, o: Touch) {
+    const vn = -this.closing(o);
+    const f = _f.set(0, 0, 1).applyQuaternion(this.q);
+    const lean = Math.max(0, -(f.x * o.nx + f.z * o.nz) * this.push);
+    if (k.hold < 1e6) {
+      if (vn > 0.8) k.stress += (vn / k.hold) * 0.35;
+      k.stress += lean * this.dt * (1.6 / k.hold) * 1.5;
+    }
+    if (k.hold < 1e6 && (vn > k.hold || k.stress > 1)) {
+      const hit = Math.max(vn, 1.5);
+      const dv = Math.min(hit, (hit * k.mass) / (k.mass + this.spec.mass) + k.hold * 0.12);
+      this.world.breakPanel(k, _w.copy(this.v).setY(0));
+      this.impulse(o, dv);
+      this.onHit({ speed: 1.2 + dv * 1.5 + (k.stuff === 'glass' ? 0 : hit * 0.17), x: o.cx, y: this.p.y, z: o.cz, nx: o.nx, nz: o.nz, soft: k.stuff === 'glass', kind: k.stuff });
+      return;
+    }
+    this.resolve(o, 1e6, k.stuff, k.owner);
   }
 
   /** Overlap of the truck's footprint with a circle: push-out normal and depth. */
@@ -265,60 +324,67 @@ export class Truck {
     return { nx: -(ex * c + ez * s), nz: -(-ex * s + ez * c), depth, cx: x, cz: z };
   }
 
-  private hitCollider(k: Collider, s: number, c: number) {
-    let o: { nx: number; nz: number; depth: number; cx: number; cz: number } | null;
-    if (k.hz === 0) o = this.vsCircle(k.x, k.z, k.hx, s, c);
-    else {
-      // Separating axes for two oriented rectangles.
-      const dx = this.p.x - k.x;
-      const dz = this.p.z - k.z;
-      const ax = [[c, -s, HX, HZ], [s, c, HX, HZ], [k.c, -k.s, 0, 0], [k.s, k.c, 0, 0]];
-      let best = 1e9;
-      let nx = 0;
-      let nz = 0;
-      for (const [x, z] of ax) {
-        const ra = HX * Math.abs(x * c - z * s) + HZ * Math.abs(x * s + z * c);
-        const rb = k.hx * Math.abs(x * k.c - z * k.s) + k.hz * Math.abs(x * k.s + z * k.c);
-        const d = dx * x + dz * z;
-        const over = ra + rb - Math.abs(d);
-        if (over <= 0) return;
-        if (over < best) {
-          best = over;
-          const sg = d < 0 ? -1 : 1;
-          nx = x * sg;
-          nz = z * sg;
-        }
+  /** Overlap of the truck's footprint with a rectangle or circle. */
+  private touch(k: { x: number; z: number; hx: number; hz: number; c: number; s: number }, s: number, c: number): Touch | null {
+    if (k.hz === 0) return this.vsCircle(k.x, k.z, k.hx, s, c);
+    // Separating axes for two oriented rectangles.
+    const dx = this.p.x - k.x;
+    const dz = this.p.z - k.z;
+    let best = 1e9, nx = 0, nz = 0, face = 1e9, fx = 0, fz = 0;
+    const thinX = k.hx < k.hz;
+    for (let i = 0; i < 4; i++) {
+      const x = i === 0 ? c : i === 1 ? s : i === 2 ? k.c : k.s;
+      const z = i === 0 ? -s : i === 1 ? c : i === 2 ? -k.s : k.c;
+      const ra = HX * Math.abs(x * c - z * s) + HZ * Math.abs(x * s + z * c);
+      const rb = k.hx * Math.abs(x * k.c - z * k.s) + k.hz * Math.abs(x * k.s + z * k.c);
+      const d = dx * x + dz * z;
+      const over = ra + rb - Math.abs(d);
+      if (over <= 0) return null;
+      const sg = d < 0 ? -1 : 1;
+      if (over < best) {
+        best = over;
+        nx = x * sg;
+        nz = z * sg;
       }
-      // Contact point: closest truck corner to the obstacle.
-      let cx = this.p.x;
-      let cz = this.p.z;
-      let m = 1e9;
-      for (const i of [-1, 1])
-        for (const j of [-1, 1]) {
-          const x = this.p.x + i * HX * c + j * HZ * s;
-          const z = this.p.z - i * HX * s + j * HZ * c;
-          const d = x * nx + z * nz;
-          if (d < m) {
-            m = d;
-            cx = x;
-            cz = z;
-          }
-        }
-      o = { nx, nz, depth: best, cx, cz };
+      if (i === (thinX ? 2 : 3)) {
+        face = over;
+        fx = x * sg;
+        fz = z * sg;
+      }
     }
-    if (!o) return;
-    this.resolve(o, k.mass, k.owner.kind, k.owner);
+    // Sliding along a wall must not catch on the seam between two sheets of it.
+    if (Math.min(k.hx, k.hz) < 0.3 && face < 0.4) {
+      best = face;
+      nx = fx;
+      nz = fz;
+    }
+    // Contact is the middle of the edge that is really touching, so a square hit does not spin the truck.
+    const tx = -nz, tz = nx;
+    let low = 1e9, a0 = 1e9, a1 = -1e9;
+    const pts: [number, number][] = [];
+    for (const i of [-1, 1])
+      for (const j of [-1, 1]) {
+        const x = i * HX * c + j * HZ * s, z = -i * HX * s + j * HZ * c;
+        const d = x * nx + z * nz;
+        low = Math.min(low, d);
+        pts.push([d, x * tx + z * tz]);
+      }
+    for (const [d, t] of pts)
+      if (d < low + 0.22) {
+        a0 = Math.min(a0, t);
+        a1 = Math.max(a1, t);
+      }
+    const mid = -(dx * tx + dz * tz);
+    const half = k.hx * Math.abs(tx * k.c - tz * k.s) + k.hz * Math.abs(tx * k.s + tz * k.c);
+    const lo = Math.max(a0, mid - half), hi = Math.min(a1, mid + half);
+    const t = lo <= hi ? (lo + hi) / 2 : clamp(mid, a0, a1);
+    return { nx, nz, depth: best, cx: this.p.x + nx * low + tx * t, cz: this.p.z + nz * low + tz * t };
   }
 
   /** Pushes out of an obstacle and exchanges momentum. Light things break instead. */
-  resolve(o: { nx: number; nz: number; depth: number; cx: number; cz: number }, mass: number, kind: string, owner: Structure | null) {
-    const rx = o.cx - this.p.x;
-    const rz = o.cz - this.p.z;
-    const vx = this.v.x + this.w.y * rz;
-    const vz = this.v.z - this.w.y * rx;
-    const vn = vx * o.nx + vz * o.nz;
+  resolve(o: Touch, mass: number, kind: string, owner: Structure | null) {
+    const energy = -this.closing(o);
     const m = this.spec.mass;
-    const energy = -vn;
     // Something breakable met hard enough just gives way.
     if (owner && mass < 1e5 && energy > 1.2 + mass / 260) {
       const loss = mass / (mass + m);
@@ -327,21 +393,19 @@ export class Truck {
       this.onHit({ speed: energy * Math.min(1, 0.12 + mass / 900), x: o.cx, y: this.p.y, z: o.cz, nx: o.nx, nz: o.nz, soft: true, kind });
       return;
     }
-    this.p.x += o.nx * o.depth;
-    this.p.z += o.nz * o.depth;
-    if (vn >= 0) return;
-    const im = 1 / m;
-    const rn = rz * o.nx - rx * o.nz;
-    const j = (energy * 1.18) / (im + (rn * rn) / (m * 3.1));
-    this.v.x += o.nx * j * im;
-    this.v.z += o.nz * j * im;
-    this.w.y += clamp((rn * j) / (m * 3.1), -1.6, 1.6);
-    // Scrape friction along the wall.
+    // Ease out of the overlap, so a corner in a wall is squeezed clear instead of flung.
+    const out = Math.min(o.depth, 0.02 + o.depth * 0.35);
+    this.p.x += o.nx * out;
+    this.p.z += o.nz * out;
+    if (energy <= 0) return;
+    // Steel folds. Almost nothing comes back as bounce.
+    this.impulse(o, energy * 1.03);
     const tx = -o.nz;
     const tz = o.nx;
     const vt = this.v.x * tx + this.v.z * tz;
-    this.v.x -= tx * vt * 0.03;
-    this.v.z -= tz * vt * 0.03;
+    const rub = clamp(vt, -energy * 0.35 - 0.02, energy * 0.35 + 0.02);
+    this.v.x -= tx * rub;
+    this.v.z -= tz * rub;
     if (energy > 2.2) {
       const last = owner ? (this.hitCool.get(owner) ?? -9) : -9;
       if (this.clock - last > 0.35) {

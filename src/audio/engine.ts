@@ -278,10 +278,12 @@ export class Sound {
 
   crash(k: number, kind: string) {
     if (!this.ctx) return;
+    if (kind === 'brick') this.burst('lowpass', 900, 90, 0.9, 0.7 * clamp(k, 0.2, 1));
+    if (kind === 'glass') for (let i = 0; i < 14; i++) setTimeout(() => this.hit(4200 + Math.random() * 5200, 0.12, 0.2, 12), Math.random() * 520);
     k = clamp(k, 0.1, 1);
     this.burst('lowpass', 2600, 160, 0.28 + k * 0.4, 0.55 * k);
     this.tone(95, 0.2, 'sine', 0.5 * k, 38);
-    if (['fence', 'mailbox', 'house', 'barn', 'bench', 'shed', 'tree'].includes(kind)) for (let i = 0; i < 5; i++) setTimeout(() => this.hit(500 + Math.random() * 900, 0.09, 0.4 * k, 3), i * 32 + Math.random() * 30);
+    if (['fence', 'mailbox', 'house', 'barn', 'bench', 'shed', 'tree', 'wood', 'brick'].includes(kind)) for (let i = 0; i < 5; i++) setTimeout(() => this.hit(500 + Math.random() * 900, 0.09, 0.4 * k, 3), i * 32 + Math.random() * 30);
     else {
       for (const f of [310, 523, 811, 1240]) this.tone(f * (0.9 + Math.random() * 0.2), 0.16 + Math.random() * 0.25, 'triangle', 0.05 * k, f * 0.93);
       if (k > 0.45) for (let i = 0; i < 9; i++) setTimeout(() => this.hit(3500 + Math.random() * 4500, 0.08, 0.16 * k, 9), 40 + Math.random() * 380);

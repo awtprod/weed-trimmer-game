@@ -27,6 +27,7 @@ const FT = 3.28084;
 const MPH = 2.23694;
 const _v = new THREE.Vector3();
 const _u = new THREE.Vector3();
+const _s = new THREE.Vector3();
 
 interface Pickup { on: boolean; kind: 'drink' | 'wrench'; x: number; y: number; z: number; mesh: THREE.Group }
 interface Probe { x: number; z: number; min: number; done: boolean; mesh: THREE.Object3D }
@@ -73,6 +74,11 @@ export class Game {
   private endT = 0;
   private reason = '';
   private stillT = 0;
+  private pinT = 0;
+  private hitV = 0;
+  /** 1 when the camera has its full distance, less when a building is in the way. */
+  private camK = 1;
+  private camY = 0;
   private fwdT = 0;
   private chatT = 2;
   private spawnT = 0;
@@ -244,6 +250,7 @@ export class Game {
     this.truck.reset(a.x - a.tz * off, a.z + a.tx * off, head);
     this.camYaw = head;
     this.camPos.copy(this.truck.p);
+    this.camY = this.truck.p.y + 2.35;
     this.s = m.s;
     this.light.set(m.mood);
     if (m.kind === 'free') {
@@ -302,7 +309,7 @@ export class Game {
       p.mesh.visible = false;
     }
     Object.assign(this, {
-      t: 0, prog: 0, feet: 0, score: 0, mult: 1, near: 0, top: 0, scream: 1, viewers: 4, peak: 4, caughtT: 0, endT: 0, reason: '', stillT: 0, fwdT: 0, chatT: 2, spawnT: 0, drops: [], probes: [], probeHits: 0, probeStock: 9,
+      t: 0, prog: 0, feet: 0, score: 0, mult: 1, near: 0, top: 0, scream: 1, viewers: 4, peak: 4, caughtT: 0, endT: 0, reason: '', stillT: 0, pinT: 0, camK: 1, fwdT: 0, chatT: 2, spawnT: 0, drops: [], probes: [], probeHits: 0, probeStock: 9,
       roof: [], missed: 0, dropT: 5, endless: 0, stage: 0, strain: 0, strainV: 0, insideT: 0, rocket: null, freeT: 0, filmed: 0, crack: 0, trauma: 0, hitAt: -9, hitch: 0, holdT: 0,
     });
     this.hud.balance = null;
@@ -371,8 +378,9 @@ export class Game {
     if (this.phase !== 'play' && this.phase !== 'caught') return;
     this.snd.crash(speed / 13, kind);
     this.shake(clamp(speed / 16, 0.05, 0.75));
-    const pr = { fence: 'chip', mailbox: 'chip', bale: 'dust', tree: 'chip', cone: 'chip' }[kind] ?? 'spark';
-    this.wx.burst(pr as 'chip', Math.round(6 + speed * 1.5), x, y, z, 5, 4, this.truck.v.x * 0.5, this.truck.v.z * 0.5, kind === 'bale' ? 1.8 : 1);
+    const pr = { fence: 'chip', mailbox: 'chip', bale: 'dust', tree: 'chip', cone: 'chip', wood: 'chip', brick: 'dust', glass: 'splash' }[kind] ?? 'spark';
+    if (kind === 'brick' || kind === 'wood') this.wx.burst('dust', 10, x, y + 0.8, z, 4, 2.5, 0, 0, 2.2);
+    this.wx.burst(pr as 'chip', Math.round(6 + speed * 1.5), x, y, z, 5, 4, this.truck.v.x * 0.5, this.truck.v.z * 0.5, kind === 'bale' || kind === 'brick' ? 1.8 : 1);
     if (!nx && !nz) {
       nx = this.truck.p.x - x;
       nz = this.truck.p.z - z;
@@ -382,14 +390,18 @@ export class Game {
     }
     if (!soft && speed > 3.5) {
       this.hero.root.updateMatrixWorld(true);
-      this.hero.dent(x, y, z, nx, nz, clamp(speed / 14, 0.25, 1.1));
+      this.hero.dent(x, y, z, nx, nz, clamp(speed / 12, 0.25, 1.6));
       if (speed > 9) this.crack = Math.min(1, this.crack + 0.3);
       if (this.roof.length && speed > 8) this.shedCow();
     }
     // Scraping along several rail sections is one mistake, not five.
-    const again = this.t - this.hitAt < 0.9 ? 0.3 : 1;
-    if (again === 1) this.hitAt = this.t;
-    this.damage(again * Math.min(24, Math.max(0, speed - (soft ? 1.6 : 2.8)) * (soft ? 0.9 : 1.5)));
+    const again = this.t - this.hitAt < 0.9 && speed < this.hitV * 1.2 ? 0.35 : 1;
+    if (again === 1) {
+      this.hitAt = this.t;
+      this.hitV = speed;
+    }
+    // Damage climbs faster than speed, the way crash energy does. Cars crumple, so they are kinder than walls.
+    this.damage(again * (soft ? 0.32 : kind === 'car' ? 0.33 : 0.55) * Math.max(0, speed - (soft ? 1.6 : 2)) ** 1.4);
     if (this.phase === 'play') {
       if (kind === 'mailbox') this.voice.say('hit_06', 3, 14);
       else if (speed > 4) this.voice.say('hit', 3, 9);
@@ -547,6 +559,10 @@ export class Game {
       tr.step(dt / sub, c);
       this.trailer.step(dt / sub, tr);
     }
+
+    this.world.settle(dt);
+    Object.assign(this.world.debris.body, { x: tr.p.x, y: tr.p.y, z: tr.p.z, s: Math.sin(tr.heading), c: Math.cos(tr.heading), vx: tr.v.x, vz: tr.v.z });
+    if (live) this.rescue(dt, throttle);
 
     // Progress along the road, unaffected by weaving.
     const near = this.world.land.roads.nearest(tr.p.x, tr.p.z, 60, m.kind === 'free' ? undefined : this.road);
@@ -1144,6 +1160,57 @@ export class Game {
     }
   }
 
+  /** If the truck truly cannot move, the winch puts it back on the road for a small price. */
+  private rescue(dt: number, throttle: number) {
+    const tr = this.truck;
+    const flipped = tr.upright < 0.35 && tr.speed < 3;
+    const pinned = Math.abs(throttle) > 0.4 && tr.speed < 0.9;
+    this.pinT = !tr.lofted && tr.anchored < 0.1 && (flipped || pinned) ? this.pinT + dt : Math.max(0, this.pinT - dt * 3);
+    if (this.pinT < 2.6) return;
+    this.pinT = 0;
+    const n = this.world.land.roads.nearest(tr.p.x, tr.p.z, 400, this.mission.kind === 'free' ? undefined : this.road);
+    if (!n) return;
+    const a = this.world.land.roads.at(n.road, n.s);
+    const along = Math.atan2(a.tx, a.tz);
+    const h = Math.abs(wrapAngle(along - tr.heading)) < Math.PI / 2 ? along : along + Math.PI;
+    const health = tr.health;
+    tr.reset(a.x, a.z, h);
+    tr.health = Math.max(1, health - 6);
+    if (this.trailer.on) {
+      const keep = this.trailer.health;
+      this.trailer.attach(tr);
+      this.trailer.health = keep;
+    }
+    this.camYaw = h;
+    this.camK = 1;
+    this.ui.pop('Winched back to the road', '#f0b51c');
+    this.snd.clunk();
+  }
+
+  /** Pulls the camera in, and up, when a wall or roof would come between it and the truck. */
+  private clearView(dt: number, x: number, y: number, z: number) {
+    const tr = this.truck;
+    const eye = _s.set(tr.p.x, tr.p.y + 1.25, tr.p.z);
+    const free = this.world.sight(eye, _v.set(x, y, z));
+    this.camK = free < this.camK ? damp(this.camK, free, 16, dt) : damp(this.camK, free, 2.2, dt);
+    const k = sat(this.camK);
+    const near = Math.max(k, 0.3);
+    _v.set(tr.p.x + (x - tr.p.x) * near, y + (1 - k) * 3.4, tr.p.z + (z - tr.p.z) * near);
+    // Whatever the easing says, never end up on the far side of something solid.
+    const hard = this.world.sight(eye, _v);
+    if (hard < 1) _v.sub(eye).multiplyScalar(Math.max(0, hard - 0.03)).add(eye);
+    // In a tight room, sit just above the roof rack instead of inside the cab.
+    const back = Math.hypot(_v.x - eye.x, _v.z - eye.z);
+    if (back < 3.3 && _v.y < tr.p.y + 2) {
+      const d = Math.hypot(x - tr.p.x, z - tr.p.z) || 1;
+      for (const up of [2, 1.8, 1.6]) {
+        _v.set(tr.p.x + ((x - tr.p.x) / d) * 1.9, tr.p.y + up, tr.p.z + ((z - tr.p.z) / d) * 1.9);
+        if (this.world.sight(eye, _v, 0.2) === 1) break;
+      }
+    }
+    this.camPos.copy(_v);
+  }
+
   private camera(dt: number, gap: number) {
     const tr = this.truck;
     const cam = this.cam;
@@ -1170,6 +1237,7 @@ export class Game {
       this.camPos.lerp(_v.set(tr.p.x + Math.sin(a) * 7.5, tr.p.y + 1.5, tr.p.z + Math.cos(a) * 7.5), 1 - Math.exp(-2.4 * dt));
       this.camPos.y = Math.max(this.camPos.y, this.world.land.ground(this.camPos.x, this.camPos.z) + 0.5);
       cam.position.copy(this.camPos);
+      { const e = _s.set(tr.p.x, tr.p.y + 1.25, tr.p.z), k = this.world.sight(e, cam.position); if (k < 1) cam.position.sub(e).multiplyScalar(Math.max(0.05, k - 0.03)).add(e); }
       cam.lookAt(tr.p.x, tr.p.y + 0.6, tr.p.z);
       fov = 52;
     } else if (this.mode === 'cab') {
@@ -1194,12 +1262,12 @@ export class Game {
       const sx = Math.sin(this.camYaw) * dir;
       const cz = Math.cos(this.camYaw) * dir;
       const y = tr.p.y + (look ? 3.1 : 2.35) + lift;
-      this.camPos.set(tr.p.x + sx * dist, damp(this.camPos.y, y, 7, dt), tr.p.z + cz * dist);
-      this.camPos.y = Math.max(this.camPos.y, this.world.land.ground(this.camPos.x, this.camPos.z) + 0.7);
+      this.camY = damp(this.camY, Math.max(y, this.world.land.ground(tr.p.x + sx * dist, tr.p.z + cz * dist) + 0.7), 7, dt);
+      this.clearView(dt, tr.p.x + sx * dist, this.camY, tr.p.z + cz * dist);
       cam.position.copy(this.camPos);
       // Facing the storm, tilt up as it nears so the funnel towers.
       this.lookUp = damp(this.lookUp, this.rocket ? clamp((this.rocket.mesh.position.y - tr.p.y - 3) / 9, 0.2, 3.2) : U.uEye.value * 0.25, this.rocket ? 5 : 1.3, dt);
-      const tilt = look ? -0.13 : this.lookUp + 0.035 + 0.1 * sat(1 - gap / 380) * this.tornado.strength - lift * 0.03;
+      const tilt = look ? -0.13 : this.lookUp + 0.035 + 0.1 * sat(1 - gap / 380) * this.tornado.strength - lift * 0.03 - (1 - sat(this.camK)) * 0.62;
       cam.lookAt(cam.position.x - sx * 10, cam.position.y + tilt * 10, cam.position.z - cz * 10);
     }
     cam.position.x += n(31, 0) * sk * 0.5;
@@ -1212,7 +1280,7 @@ export class Game {
     this.pipMirror = !front;
     const p = this.pipCam;
     this.hero.root.updateMatrixWorld(true);
-    p.position.set(0, front ? 1.75 : 1.5, front ? 0.9 : -2.95).applyMatrix4(this.hero.root.matrixWorld);
+    p.position.set(0, front ? 1.75 : 1.5, front ? 0.9 : -2.9).applyMatrix4(this.hero.root.matrixWorld);
     if (this.trailer.on && !front) p.position.set(0, 2.1, -2.75).applyMatrix4(this.trailer.group.matrixWorld);
     const dir = this.trailer.on && !front ? _v.set(-Math.sin(this.trailer.group.rotation.y), -0.24, -Math.cos(this.trailer.group.rotation.y)) : _v.set(0, front ? 0.12 : -0.13, front ? 1 : -1).transformDirection(this.hero.root.matrixWorld);
     p.lookAt(dir.add(p.position));

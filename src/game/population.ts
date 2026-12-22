@@ -43,6 +43,8 @@ function tumble(o: { p: THREE.Vector3; v: THREE.Vector3; q: THREE.Quaternion; w:
 
 export interface Car {
   group: THREE.Group;
+  shell: THREE.Mesh;
+  panes: THREE.Mesh | null;
   wheels: THREE.Object3D[];
   model: CarModel;
   kind: CarKind;
@@ -81,15 +83,16 @@ export class Traffic {
     const model = buildCar(kind, paint, NIGHT);
     const group = new THREE.Group();
     const add = (g: THREE.BufferGeometry | null, m: THREE.Material, shadow: boolean) => {
-      if (!g) return;
+      if (!g) return null;
       const q = new THREE.Mesh(g, m);
       q.castShadow = shadow;
       q.receiveShadow = true;
       group.add(q);
+      return q;
     };
-    add(model.body, model.mat, true);
+    const shell = add(model.body, model.mat, true)!;
     add(model.extra, this.gear, true);
-    add(model.glass, this.glass, false);
+    const panes = add(model.glass, this.glass, false);
     const wheels = model.wheels.map(([x, y, z]) => {
       // The wheel is modelled for the left side, so the right side faces the other way.
       const side = new THREE.Group();
@@ -105,7 +108,7 @@ export class Traffic {
     group.visible = false;
     this.group.add(group);
     return {
-      group, wheels, model, kind, on: false, state: 'drive', road: null, s: 0, lane: 1, dir: 1, speed: 0, cruise: 20, heading: 0,
+      group, shell, panes, wheels, model, kind, on: false, state: 'drive', road: null, s: 0, lane: 1, dir: 1, speed: 0, cruise: 20, heading: 0,
       p: new THREE.Vector3(), v: new THREE.Vector3(), q: new THREE.Quaternion(), w: new THREE.Vector3(), spin: 0, passed: false, hitT: 0,
     };
   }
@@ -125,6 +128,11 @@ export class Traffic {
     const idle = this.cars.filter((c) => !c.on && (!want || want.includes(c.kind)));
     if (!idle.length) return null;
     const c = this.rng.pick(idle);
+    if (c.shell.geometry !== c.model.body) {
+      c.shell.geometry.dispose();
+      c.shell.geometry = c.model.body;
+    }
+    if (c.panes) c.panes.visible = true;
     c.on = true;
     c.state = state;
     c.road = road;
@@ -209,6 +217,39 @@ export class Traffic {
     }
   }
 
+  /** Pushes the bodywork in where it was hit. The car gets its own copy of the shell the first time. */
+  private crumple(c: Car, x: number, z: number, nx: number, nz: number, amount: number) {
+    if (c.shell.geometry === c.model.body) {
+      const g = c.model.body.clone();
+      const a = g.getAttribute('position');
+      const f = new Float32Array(a.count * 3);
+      for (let i = 0; i < a.count; i++) f.set([a.getX(i), a.getY(i), a.getZ(i)], i * 3);
+      g.setAttribute('position', new THREE.BufferAttribute(f, 3));
+      g.userData.rest = f.slice();
+      c.shell.geometry = g;
+    }
+    const g = c.shell.geometry;
+    const pos = g.getAttribute('position') as THREE.BufferAttribute;
+    const a = pos.array as Float32Array;
+    const rest = g.userData.rest as Float32Array;
+    _q.copy(c.q).invert();
+    const at = _v.set(x - c.p.x, 0, z - c.p.z).applyQuaternion(_q);
+    const lx = clamp(at.x, -c.model.wid, c.model.wid), lz = clamp(at.z, -c.model.len / 2, c.model.len / 2);
+    const n = _w.set(nx, 0, nz).applyQuaternion(_q);
+    const R = 0.8 + amount * 0.9;
+    for (let i = 0; i < a.length; i += 3) {
+      const d = Math.hypot(rest[i] - lx, (rest[i + 1] - 0.7) * 0.6, rest[i + 2] - lz);
+      if (d > R || Math.hypot(a[i] - rest[i], a[i + 2] - rest[i + 2]) > 0.6) continue;
+      const k = (1 - d / R) ** 1.5 * amount * 0.46;
+      const w = 0.05 * amount * (1 - d / R);
+      a[i] += n.x * k + Math.sin(rest[i + 1] * 15 + rest[i + 2] * 9) * w;
+      a[i + 1] += Math.sin(rest[i] * 11 + rest[i + 2] * 13) * w * 0.7;
+      a[i + 2] += n.z * k + Math.sin(rest[i + 1] * 12 + rest[i] * 14) * w;
+    }
+    pos.needsUpdate = true;
+    if (amount > 0.55 && c.panes) c.panes.visible = false;
+  }
+
   private contact(c: Car, truck: Truck, s: number, co: number) {
     if (Math.abs(c.p.y - truck.p.y) > 2.4) return;
     _v.set(0, 0, 1).applyQuaternion(c.q);
@@ -227,7 +268,7 @@ export class Traffic {
       truck.p.x += o.nx * o.depth * share;
       truck.p.z += o.nz * o.depth * share;
       if (vn < 0) {
-        const j = (-vn * 1.25) / (1 / m1 + 1 / m2);
+        const j = (-vn * 1.07) / (1 / m1 + 1 / m2);
         truck.v.x += (o.nx * j) / m1;
         truck.v.z += (o.nz * j) / m1;
         const rx = o.cx - truck.p.x;
@@ -240,12 +281,20 @@ export class Traffic {
           }
           c.v.x -= (o.nx * j) / m2;
           c.v.z -= (o.nz * j) / m2;
-          c.v.y += Math.min(3, -vn * 0.16);
-          c.w.y += (Math.random() - 0.5) * -vn * 0.35;
-          c.w.addScaledVector(_w.set(-o.nz, 0, o.nx), -vn * 0.05);
+          // No hit is perfectly square, so the car glances off toward whichever side it is already on.
+          const tx = -o.nz, tz = o.nx;
+          const off = (c.p.x - truck.p.x) * tx + (c.p.z - truck.p.z) * tz;
+          const slip = (Math.abs(off) > 0.12 ? Math.sign(off) : c.lane > 0 ? 1 : -1) * Math.min(6, 1.2 + -vn * 0.24);
+          c.v.x += tx * slip;
+          c.v.z += tz * slip;
+          c.w.y += slip * 0.16 * (Math.abs(rx * tx + rz * tz) > 0.2 ? 1.4 : 1);
+          c.v.y += Math.min(1.1, -vn * 0.045);
+          c.w.y += (Math.random() - 0.5) * -vn * 0.16;
+          c.w.addScaledVector(_w.set(-o.nz, 0, o.nx), -vn * 0.012);
           if (c.hitT < 0) {
             c.hitT = 0.4;
             c.passed = true;
+            this.crumple(c, o.cx + o.nx * r, o.cz + o.nz * r, -o.nx, -o.nz, clamp(-vn / 13, 0.15, 1.2));
             this.onHit(c, -vn * share * 1.2);
           }
         }

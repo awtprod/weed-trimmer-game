@@ -156,6 +156,8 @@ export interface Structure {
   colliders: Collider[];
   alive: number;
   touched: boolean;
+  /** Built the first time something heavy gets near. */
+  panels?: import('./panels').Panel[];
   /** Hook run once when the storm or the truck takes it apart. */
   onBreak?: () => void;
 }

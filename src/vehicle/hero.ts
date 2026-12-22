@@ -317,8 +317,8 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`);
         // Depth follows the undamaged shape, so neighbouring sheets crumple together.
         const dx = rest[i] - c.x, dy = (rest[i + 1] - 0.15) * 0.7, dz = rest[i + 2] - c.z;
         const d = Math.hypot(dx, dy, dz);
-        if (d > R || Math.hypot(a[i] - rest[i], a[i + 2] - rest[i + 2]) > 0.26) continue;
-        const k = (1 - d / R) ** 2 * amount * 0.2;
+        if (d > R || Math.hypot(a[i] - rest[i], a[i + 2] - rest[i + 2]) > 0.4) continue;
+        const k = (1 - d / R) ** 2 * amount * 0.26;
         const w = 0.028 * amount * (1 - d / R);
         const cx = Math.sin(rest[i + 1] * 17 + rest[i + 2] * 11) * w, cz = Math.sin(rest[i + 1] * 13 + rest[i] * 15) * w;
         a[i] += n.x * k + cx;
