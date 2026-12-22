@@ -979,6 +979,8 @@ export class Game {
       const every = gap < 60 ? 2.6 : gap < 110 ? 4.2 : gap < 200 ? 7 : 13;
       if (vl < 3) this.voice.say('backup', gap < 60 ? 3 : 2, every);
       if (gap > 300 && this.t > 20 && m.kind !== 'finale') this.voice.say('safe', 1, 22);
+      // He never really stops talking. Anything more urgent cuts him off.
+      if (this.t > 6) this.voice.say('ramble', 1, gap < 200 ? 6 : 9);
       if (m.mood === 'night') this.voice.say(U.uFlash.value > 0.5 ? 'night_02' : 'night_01', 1, 26);
       if (m.kind === 'trailer') this.voice.say('trailer_02', 1, 34);
       if (this.wx.hailAmount > 0.2) this.voice.say('haz_hail', 1, 45);
@@ -1172,7 +1174,7 @@ export class Game {
       fov = 52;
     } else if (this.mode === 'cab') {
       this.hero.root.updateMatrixWorld(true);
-      cam.position.set(0.44, 1.0 + n(17, 1) * 0.004 * (1 + tr.speed * 0.1), 0.1).applyMatrix4(this.hero.root.matrixWorld);
+      cam.position.set(0.44, 0.97 + n(17, 1) * 0.004 * (1 + tr.speed * 0.1), 0.34).applyMatrix4(this.hero.root.matrixWorld);
       const yaw = this.input.glance ? Math.PI * 0.97 : -this.input.lookX * 0.9;
       this.camYaw = damp(this.camYaw, yaw, 12, dt);
       const d = _v.set(Math.sin(this.camYaw), 0.05 - this.input.lookY * 0.35, Math.cos(this.camYaw)).transformDirection(this.hero.root.matrixWorld);
@@ -1258,6 +1260,7 @@ export class Game {
     this.hero.driver.lookYaw = this.input.glance ? 1.3 : this.steerIn * 0.4;
     this.hero.driver.panic = panic * 0.4;
     this.hero.update(dt, this.time, night, tr.long < -0.3 || this.input.back > 0, this.input.brake > 0);
+    this.hero.driver.root.visible = !(this.mode === 'cab' && this.phase === 'play');
     this.hero.weed.update(dt, this.time);
     this.hero.driver.update(dt, this.time);
     this.face.weed.lookYaw = Math.sin(this.time * 0.9) * 0.3 - (this.hud.turn ? 0.7 : 0);

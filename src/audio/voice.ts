@@ -48,7 +48,7 @@ export class Voice {
   /** Fetches the common yells up front so the first one is not late. */
   preload() {
     if (!this.s.ctx) return;
-    for (const id of this.known) if (/^(backup|close|left|right|haz|hit|near|drop|lose)/.test(id)) void this.load(id);
+    for (const id of this.known) if (/^(backup|close|left|right|haz|hit|near|drop|lose|ramble)/.test(id)) void this.load(id);
   }
 
   /** Says a random line from a group. Higher priority interrupts. Returns false if it stayed quiet. */

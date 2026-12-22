@@ -15,10 +15,10 @@ export interface HitInfo { speed: number; x: number; y: number; z: number; nx: n
 const HX = 1.18;
 const HZ = 2.75;
 const WHEELS = [
-  [-0.98, 1.72], [0.98, 1.72], [-0.98, -1.62], [0.98, -1.62],
+  [-0.994, 1.65], [0.994, 1.65], [-0.994, -1.69], [0.994, -1.69],
 ] as const;
-const RADIUS = 0.47;
-const REST = 0.42;
+const RADIUS = 0.556;
+const REST = 0.47;
 
 const _a = new THREE.Vector3();
 const _b = new THREE.Vector3();
@@ -53,7 +53,7 @@ export class Truck {
   constructor(private world: World) {}
 
   reset(x: number, z: number, heading: number) {
-    this.p.set(x, this.world.land.ground(x, z) + 0.95, z);
+    this.p.set(x, this.world.land.ground(x, z) + 1.06, z);
     this.v.set(0, 0, 0);
     this.w.set(0, 0, 0);
     this.q.setFromAxisAngle(_a.set(0, 1, 0), heading);

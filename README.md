@@ -1,6 +1,6 @@
 # Back up!
 
-A browser game about reversing away from tornadoes while storm chaser Weed Trimmer screams "back up!" at you. three.js, TypeScript, Vite. No game assets are downloaded: the county, vehicles, people, storm, music and effects are all generated in code. Only the voice lines are files.
+A browser game about reversing away from tornadoes while storm chaser Weed Trimmer screams "back up!" at you. three.js, TypeScript, Vite. The county, storm, damage, music and effects are generated in code. Vehicles, people and cows are models in `public/models/`; voice lines are files in `public/audio/vo/`.
 
 Play: https://example.com/ (tailnet only)
 
@@ -23,6 +23,8 @@ Needs WebGL 2. If it runs slowly it lowers its own resolution; Settings has four
 | `src/world/` | Terrain, roads, buildings, crops, trees, wires, and how they break |
 | `src/vehicle/` | Truck physics and model, traffic, trailer |
 | `src/audio/` | Engine and storm sound, music, voice director |
+| `tools/art/` | Blender scripts that build every file in `public/models/` |
+| `src/ui/credits.ts` | Model authors and licences. Must stay reachable by players (CC BY 4.0) |
 | `tools/voice/` | The script (`lines.json`) and the generator for the voice files |
 
 To rename the chaser, change `Weed` in `src/ui/menu.ts`, `src/game/missions.ts` and `tools/voice/lines.json`, then regenerate the lines that say it.

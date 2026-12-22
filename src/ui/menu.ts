@@ -1,3 +1,4 @@
+import { creditsHtml } from './credits';
 import type { Save, Upgrade } from '../core/save';
 import { store } from '../core/save';
 import type { Result } from '../game/game';
@@ -192,19 +193,22 @@ export class Menu {
     });
   }
 
-  settings(back: () => void, inGame = false) {
+  credits(back: () => void) {
+    this.show('credits', `<div class="screen shop"><div class="top"><h2>Credits</h2><button class="plain" data-do="back" data-first>Back to settings</button></div>${creditsHtml()}</div>`, back, { back });
+  }
+
+  settings(back: () => void, inGame = false, was = this.h.save.quality) {
     const s = this.h.save;
-    const was = s.quality;
     const done = () => {
       store(s);
       if (s.quality !== was) this.h.reload();
       else back();
     };
     const vol = (k: keyof Save['vol'], n: string) => `<label for="v-${k}">${n}</label><input id="v-${k}" type="range" min="0" max="1" step="0.05" value="${s.vol[k]}" data-vol="${k}">`;
-    this.show('settings', `<div class="screen shop"><div class="top"><h2>Settings and controls</h2><button class="plain" data-do="back" data-first>${inGame ? 'Back to pause' : 'Back to title'}</button></div><div class="cols"><div class="sign"><h3>Controls</h3>${CHUNK}<p style="margin-top:16px">Controller: left trigger backs up, right trigger brakes, A screams.</p></div>
+    this.show('settings', `<div class="screen shop"><div class="top"><h2>Settings and controls</h2>${inGame ? '' : '<button class="plain" data-do="credits" style="margin-left:auto">Credits</button>'}<button class="plain" data-do="back" data-first>${inGame ? 'Back to pause' : 'Back to title'}</button></div><div class="cols"><div class="sign"><h3>Controls</h3>${CHUNK}<p style="margin-top:16px">Controller: left trigger backs up, right trigger brakes, A screams.</p></div>
 <div class="sign"><h3>Sound</h3><div class="set">${vol('master', 'Everything')}${vol('voice', 'Weed and radio')}${vol('sfx', 'Storm and truck')}${vol('music', 'Music')}</div><h3 style="margin-top:22px">Picture</h3><div class="set">
 ${inGame ? '' : `<label for="q">Graphics</label><select id="q">${['low', 'medium', 'high', 'ultra'].map((q) => `<option value="${q}"${q === s.quality ? ' selected' : ''}>${q[0].toUpperCase() + q.slice(1)}</option>`).join('')}</select>`}
-<label for="shk">Camera shake</label><input id="shk" type="checkbox"${s.shake ? ' checked' : ''}><label for="sbs">Road view steers by screen</label><input id="sbs" type="checkbox"${s.steerByScreen ? ' checked' : ''}></div>${inGame ? '' : '<p style="margin-top:14px;font-size:16px">Changing graphics reloads the game. Progress is saved.</p>'}</div></div></div>`, done, { back: done });
+<label for="shk">Camera shake</label><input id="shk" type="checkbox"${s.shake ? ' checked' : ''}><label for="sbs">Road view steers by screen</label><input id="sbs" type="checkbox"${s.steerByScreen ? ' checked' : ''}></div>${inGame ? '' : '<p style="margin-top:14px;font-size:16px">Changing graphics reloads the game. Progress is saved.</p>'}</div></div></div>`, done, { back: done, credits: () => (store(s), this.credits(() => this.settings(back, false, was))) });
     for (const e of this.root.querySelectorAll<HTMLInputElement>('[data-vol]')) {
       e.addEventListener('input', () => {
         s.vol[e.dataset.vol as keyof Save['vol']] = Number(e.value);

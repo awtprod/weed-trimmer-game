@@ -1,130 +1,131 @@
 import * as THREE from 'three';
+import { AssetName, part } from '../core/assets';
+import { U } from '../storm/shared';
 import { Mesher } from './mesher';
 
 export type CarKind = 'sedan' | 'pickup' | 'suv' | 'tour' | 'police' | 'news' | 'tractor' | 'semi';
-export interface CarModel { geo: THREE.BufferGeometry; len: number; wid: number; mass: number; wheels: [number, number, number, number][] }
-
-const GLASS = '#10181b';
-const DARK = '#1a1b1b';
-type V = [number, number, number];
-
-/** Tapered shell from stations along the body: z, half width, bottom, top, top half width. */
-function shell(m: Mesher, st: [number, number, number, number, number][], color: THREE.ColorRepresentation) {
-  for (let i = 0; i < st.length - 1; i++) {
-    const [z0, w0, b0, t0, u0] = st[i];
-    const [z1, w1, b1, t1, u1] = st[i + 1];
-    m.hexa(
-      [[-w0, b0, z0], [w0, b0, z0], [w1, b1, z1], [-w1, b1, z1]] as [V, V, V, V],
-      [[-u0, t0, z0], [u0, t0, z0], [u1, t1, z1], [-u1, t1, z1]] as [V, V, V, V], color, 1);
-  }
+export interface CarModel {
+  body: THREE.BufferGeometry; glass: THREE.BufferGeometry | null; wheel: THREE.BufferGeometry; extra: THREE.BufferGeometry | null;
+  mat: THREE.MeshStandardMaterial; len: number; wid: number; mass: number; r: number;
+  /** x, y, z of each hub. */
+  wheels: [number, number, number][];
 }
+
+const DARK = '#1a1b1b';
 /** Lamp colours above 1 are picked up as emissive in the shader. */
-const HEAD = new THREE.Color(3.2, 3.0, 2.4);
-const TAIL = new THREE.Color(2.6, 0.12, 0.08);
 const AMBER = new THREE.Color(3.0, 1.3, 0.1);
 const BLUE = new THREE.Color(0.2, 0.5, 3.6);
 const RED = new THREE.Color(3.6, 0.2, 0.15);
+const TAIL = new THREE.Color(2.6, 0.12, 0.08);
 
-function common(m: Mesher, L: number, W: number, wy: number, r: number, zs: number[]) {
-  const wheels: [number, number, number, number][] = [];
-  for (const z of zs)
+const FILES: Record<CarKind, AssetName[]> = {
+  sedan: ['sedan', 'sedan2', 'wagon'], pickup: ['pickup', 'pickup2'], suv: ['suv'], tour: ['van'], police: ['police'], news: ['van'], tractor: ['tractor'], semi: ['semi'],
+};
+const MASS: Record<CarKind, number> = { sedan: 1600, pickup: 2000, suv: 2200, tour: 2900, police: 1750, news: 3000, tractor: 4200, semi: 14000 };
+type Raw = { body: THREE.BufferGeometry; glass: THREE.BufferGeometry | null; wheel: THREE.BufferGeometry; map: THREE.MeshStandardMaterial; wheels: [number, number, number, number][]; len: number; wid: number; hgt: number };
+const raws = new Map<AssetName, Raw>();
+function raw(name: AssetName): Raw {
+  let r = raws.get(name);
+  if (!r) {
+    const b = part(name, 'body')!;
+    const w = part(name, 'wheel')!;
+    const hubs = JSON.parse(b.data.wheels) as Raw['wheels'];
+    r = { body: b.geo, glass: part(name, 'glass')?.geo ?? null, wheel: w.geo, map: b.mat, wheels: hubs, len: b.data.len, wid: b.data.wid, hgt: b.data.hgt };
+    raws.set(name, r);
+  }
+  return r;
+}
+
+/** Painted bodywork: vertex red takes the paint, green glows as head lamps, blue as tail lamps. Road dirt climbs from the sills. */
+function carPaint(src: THREE.MeshStandardMaterial, paint: string, night: { value: number }) {
+  const m = new THREE.MeshPhysicalMaterial({ map: src.map, roughnessMap: src.roughnessMap, metalnessMap: src.metalnessMap, roughness: 1, metalness: 1, vertexColors: true, clearcoat: 0.45, clearcoatRoughness: 0.42, envMapIntensity: 1.5 });
+  const u = { uPaint: { value: new THREE.Color(paint) }, uDirtK: { value: 0.25 + ((paint.charCodeAt(2) * 7) % 10) * 0.05 } };
+  m.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, u, { uNightLights: night, uNoise3: U.uNoise3 });
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vL;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvL = position;');
+    s.fragmentShader = s.fragmentShader
+      .replace('#include <common>', '#include <common>\nprecision highp sampler3D; uniform sampler3D uNoise3; uniform vec3 uPaint; uniform float uDirtK; uniform float uNightLights; varying vec3 vL; float gD;')
+      .replace('#include <color_fragment>', `
+diffuseColor.rgb *= mix(vec3(1.0), uPaint, step(0.5, vColor.r));
+float tail = step(0.5, vColor.b);
+// Lamps on the nose are turn signals, never brake lights.
+if (tail > 0.5 && vL.z > 0.0) { diffuseColor.rgb = vec3(0.55, 0.23, 0.05) * (0.35 + dot(diffuseColor.rgb, vec3(0.8))); tail = 0.0; }
+float dn = texture(uNoise3, vL * 0.7).r * 0.6 + texture(uNoise3, vL * 3.1).r * 0.4;
+gD = clamp(smoothstep(0.95, 0.15, vL.y + (dn - 0.5) * 0.9) * uDirtK * 1.4, 0.0, 0.85);
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.20, 0.13, 0.085) * (0.6 + dn * 0.7), gD);`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(max(roughnessFactor, 0.34), 0.95, gD);')
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor *= 1.0 - gD;')
+      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.clearcoat *= 1.0 - gD;')
+      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += vec3(1.0, 0.92, 0.75) * step(0.5, vColor.g) * (0.25 + 2.6 * uNightLights) + vec3(1.0, 0.06, 0.03) * tail * (0.12 + 1.5 * uNightLights);');
+  };
+  m.customProgramCacheKey = () => 'carpaint';
+  return m;
+}
+
+const seen = new Map<CarKind, number>();
+export function buildCar(kind: CarKind, paint: string, night: { value: number }): CarModel {
+  const n = seen.get(kind) ?? 0;
+  seen.set(kind, n + 1);
+  const r = raw(FILES[kind][n % FILES[kind].length]);
+  const c = kind === 'news' ? '#e4e3de' : paint;
+  const mat = carPaint(r.map, c, night);
+  let { body, glass } = r;
+  let len = r.len, wid = Math.min(r.wid, 1.05);
+  let wheels = r.wheels.map(([x, y, z]) => [x, y, z] as [number, number, number]);
+  let rad = r.wheels[0][3];
+  const H = r.hgt;
+  let e: Mesher | null = null;
+  if (kind === 'police') {
+    e = new Mesher();
+    for (const s of [-1, 1]) e.box(s * 0.3, H - 0.07, -0.13, 0.42, 0.05, 0.2, s > 0 ? RED : BLUE);
+  } else if (kind === 'suv') {
+    // Chaser kit: roof box, beacon bar, hail mesh, aerials.
+    e = new Mesher().box(0, H + 0.09, -0.75, 1.0, 0.16, 0.9, '#22262a').box(0, H + 0.05, 0.05, 0.9, 0.05, 0.08, DARK);
+    for (const s of [-1, 1]) e.cyl(s * 0.36, H + 0.1, 0.05, 0.05, 0.08, AMBER).cyl(s * 0.55, H + 0.45, -1.6, 0.008, 1.0, '#111').beam([s * 0.5, H, 0.3], [s * 0.5, H + 0.02, -1.6], 0.03, 0.03, DARK);
+    e.cyl(0.2, H + 0.3, -1.45, 0.012, 0.5, '#c9cbc5').ball(0.2, H + 0.56, -1.45, 0.05, 0.03, 0.05, '#e8e6dc', 10);
+  } else if (kind === 'tour') {
+    e = new Mesher().box(0, H + 0.1, -0.3, 1.1, 0.18, 1.5, '#3a3d3b').box(0.1, H + 0.26, -0.1, 0.5, 0.16, 0.7, '#7d4326').box(-0.25, H + 0.24, -0.7, 0.4, 0.12, 0.5, '#2f4b5e');
+  } else if (kind === 'news') {
+    e = new Mesher().cyl(0, H + 0.7, -1.4, 0.04, 1.5, '#b9bbb6').box(0, H + 0.05, -1.4, 0.5, 0.1, 0.5, DARK);
+    e.lathe([[0.02, 0], [0.25, 0.03], [0.42, 0.11], [0.5, 0.2]], '#eceae2', new THREE.Matrix4().makeRotationX(1.1).setPosition(0, H + 1.4, -1.35), 24);
+    for (const s of [-1, 1]) e.box(s * (r.wid * 0.77), 0.98, -0.75, 0.012, 0.16, 3.0, '#9c2118');
+  } else if (kind === 'semi') {
+    // Our cab pulls a ribbed cattle trailer.
+    const dz = 4.05;
+    const shift = (g: THREE.BufferGeometry | null) => (g ? g.clone().translate(0, 0, dz) : null);
+    body = shift(r.body)!;
+    glass = shift(r.glass);
+    const st = r.wheels.filter((w) => w[2] > 1).map((w) => w[2])[0];
+    const back = [...new Set(r.wheels.filter((w) => w[2] < 0).map((w) => w[2].toFixed(1)))].map(Number);
+    wheels = [];
+    for (const z of [st, ...back]) for (const s of [-1, 1]) wheels.push([s * (z === st ? 0.95 : 0.91), 0.526, z + dz]);
+    for (const z of [-5.4, -6.55]) for (const s of [-1, 1]) wheels.push([s * 0.98, 0.526, z]);
+    e = new Mesher().box(0, 1.13, -2.2, 1.0, 0.22, 11.2, '#2c2e2e').box(0, 1.3, -2.25, 2.44, 0.12, 11.3, '#8f9491').box(0, 3.72, -2.25, 2.5, 0.1, 11.3, '#c3c7c4');
     for (const s of [-1, 1]) {
-      wheels.push([s * (W - 0.12), wy, z, r]);
-      m.cyl(s * (W - 0.02), wy + 0.03, z, r + 0.09, 0.06, '#0c0d0d', [0, 0, Math.PI / 2], r + 0.09, 20);
+      for (let i = 0; i < 6; i++) e.box(s * 1.21, 1.52 + i * 0.4, -2.25, 0.05, 0.27, 11.2, '#b4b9b6');
+      for (let i = 0; i < 15; i++) e.box(s * 1.24, 2.5, 3.3 - i * 0.79, 0.05, 2.4, 0.07, '#d3d6d2');
+      for (let i = 0; i < 6; i++) e.box(s * 1.26, 1.3, 3 - i * 2.05, 0.02, 0.06, 0.12, AMBER);
+      e.box(s * 1.0, 1.12, -7.9, 0.3, 0.12, 0.05, TAIL).box(s * 1.0, 0.75, -7.1, 0.5, 0.6, 0.02, '#111').box(s * 0.95, 0.75, 1.0, 0.1, 0.8, 0.14, '#3a3c3b');
     }
-  for (const s of [-1, 1]) {
-    m.box(s * (W - 0.24), 0.68, L / 2 - 0.02, 0.34, 0.15, 0.06, HEAD);
-    m.box(s * (W - 0.18), 0.76, -L / 2 + 0.02, 0.26, 0.16, 0.06, TAIL);
-    m.box(s * (W + 0.1), 1.02, L * 0.17, 0.18, 0.13, 0.1, DARK);
+    e.box(0, 2.5, 3.38, 2.4, 2.45, 0.06, '#aeb3b0').box(0, 2.5, -7.88, 2.4, 2.45, 0.06, '#9ea3a0').box(0, 2.5, -7.92, 0.06, 2.3, 0.04, '#6d716f').box(0, 1.55, -2.25, 2.3, 0.1, 11.1, '#3b2f22').box(0, 0.62, -7.8, 2.2, 0.12, 0.12, '#444746');
+    len = 15.6;
+    wid = 1.27;
+  } else if (kind === 'tractor') {
+    e = new Mesher().cyl(0.4, H + 0.05, -0.8, 0.06, 0.12, AMBER);
+    rad = r.wheels.reduce((q, w) => Math.max(q, w[3]), 0);
+    wid = 1.2;
   }
-  m.box(0, 0.42, L / 2, W * 1.9, 0.2, 0.12, DARK).box(0, 0.42, -L / 2, W * 1.9, 0.2, 0.12, DARK);
-  m.box(0, 0.64, L / 2 + 0.01, 0.8, 0.13, 0.04, DARK).box(0, 0.55, -L / 2 - 0.05, 0.4, 0.14, 0.02, '#e8e6da');
-  return wheels;
+  return { body, glass, wheel: r.wheel, extra: e?.build() ?? null, mat, len, wid, mass: MASS[kind], r: rad, wheels };
 }
 
-export function buildCar(kind: CarKind, paint: string): CarModel {
-  const m = new Mesher(1);
-  const c = kind === 'police' ? '#1d2124' : kind === 'news' ? '#e9e7e0' : kind === 'tractor' ? '#2f7a35' : paint;
-  if (kind === 'sedan' || kind === 'police') {
-    const L = 4.7, W = 0.9;
-    shell(m, [[-2.33, 0.8, 0.38, 0.92, 0.76], [-1.9, 0.89, 0.3, 0.98, 0.83], [-0.6, 0.91, 0.26, 0.94, 0.86], [0.75, 0.91, 0.26, 0.92, 0.85], [1.75, 0.88, 0.3, 0.8, 0.8], [2.33, 0.78, 0.38, 0.66, 0.7]], c);
-    shell(m, [[-1.72, 0.8, 0.95, 0.97, 0.8], [-0.95, 0.79, 0.93, 1.4, 0.6], [0.12, 0.79, 0.92, 1.42, 0.6], [1.0, 0.8, 0.9, 0.93, 0.78]], GLASS);
-    shell(m, [[-1.0, 0.61, 1.38, 1.45, 0.54], [0.16, 0.61, 1.4, 1.46, 0.54]], kind === 'police' ? '#e9e9e6' : c);
-    for (const s of [-1, 1]) m.beam([s * 0.8, 0.93, -0.42], [s * 0.6, 1.41, -0.42], 0.08, 0.07, c).box(s * 0.9, 0.72, -0.2, 0.03, 0.03, 0.16, DARK);
-    if (kind === 'police') {
-      m.box(0, 1.52, -0.3, 0.5, 0.11, 0.26, BLUE).box(-0.38, 1.52, -0.3, 0.3, 0.11, 0.26, RED).box(0.38, 1.52, -0.3, 0.3, 0.11, 0.26, RED);
-      for (const s of [-1, 1]) m.box(s * 0.905, 0.62, -0.05, 0.02, 0.44, 1.7, '#e9e9e6');
-    }
-    const wheels = common(m, L, W, 0.33, 0.33, [1.42, -1.42]);
-    return { geo: m.build(), len: L, wid: W, mass: 1600, wheels };
-  }
-  if (kind === 'pickup') {
-    const L = 5.7, W = 1.0;
-    shell(m, [[-2.83, 0.98, 0.5, 0.72, 0.98], [-0.62, 0.98, 0.46, 0.72, 0.98]], c);
-    for (const s of [-1, 1]) m.box(s * 0.93, 0.95, -1.72, 0.12, 0.5, 2.2, c);
-    m.box(0, 0.95, -2.8, 1.96, 0.5, 0.08, c);
-    shell(m, [[-0.62, 0.99, 0.42, 1.18, 0.95], [1.05, 0.99, 0.42, 1.16, 0.95], [2.35, 0.97, 0.48, 1.08, 0.92], [2.83, 0.92, 0.5, 0.98, 0.88]], c);
-    shell(m, [[-0.64, 0.92, 1.16, 1.78, 0.74], [0.5, 0.92, 1.16, 1.8, 0.74], [1.12, 0.92, 1.14, 1.18, 0.9]], GLASS);
-    shell(m, [[-0.68, 0.76, 1.76, 1.85, 0.68], [0.56, 0.76, 1.78, 1.86, 0.68]], c);
-    for (const s of [-1, 1]) m.beam([s * 0.93, 1.16, -0.02], [s * 0.75, 1.78, -0.02], 0.09, 0.08, c);
-    m.box(0.3, 0.95, -1.6, 0.7, 0.36, 0.6, '#77603c').cyl(-0.4, 0.95, -2.1, 0.22, 0.42, '#30566b');
-    const wheels = common(m, L, W, 0.42, 0.42, [1.85, -1.75]);
-    return { geo: m.build(), len: L, wid: W, mass: 2400, wheels };
-  }
-  if (kind === 'suv') {
-    const L = 4.9, W = 0.97;
-    shell(m, [[-2.42, 0.93, 0.42, 1.08, 0.9], [1.0, 0.96, 0.38, 1.06, 0.92], [2.1, 0.93, 0.44, 0.96, 0.88], [2.42, 0.86, 0.48, 0.84, 0.82]], c);
-    shell(m, [[-2.38, 0.89, 1.06, 1.12, 0.88], [-2.0, 0.89, 1.06, 1.68, 0.72], [0.36, 0.89, 1.05, 1.7, 0.72], [1.1, 0.89, 1.03, 1.06, 0.87]], GLASS);
-    shell(m, [[-2.05, 0.74, 1.66, 1.76, 0.66], [0.4, 0.74, 1.68, 1.77, 0.66]], c);
-    for (const s of [-1, 1]) for (const z of [-0.2, -1.2]) m.beam([s * 0.9, 1.05, z], [s * 0.73, 1.68, z], 0.09, 0.08, c);
-    // Chaser gear: light bar, antennas, hail guard
-    m.box(0, 1.84, 0.2, 1.0, 0.08, 0.1, AMBER).cyl(0.5, 2.2, -1.7, 0.01, 0.9, '#111').cyl(-0.5, 2.1, -1.7, 0.01, 0.7, '#111').box(0, 1.86, -0.9, 1.2, 0.12, 0.9, DARK);
-    const wheels = common(m, L, W, 0.39, 0.39, [1.52, -1.52]);
-    return { geo: m.build(), len: L, wid: W, mass: 2200, wheels };
-  }
-  if (kind === 'tour' || kind === 'news') {
-    const L = 5.9, W = 1.02;
-    shell(m, [[-2.93, 1.0, 0.42, 2.2, 0.93], [1.5, 1.02, 0.4, 2.24, 0.93], [2.1, 1.02, 0.42, 1.3, 0.98], [2.93, 0.94, 0.46, 1.02, 0.9]], c);
-    for (const s of [-1, 1]) for (let i = 0; i < 4; i++) m.box(s * 0.985, 1.6, 0.95 - i * 1.0, 0.05, 0.56, 0.82, GLASS);
-    m.quad([-0.93, 1.34, 2.09], [0.93, 1.34, 2.09], [0.88, 2.14, 1.56], [-0.88, 2.14, 1.56], GLASS).box(0, 1.6, -2.95, 1.5, 0.6, 0.04, GLASS);
-    for (const s of [-1, 1]) m.box(s * 1.02, 1.05, -0.6, 0.03, 0.2, 4.4, kind === 'news' ? '#b3261c' : '#efe6cf');
-    if (kind === 'news') m.cyl(0, 3.0, -1.6, 0.05, 1.6, '#bbb').ball(0, 3.8, -1.45, 0.5, 0.5, 0.16, '#f2f2ee', 14);
-    else m.box(0, 2.34, -0.6, 1.5, 0.22, 2.6, '#3a3d3b').box(0.2, 2.5, -0.4, 0.6, 0.16, 0.8, '#b7522e');
-    const wheels = common(m, L, W, 0.38, 0.38, [1.95, -1.85]);
-    return { geo: m.build(), len: L, wid: W, mass: 3000, wheels };
-  }
-  if (kind === 'tractor') {
-    shell(m, [[0.0, 0.34, 0.8, 1.5, 0.32], [1.75, 0.34, 0.8, 1.42, 0.3]], c);
-    m.box(0, 1.1, 1.8, 0.62, 0.55, 0.06, '#f0c21c').box(0, 0.8, 0, 0.6, 0.4, 3.2, DARK).box(0, 1.15, -0.8, 0.6, 0.15, 0.55, '#f0c21c').box(0, 1.45, -1.05, 0.6, 0.5, 0.1, '#f0c21c');
-    for (const x of [-0.75, 0.75]) for (const z of [-0.15, -1.35]) m.beam([x, 0.9, z], [x * 0.9, 2.5, z], 0.07, 0.07, DARK);
-    m.box(0, 2.55, -0.75, 1.65, 0.1, 1.6, '#f0c21c').cyl(0.25, 1.9, 1.2, 0.045, 0.9, '#333').box(0, 2.68, -1.2, 0.2, 0.14, 0.12, AMBER);
-    for (const s of [-1, 1]) m.box(s * 0.98, 1.62, -0.85, 0.5, 0.08, 1.5, c).box(s * 0.25, 1.32, 1.86, 0.16, 0.12, 0.05, HEAD).box(s * 0.7, 1.5, -1.62, 0.16, 0.12, 0.05, TAIL);
-    return { geo: m.build(), len: 3.8, wid: 1.15, mass: 4200, wheels: [[-0.72, 0.45, 1.45, 0.45], [0.72, 0.45, 1.45, 0.45], [-0.98, 0.84, -0.85, 0.84], [0.98, 0.84, -0.85, 0.84]] };
-  }
-  // Semi with a cattle trailer.
-  const L = 15.5;
-  shell(m, [[4.4, 1.2, 0.7, 3.1, 1.12], [6.0, 1.2, 0.7, 3.05, 1.12]], c);
-  shell(m, [[6.0, 1.15, 0.7, 1.95, 1.0], [7.7, 1.02, 0.7, 1.75, 0.9]], c);
-  m.quad([-1.08, 2.05, 6.03], [1.08, 2.05, 6.03], [1.02, 2.85, 6.0], [-1.02, 2.85, 6.0], GLASS);
-  m.box(0, 0.95, -1.4, 1.1, 0.24, 12.4, DARK).box(0, 2.35, -2.1, 2.5, 2.6, 11.2, '#c6cac7');
-  for (const s of [-1, 1]) {
-    for (let r = 0; r < 4; r++) m.box(s * 1.26, 1.45 + r * 0.6, -2.1, 0.02, 0.22, 10.8, '#3b3f3e');
-    m.cyl(s * 1.12, 2.6, 4.25, 0.09, 2.6, '#d9d9d2').box(s * 0.86, 1.05, 7.72, 0.3, 0.24, 0.08, HEAD).box(s * 1.0, 1.1, -7.72, 0.3, 0.2, 0.06, TAIL);
-    for (let i = 0; i < 5; i++) m.box(s * 1.27, 1.0, 3 - i * 2.4, 0.03, 0.08, 0.14, AMBER);
-  }
-  m.box(0, 1.2, 7.78, 1.3, 0.8, 0.08, '#9ea29f');
-  const wheels: [number, number, number, number][] = [];
-  for (const z of [6.9, 4.7, 3.6, -5.6, -6.7]) for (const s of [-1, 1]) wheels.push([s * 1.05, 0.5, z, 0.5]);
-  return { geo: m.build(), len: L, wid: 1.27, mass: 14000, wheels };
-}
-
+/** For bolted-on gear: plain vertex colours, with over-bright ones glowing. */
 export function carMaterial(night: { value: number }) {
-  const m = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.34, metalness: 0.25 });
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.3 });
   m.onBeforeCompile = (s) => {
     s.uniforms.uNightLights = night;
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform float uNightLights;')
-      .replace('#include <emissivemap_fragment>', 'if (max(vColor.r, max(vColor.g, vColor.b)) > 1.5) { diffuseColor.rgb = vec3(0.0); totalEmissiveRadiance += vColor.rgb * (0.35 + 0.9 * uNightLights); }');
+      .replace('#include <emissivemap_fragment>', 'if (max(vColor.r, max(vColor.g, vColor.b)) > 1.5) { diffuseColor.rgb = vec3(0.0); totalEmissiveRadiance += vColor.rgb * (0.13 + 1.1 * uNightLights); }');
   };
   return m;
 }

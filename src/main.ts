@@ -2,8 +2,9 @@ import * as THREE from 'three';
 import './ui/style.css';
 import { Music, Sound } from './audio/engine';
 import { Voice } from './audio/voice';
+import { loadAssets } from './core/assets';
 import { Input } from './core/input';
-import { load, Quality, store } from './core/save';
+import { firstVisit, load, Quality, store } from './core/save';
 import { FaceCam } from './game/facecam';
 import { ALL } from './game/missions';
 import { Game, Phase } from './game/game';
@@ -33,7 +34,6 @@ const boot = async (msg: string, k: number) => {
 
 async function main() {
   const save = load();
-  const tier = TIERS[save.quality];
   const canvas = $('view') as HTMLCanvasElement;
   await boot('Checking the radar', 0.08);
   let r: THREE.WebGLRenderer;
@@ -43,6 +43,15 @@ async function main() {
     $('boot-msg').textContent = 'This browser has no WebGL 2, which the game needs. Turn on hardware acceleration or try another browser.';
     return;
   }
+  if (firstVisit()) {
+    // Guess once from the graphics chip. Settings can change it, and the choice is saved from then on.
+    const gl = r.getContext();
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const gpu = String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+    if (matchMedia('(pointer: coarse)').matches || /swiftshader|llvmpipe|basic render|mali|adreno|powervr|intel(?!.*arc)/i.test(gpu)) save.quality = 'low';
+    else if (/radeon\(?(tm)?\)? (graphics|vega)|apple m1\b(?! (pro|max|ultra))/i.test(gpu)) save.quality = 'medium';
+  }
+  const tier = TIERS[save.quality];
   canvas.addEventListener('webglcontextlost', (e) => {
     e.preventDefault();
     $('boot-msg').textContent = 'The graphics driver dropped out. Reload the page to carry on. Progress is saved.';
@@ -56,9 +65,16 @@ async function main() {
   // Road signs and decals are painted with this face, so it has to be ready first.
   await Promise.all(['500', '700', '800', '900'].map((w) => document.fonts.load(`${w} 40px "Overpass Variable"`))).catch(() => undefined);
   buildNoise3();
-  await boot('Building Mulch County', 0.25);
+  await boot('Loading the truck', 0.1);
+  try {
+    await loadAssets((k) => ($('boot-bar').style.width = `${10 + k * 40}%`));
+  } catch {
+    $('boot-msg').textContent = 'The truck did not finish downloading. Check your connection and reload the page.';
+    return;
+  }
+  await boot('Building Mulch County', 0.55);
   const world = new World(r, tier.grass);
-  await boot('Starting the truck', 0.7);
+  await boot('Starting the truck', 0.75);
   const light = new Lighting(world.scene, tier.shadow);
   const wx = new Weather(world, tier.fx);
   const input = new Input(canvas);
@@ -179,7 +195,7 @@ async function main() {
 
   game.title();
   layout();
-  await boot('Warming up his voice', 0.85);
+  await boot('Warming up his voice', 0.9);
 
   let frame = 0;
   const dir = new THREE.Vector3();

@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { clamp, damp, Rng, sat } from '../core/math';
 import { U } from '../storm/shared';
+import { Extras } from '../chars/extras';
+import { FOLK, part } from '../core/assets';
 import { buildCar, CarKind, carMaterial, CarModel } from '../vehicle/cars';
-import { Mesher } from '../vehicle/mesher';
 import type { Truck } from '../vehicle/physics';
 import { windAt } from '../world/debris';
 import { Field } from '../world/land';
@@ -42,7 +43,7 @@ function tumble(o: { p: THREE.Vector3; v: THREE.Vector3; q: THREE.Quaternion; w:
 
 export interface Car {
   group: THREE.Group;
-  wheels: THREE.Mesh[];
+  wheels: THREE.Object3D[];
   model: CarModel;
   kind: CarKind;
   on: boolean;
@@ -60,37 +61,45 @@ export interface Car {
   hitT: number;
 }
 
-const PAINT = ['#8d9396', '#b9bcb8', '#5b1f1b', '#23364a', '#3a3c3b', '#d8d5ca', '#7a6a4b', '#365143', '#a86a2c'];
+const PAINT = ['#7d8589', '#b3b6b2', '#5a1512', '#182c44', '#1d1f20', '#d2d0c6', '#6b5a3c', '#1f3b2e', '#8c3f16'];
 
 export class Traffic {
   readonly cars: Car[] = [];
   readonly group = new THREE.Group();
   onHit: (c: Car, speed: number) => void = () => {};
   onNearMiss: (c: Car) => void = () => {};
-  private mat = carMaterial(NIGHT);
-  private rubber = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
-  private wheelGeo: THREE.BufferGeometry;
+  private gear = carMaterial(NIGHT);
+  private glass = new THREE.MeshStandardMaterial({ color: '#0b1012', transparent: true, opacity: 0.72, roughness: 0.04, metalness: 0.2, envMapIntensity: 2.2, side: THREE.DoubleSide });
   private rng = new Rng(4);
 
   constructor(private world: World) {
-    const w = new Mesher().cyl(0, 0, 0, 1, 0.52, '#171716', [0, 0, Math.PI / 2], 1, 20).cyl(0, 0, 0, 0.62, 0.55, '#9a9d98', [0, 0, Math.PI / 2], 0.62, 12);
-    for (let i = 0; i < 5; i++) w.box(0, Math.cos(i * 1.257) * 0.36, Math.sin(i * 1.257) * 0.36, 0.57, 0.2, 0.2, '#3a3c3b', [i * 1.257, 0, 0]);
-    this.wheelGeo = w.build();
     const kinds: CarKind[] = ['sedan', 'pickup', 'suv', 'suv', 'tour', 'pickup', 'sedan', 'police', 'news', 'tractor', 'semi', 'suv', 'pickup', 'sedan', 'suv', 'tour', 'pickup', 'suv', 'sedan', 'police'];
     kinds.forEach((k, i) => this.cars.push(this.make(k, PAINT[i % PAINT.length])));
   }
 
   private make(kind: CarKind, paint: string): Car {
-    const model = buildCar(kind, paint);
+    const model = buildCar(kind, paint, NIGHT);
     const group = new THREE.Group();
-    const body = new THREE.Mesh(model.geo, this.mat);
-    body.castShadow = body.receiveShadow = true;
-    group.add(body);
-    const wheels = model.wheels.map(([x, y, z, r]) => {
-      const m = new THREE.Mesh(this.wheelGeo, this.rubber);
-      m.position.set(x, y, z);
-      m.scale.set(kind === 'tractor' && r > 0.6 ? 0.8 : 0.42, r, r);
-      group.add(m);
+    const add = (g: THREE.BufferGeometry | null, m: THREE.Material, shadow: boolean) => {
+      if (!g) return;
+      const q = new THREE.Mesh(g, m);
+      q.castShadow = shadow;
+      q.receiveShadow = true;
+      group.add(q);
+    };
+    add(model.body, model.mat, true);
+    add(model.extra, this.gear, true);
+    add(model.glass, this.glass, false);
+    const wheels = model.wheels.map(([x, y, z]) => {
+      // The wheel is modelled for the left side, so the right side faces the other way.
+      const side = new THREE.Group();
+      side.position.set(x, y, z);
+      side.rotation.y = x < 0 ? Math.PI : 0;
+      const m = new THREE.Mesh(model.wheel, model.mat);
+      m.castShadow = true;
+      m.userData.sign = x < 0 ? -1 : 1;
+      side.add(m);
+      group.add(side);
       return m;
     });
     group.visible = false;
@@ -143,7 +152,7 @@ export class Traffic {
     const ahead = this.world.land.ground(c.p.x + Math.sin(c.heading) * 1.6, c.p.z + Math.cos(c.heading) * 1.6);
     const behind = this.world.land.ground(c.p.x - Math.sin(c.heading) * 1.6, c.p.z - Math.cos(c.heading) * 1.6);
     c.q.multiply(_q.setFromAxisAngle(_v.set(1, 0, 0), -Math.atan2(ahead - behind, 3.2)));
-    c.spin += (c.speed * dt) / 0.4;
+    c.spin += (c.speed * dt) / c.model.r;
   }
 
   update(dt: number, truck: Truck) {
@@ -196,7 +205,7 @@ export class Traffic {
       }
       c.group.position.copy(c.p);
       c.group.quaternion.copy(c.q);
-      for (const w of c.wheels) w.rotation.x = c.spin;
+      for (const w of c.wheels) w.rotation.x = c.spin * w.userData.sign;
     }
   }
 
@@ -250,79 +259,42 @@ export class Traffic {
   }
 }
 
-/** Instanced animals and people whose legs swing in the vertex shader. */
+/** Instanced cattle whose legs swing in the vertex shader. */
 class Herd {
   readonly mesh: THREE.InstancedMesh;
   readonly anim: THREE.InstancedBufferAttribute;
-  constructor(geo: THREE.BufferGeometry, n: number, hide: boolean) {
+  constructor(n: number) {
+    const { geo, mat: src } = part('cow', 'cow')!;
+    const p = geo.getAttribute('position');
+    const limb = new Float32Array(p.count * 2);
+    // Everything below the belly line belongs to a leg, and legs swing in diagonal pairs.
+    for (let i = 0; i < p.count; i++) {
+      const y = p.getY(i), z = p.getZ(i);
+      const front = z > 0.1 && z < 0.85, back = z < -0.35 && z > -1.12;
+      if (y < 0.78 && (front || back)) limb.set([0.78, front === p.getX(i) > 0 ? 0 : Math.PI], i * 2);
+    }
+    geo.setAttribute('aLimb', new THREE.BufferAttribute(limb, 2));
     this.anim = new THREE.InstancedBufferAttribute(new Float32Array(n * 2), 2);
     geo.setAttribute('aAnim', this.anim);
-    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
+    const mat = new THREE.MeshStandardMaterial({ map: src.map, roughness: 0.82 });
     mat.onBeforeCompile = (s) => {
-      s.uniforms.uNoise3 = U.uNoise3;
       s.vertexShader = s.vertexShader
-        .replace('#include <common>', '#include <common>\nattribute vec2 aAnim; attribute vec2 aLimb; varying vec3 vL; varying float vId;')
+        .replace('#include <common>', '#include <common>\nattribute vec2 aAnim; attribute vec2 aLimb; varying float vId;')
         .replace('#include <begin_vertex>', `#include <begin_vertex>
-vL = position; vId = float(gl_InstanceID);
+vId = float(gl_InstanceID);
 if (aLimb.x > 0.0) { float a = sin(aAnim.x + aLimb.y) * aAnim.y; float d = aLimb.x - position.y; transformed.z += sin(a) * d; transformed.y += (1.0 - cos(a)) * d; }`);
+      // Some of the herd are red Holsteins.
       s.fragmentShader = s.fragmentShader
-        .replace('#include <common>', '#include <common>\nprecision highp sampler3D; uniform sampler3D uNoise3; varying vec3 vL; varying float vId;')
-        .replace('#include <color_fragment>', hide
-          ? `diffuseColor.rgb = vColor.rgb; if (vColor.r > 0.8 && vColor.b > 0.7) { float h = smoothstep(0.51, 0.54, texture(uNoise3, vL * 0.33 + vId * 0.371).r); vec3 dk = fract(vId * 0.37) > 0.6 ? vec3(0.16, 0.06, 0.03) : vec3(0.02); diffuseColor.rgb = mix(vec3(0.78, 0.75, 0.69), dk, h); }`
-          : `diffuseColor.rgb = vColor.rgb; if (vColor.r > 0.9 && vColor.g > 0.9) { float k = vId * 0.61803; diffuseColor.rgb = 0.12 + 0.5 * abs(fract(vec3(k, k + 0.33, k + 0.67)) - 0.5); }`);
+        .replace('#include <common>', '#include <common>\nvarying float vId;')
+        .replace('#include <map_fragment>', `#include <map_fragment>
+float lum = dot(diffuseColor.rgb, vec3(0.3, 0.6, 0.1));
+if (fract(vId * 0.37) > 0.62) diffuseColor.rgb = mix(vec3(0.17, 0.062, 0.028) + diffuseColor.rgb * 0.6, diffuseColor.rgb, smoothstep(0.05, 0.3, lum));`);
     };
     this.mesh = new THREE.InstancedMesh(geo, mat, n);
     this.mesh.frustumCulled = false;
-    this.mesh.castShadow = true;
+    this.mesh.castShadow = this.mesh.receiveShadow = true;
     for (let i = 0; i < n; i++) this.mesh.setMatrixAt(i, _m.makeScale(0, 0, 0));
   }
-}
-
-function limbed(parts: { g: THREE.BufferGeometry; pivot: number; phase: number }[]) {
-  const pos: number[] = [], nor: number[] = [], col: number[] = [], limb: number[] = [];
-  for (const p of parts) {
-    const n = p.g.getAttribute('position').count;
-    pos.push(...(p.g.getAttribute('position').array as Float32Array));
-    nor.push(...(p.g.getAttribute('normal').array as Float32Array));
-    col.push(...(p.g.getAttribute('color').array as Float32Array));
-    for (let i = 0; i < n; i++) limb.push(p.pivot, p.phase);
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  g.setAttribute('aLimb', new THREE.Float32BufferAttribute(limb, 2));
-  return g;
-}
-
-function cowGeo() {
-  const H = '#f4f0e6';
-  const b = new Mesher()
-    .ball(0, 1.05, -0.1, 0.36, 0.4, 0.86, H, 18).ball(0, 1.12, 0.48, 0.3, 0.36, 0.42, H, 14).ball(0, 1.02, -0.72, 0.33, 0.36, 0.34, H, 14)
-    .cyl(0, 1.32, 0.92, 0.16, 0.6, H, [0.95, 0, 0], 0.13).ball(0, 1.5, 1.2, 0.13, 0.15, 0.22, H, 12).ball(0, 1.42, 1.4, 0.1, 0.09, 0.09, '#d59a8c', 10)
-    .ball(0, 0.72, -0.55, 0.16, 0.13, 0.17, '#d59a8c', 10).cyl(0, 0.82, -1.02, 0.015, 0.6, H, [-0.15, 0, 0]).ball(0, 0.5, -1.06, 0.04, 0.09, 0.04, '#231a16', 8);
-  for (const s of [-1, 1]) b.ball(s * 0.19, 1.56, 1.1, 0.12, 0.04, 0.055, H, 8).cyl(s * 0.08, 1.68, 1.1, 0.02, 0.12, '#d8ccb0', [0, 0, -s * 0.5], 0.006).ball(s * 0.105, 1.54, 1.29, 0.025, 0.03, 0.025, '#0c0908', 8).ball(s * 0.05, 1.43, 1.475, 0.02, 0.02, 0.012, '#4a2620', 6);
-  const parts = [{ g: b.build(), pivot: 0, phase: 0 }];
-  for (const [x, z, ph] of [[-0.2, 0.52, 0], [0.2, 0.52, Math.PI], [-0.2, -0.72, Math.PI], [0.2, -0.72, 0]])
-    parts.push({ g: new Mesher().cyl(x, 0.55, z, 0.055, 0.7, H, [0, 0, 0], 0.09).cyl(x, 0.12, z, 0.065, 0.24, '#2b211b').build(), pivot: 0.9, phase: ph });
-  return limbed(parts);
-}
-
-function personGeo(filming: boolean) {
-  const skin = '#b98463';
-  const shirt = new THREE.Color(1, 1, 1);
-  const b = new Mesher().ball(0, 1.62, 0.01, 0.1, 0.13, 0.115, skin, 12).ball(0, 1.68, -0.02, 0.108, 0.1, 0.12, '#3b2a1e', 10).cyl(0, 1.47, 0, 0.05, 0.1, skin)
-    .cyl(0, 1.16, 0, 0.15, 0.52, shirt, [0, 0, 0], 0.19, 12).ball(0, 1.4, 0, 0.2, 0.07, 0.12, shirt, 10).cyl(0, 0.88, 0, 0.155, 0.12, '#2f3947', [0, 0, 0], 0.15, 12);
-  const parts: { g: THREE.BufferGeometry; pivot: number; phase: number }[] = [];
-  if (filming) {
-    for (const s of [-1, 1]) b.beam([s * 0.2, 1.4, 0], [s * 0.17, 1.24, 0.24], 0.075, 0.075, shirt).beam([s * 0.17, 1.24, 0.24], [s * 0.05, 1.55, 0.36], 0.06, 0.06, skin);
-    b.box(0, 1.6, 0.38, 0.16, 0.085, 0.012, '#0d0d0f').box(0, 1.6, 0.372, 0.145, 0.07, 0.004, new THREE.Color(0.5, 0.75, 0.9));
-  } else
-    for (const [s, ph] of [[-1, Math.PI], [1, 0]])
-      parts.push({ g: new Mesher().cyl(s * 0.22, 1.24, 0, 0.042, 0.32, shirt).cyl(s * 0.22, 0.96, 0, 0.034, 0.3, skin).ball(s * 0.22, 0.79, 0, 0.04, 0.05, 0.04, skin, 8).build(), pivot: 1.4, phase: ph });
-  for (const [s, ph] of [[-1, 0], [1, Math.PI]])
-    parts.push({ g: new Mesher().cyl(s * 0.085, 0.65, 0, 0.065, 0.5, '#2f3947', [0, 0, 0], 0.085).cyl(s * 0.085, 0.24, 0, 0.05, 0.4, '#2f3947', [0, 0, 0], 0.062).box(s * 0.085, 0.04, 0.05, 0.09, 0.08, 0.25, '#e4e0d6').build(), pivot: 0.88, phase: ph });
-  return limbed([{ g: b.build(), pivot: 0, phase: 0 }, ...parts]);
 }
 
 export interface Cow {
@@ -334,7 +306,7 @@ export interface Cow {
 
 export class Cattle {
   readonly cows: Cow[] = [];
-  private herd = new Herd(cowGeo(), 34, true);
+  private herd = new Herd(34);
   readonly mesh = this.herd.mesh;
   onMoo: (c: Cow, loud: boolean) => void = () => {};
   onLand: (c: Cow) => void = () => {};
@@ -491,18 +463,19 @@ export class Cattle {
   }
 }
 
-interface Soul { batch: number; i: number; on: boolean; p: THREE.Vector3; h: number; mode: 'film' | 'run' | 'dive' | 'air'; t: number; v: THREE.Vector3; roll: number }
+interface Soul { batch: number; i: number; who: number; slot: number; on: boolean; p: THREE.Vector3; h: number; mode: 'film' | 'run' | 'dive' | 'air'; t: number; v: THREE.Vector3; roll: number }
 
 /** Townspeople and chasers. They film, they run, and they always dive clear in time. */
 export class Crowd {
   readonly group = new THREE.Group();
-  private herds = [new Herd(personGeo(true), 26, false), new Herd(personGeo(false), 26, false)];
+  private cast = Array.from({ length: FOLK }, (_, i) => new Extras(`folk${i}`, Math.ceil(52 / FOLK)));
   private folk: Soul[] = [];
+  private eye = new THREE.Vector3();
   onScream: (p: THREE.Vector3) => void = () => {};
 
   constructor(private world: World) {
-    for (const h of this.herds) this.group.add(h.mesh);
-    for (let b = 0; b < 2; b++) for (let i = 0; i < 26; i++) this.folk.push({ batch: b, i, on: false, p: new THREE.Vector3(), h: 0, mode: 'film', t: 0, v: new THREE.Vector3(), roll: 0 });
+    for (const h of this.cast) this.group.add(h.mesh);
+    for (let b = 0; b < 2; b++) for (let i = 0; i < 26; i++) this.folk.push({ batch: b, i, who: (b * 26 + i) % FOLK, slot: Math.floor((b * 26 + i) / FOLK), on: false, p: new THREE.Vector3(), h: 0, mode: 'film', t: 0, v: new THREE.Vector3(), roll: 0 });
   }
   clear() {
     for (const f of this.folk) this.hide(f);
@@ -510,13 +483,22 @@ export class Crowd {
   }
   private hide(f: Soul) {
     f.on = false;
-    this.herds[f.batch].mesh.setMatrixAt(f.i, _m.makeScale(0, 0, 0));
+    this.cast[f.who].mesh.setMatrixAt(f.slot, _m.makeScale(0, 0, 0));
   }
   private flush() {
-    for (const h of this.herds) {
-      h.mesh.instanceMatrix.needsUpdate = true;
-      h.anim.needsUpdate = true;
-    }
+    // Hidden people still cost vertices, so draw no further than the last one in use.
+    this.cast.forEach((h, w) => {
+      let n = 0, near = false;
+      for (const f of this.folk) {
+        if (f.who !== w || !f.on) continue;
+        n = Math.max(n, f.slot + 1);
+        near ||= Math.hypot(f.p.x - this.eye.x, f.p.z - this.eye.z) < 70;
+      }
+      h.mesh.count = n;
+      h.mesh.visible = n > 0;
+      h.mesh.castShadow = near;
+      h.flush();
+    });
   }
   add(x: number, z: number, mode: 'film' | 'run') {
     const f = this.folk.find((q) => !q.on && q.batch === (mode === 'film' ? 0 : 1));
@@ -544,6 +526,7 @@ export class Crowd {
   }
   update(dt: number, truck: Truck, time: number) {
     const tp = U.uTPos.value;
+    this.eye.copy(truck.p);
     for (const f of this.folk) {
       if (!f.on) continue;
       const dx = f.p.x - truck.p.x;
@@ -553,7 +536,7 @@ export class Crowd {
       const tz = f.p.z - tp.z;
       const td = U.uTR.value.w > 0.3 ? Math.hypot(tx, tz) : 1e9;
       f.t -= dt;
-      let anim = 0;
+      let sp = 0;
       const closing = -(truck.v.x * -dx + truck.v.z * -dz) / (d || 1);
       if (f.mode !== 'dive' && d < 5.5 + Math.max(0, closing) * 0.42 && truck.speed > 3) {
         // Leap sideways, away from the truck's line of travel.
@@ -579,22 +562,23 @@ export class Crowd {
         }
       } else if (f.batch === 1) {
         f.h = td < 1200 ? Math.atan2(tx, tz) + Math.sin(f.i) * 0.7 : f.h;
-        const sp = td < 500 ? 5.2 : 1.4;
+        sp = td < 500 ? 5.2 : 1.4;
         f.p.x += Math.sin(f.h) * sp * dt;
         f.p.z += Math.cos(f.h) * sp * dt;
         f.p.y = this.world.land.ground(f.p.x, f.p.z);
-        anim = clamp(sp * 0.16, 0, 0.9);
       } else f.h = td < 2500 ? Math.atan2(-tx, -tz) : Math.atan2(-dx, -dz);
       // They bolt for shelter before the core arrives.
       if (td < U.uTR.value.x * 1.5 + 34) {
         this.hide(f);
         continue;
       }
-      const h = this.herds[f.batch];
+      const h = this.cast[f.who];
       _q.setFromAxisAngle(_v.set(0, 1, 0), f.h);
       if (f.roll > 0.01) _q.multiply(new THREE.Quaternion().setFromAxisAngle(_v.set(1, 0, 0), f.roll));
-      h.mesh.setMatrixAt(f.i, _m.compose(f.p, _q, _v.set(1, 1, 1)));
-      h.anim.setXY(f.i, time * 9 + f.i * 2, f.mode === 'dive' ? 0.9 : anim);
+      h.mesh.setMatrixAt(f.slot, _m.compose(f.p, _q, _v.set(1, 1, 1)));
+      if (f.mode === 'dive') h.play(f.slot, f.t > 0.5 ? 'dive' : 'run', time * 2);
+      else if (f.batch) h.play(f.slot, sp > 3 ? 'run' : 'walk', time * (sp > 3 ? 1.55 : 0.85) + f.i * 0.37);
+      else h.play(f.slot, 'film', time * 0.35 + f.i * 0.37);
     }
     this.flush();
   }

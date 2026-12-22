@@ -49,3 +49,11 @@ export function store(s: Save) {
     // Storage unavailable; progress lasts for this visit only.
   }
 }
+/** True until something has been saved in this browser. */
+export function firstVisit() {
+  try {
+    return localStorage.getItem(KEY) === null;
+  } catch {
+    return true;
+  }
+}

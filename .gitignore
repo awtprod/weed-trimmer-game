@@ -3,3 +3,4 @@ dist
 .voice-venv
 tools/shots
 *.log
+__pycache__/

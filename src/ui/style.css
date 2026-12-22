@@ -78,6 +78,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--yellow); ou
 .paint:hover, .paint[aria-pressed='true'] { background: var(--white); color: var(--green); }
 .paint i { height: 32px; border-radius: 6px; border: 2px solid var(--white); } .paint[aria-pressed='true'] i { border-color: var(--green); }
 .set { display: grid; grid-template-columns: 1fr minmax(120px, 170px); gap: 12px 20px; align-items: center; font-size: 18px; font-weight: 600; }
+.credits { font-size: 17px; } .credits ul { list-style: none; margin: 12px 0 0; padding: 0; } .credits li { padding: 5px 0; } .credits a { color: inherit; text-underline-offset: 3px; } .shop .top .plain + .plain { margin-left: 0; }
 .set input[type='range'] { width: 100%; accent-color: var(--yellow); }
 .set select { font: inherit; padding: 7px 10px 4px; border-radius: 7px; border: 0; background: var(--white); color: var(--ink); }
 .set input[type='checkbox'] { width: 22px; height: 22px; accent-color: var(--yellow); justify-self: start; }
@@ -137,7 +138,7 @@ kbd { font: inherit; font-weight: 800; background: var(--white); color: var(--in
 .touch #radar { right: 14px; top: 12px; bottom: auto; width: 92px; } .touch #gap { right: 116px; top: 14px; width: 110px; } .touch #gap b { font-size: 27px; } .touch #gap span { font-size: 13px; } .touch #gap.crit { margin-top: 0; }
 .touch #dash { right: 14px; top: 112px; bottom: auto; transform: scale(.62); transform-origin: 100% 0; } .touch #say { bottom: 112px; width: 46vw; } .touch #pip { width: 270px; } .touch #turn { top: 138px; font-size: 19px; }
 @media (orientation: portrait) { .touch #goal { top: 138px; width: 56vw; } .touch #face { top: 262px; } .touch #radar { top: 138px; } .touch #gap { right: 14px; top: 238px; } .touch #dash { top: 292px; } .touch #turn { top: 380px; } .touch #say { bottom: 270px; width: 84vw; } #pads button { width: 74px; height: 74px; } #pads .left { left: 10px; bottom: 66px; } #pads .right { left: 92px; bottom: 66px; } #pads .use { left: 54px; bottom: 148px; } #pads .gas { right: 10px; bottom: 60px; width: 92px; height: 92px; } #pads .brake { right: 110px; bottom: 62px; } #pads .boost { right: 66px; bottom: 156px; } }
-@media (max-width: 700px) { .pick, .shop .cols { grid-template-columns: 1fr; } .detail h3 { font-size: 34px; } .up { grid-template-columns: 1fr auto; } .up .buy { grid-column: 1 / -1; } }
+@media (max-width: 700px) { .shop .top { flex-wrap: wrap; gap: 10px; } .shop .top h2 { flex: 1 1 100%; } .pick, .shop .cols { grid-template-columns: 1fr; } .detail h3 { font-size: 34px; } .up { grid-template-columns: 1fr auto; } .up .buy { grid-column: 1 / -1; } }
 @media (max-height: 620px) { .gantry h1 { font-size: 64px; } .gantry .sign { padding: 22px 28px 18px; } .gantry .sub { margin: 6px 0 10px; font-size: 17px; } .lane { padding: 6px 10px 3px; font-size: 20px; } .foot { display: none; } #dash .spd { font-size: 50px; } }
 @media (prefers-reduced-motion: reduce) { .gantry, #chat p { animation: none; } #pop p { animation: none; } }
 /* Big monitors sit further away: scale the type, not the picture-in-picture. */
