@@ -4,3 +4,4 @@ dist
 tools/shots
 *.log
 __pycache__/
+release
