@@ -1,0 +1,5 @@
+node_modules
+dist
+.voice-venv
+tools/shots
+*.log
