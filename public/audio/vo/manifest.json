@@ -1466,5 +1466,217 @@
  "new_multi_03": {
   "who": "weed",
   "dur": 2.814
+ },
+ "m1_weed_2": {
+  "who": "weed",
+  "dur": 2.523
+ },
+ "m2_weed_2": {
+  "who": "weed",
+  "dur": 3.236
+ },
+ "m3_weed_2": {
+  "who": "weed",
+  "dur": 2.255
+ },
+ "m4_weed_2": {
+  "who": "weed",
+  "dur": 2.894
+ },
+ "m5_weed_2": {
+  "who": "weed",
+  "dur": 2.106
+ },
+ "m6_weed_2": {
+  "who": "weed",
+  "dur": 2.685
+ },
+ "m7_weed_2": {
+  "who": "weed",
+  "dur": 2.388
+ },
+ "m8_weed_2": {
+  "who": "weed",
+  "dur": 3.073
+ },
+ "in_dust_01": {
+  "who": "weed",
+  "dur": 3.063
+ },
+ "in_dust_02": {
+  "who": "weed",
+  "dur": 2.396
+ },
+ "in_dusk_01": {
+  "who": "weed",
+  "dur": 2.403
+ },
+ "in_dusk_02": {
+  "who": "weed",
+  "dur": 2.263
+ },
+ "in_dawn_01": {
+  "who": "weed",
+  "dur": 1.664
+ },
+ "in_dawn_02": {
+  "who": "weed",
+  "dur": 2.425
+ },
+ "in_night_01": {
+  "who": "weed",
+  "dur": 2.581
+ },
+ "in_green_01": {
+  "who": "weed",
+  "dur": 3.139
+ },
+ "in_road_01": {
+  "who": "weed",
+  "dur": 2.8
+ },
+ "in_road_02": {
+  "who": "weed",
+  "dur": 2.576
+ },
+ "in_road_03": {
+  "who": "weed",
+  "dur": 2.423
+ },
+ "ev_flying_01": {
+  "who": "weed",
+  "dur": 2.899
+ },
+ "ev_flying_02": {
+  "who": "weed",
+  "dur": 2.219
+ },
+ "ev_herd_01": {
+  "who": "weed",
+  "dur": 2.788
+ },
+ "ev_herd_02": {
+  "who": "weed",
+  "dur": 2.412
+ },
+ "ev_block_01": {
+  "who": "weed",
+  "dur": 2.418
+ },
+ "ev_block_02": {
+  "who": "weed",
+  "dur": 2.955
+ },
+ "ev_gone_01": {
+  "who": "weed",
+  "dur": 2.323
+ },
+ "ev_back_01": {
+  "who": "weed",
+  "dur": 3.152
+ },
+ "ev_wrap_01": {
+  "who": "weed",
+  "dur": 3.22
+ },
+ "ev_core_01": {
+  "who": "weed",
+  "dur": 2.879
+ },
+ "ev_rush_01": {
+  "who": "weed",
+  "dur": 3.088
+ },
+ "ev_lines_01": {
+  "who": "weed",
+  "dur": 2.499
+ },
+ "ev_bolts_01": {
+  "who": "weed",
+  "dur": 2.523
+ },
+ "ev_semi_01": {
+  "who": "weed",
+  "dur": 2.441
+ },
+ "side_01": {
+  "who": "weed",
+  "dur": 3.346
+ },
+ "m1_dana_2": {
+  "who": "dana",
+  "dur": 5.501
+ },
+ "m1_dana_3": {
+  "who": "dana",
+  "dur": 9.538
+ },
+ "m2_dana_2": {
+  "who": "dana",
+  "dur": 4.549
+ },
+ "m2_dana_3": {
+  "who": "dana",
+  "dur": 3.972
+ },
+ "m3_earl_2": {
+  "who": "earl",
+  "dur": 3.782
+ },
+ "m3_earl_3": {
+  "who": "earl",
+  "dur": 3.302
+ },
+ "m4_dana_2": {
+  "who": "dana",
+  "dur": 5.451
+ },
+ "m4_dana_3": {
+  "who": "dana",
+  "dur": 6.057
+ },
+ "m5_dana_2": {
+  "who": "dana",
+  "dur": 5.401
+ },
+ "m5_dana_3": {
+  "who": "dana",
+  "dur": 5.539
+ },
+ "m6_dana_2": {
+  "who": "dana",
+  "dur": 5.998
+ },
+ "m6_dana_3": {
+  "who": "dana",
+  "dur": 4.851
+ },
+ "m7_dana_2": {
+  "who": "dana",
+  "dur": 5.862
+ },
+ "m7_dana_3": {
+  "who": "dana",
+  "dur": 6.294
+ },
+ "m8_dana_2": {
+  "who": "dana",
+  "dur": 7.208
+ },
+ "m8_dana_3": {
+  "who": "dana",
+  "dur": 4.466
+ },
+ "free_dana_2": {
+  "who": "dana",
+  "dur": 4.093
+ },
+ "ev_crate_01": {
+  "who": "dana",
+  "dur": 5.332
+ },
+ "in_road_dana_01": {
+  "who": "dana",
+  "dur": 4.924
  }
 }

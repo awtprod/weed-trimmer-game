@@ -420,7 +420,7 @@
     {"id": "m6_dana_3", "who": "dana", "scream": 0, "text": "Traffic is heavy in both directions. You will be going in a third."},
     {"id": "m7_dana_2", "who": "dana", "scream": 0, "text": "I have it on radar. You do not have it on anything. Please keep moving."},
     {"id": "m7_dana_3", "who": "dana", "scream": 0, "text": "If you can hear it, it is close. If you can't hear it, turn him down."},
-    {"id": "m8_dana_2", "who": "dana", "scream": 0, "text": "Mulch is evacuated, except for the people filming. So, nobody left."},
+    {"id": "m8_dana_2", "who": "dana", "scream": 0, "text": "Mulch is evacuated, except for the people filming it. So, nobody has left."},
     {"id": "m8_dana_3", "who": "dana", "scream": 0, "text": "This is the big one. I wrote it in the log in capital letters."},
     {"id": "free_dana_2", "who": "dana", "scream": 0, "text": "There is nothing on radar. That is not a challenge."},
     {"id": "ev_crate_01", "who": "dana", "scream": 0, "text": "The sponsor dropped some crates on the road. Please pick them up. Please."},
