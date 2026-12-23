@@ -187,7 +187,7 @@ export class Trailer {
     const was = this.th, to = Math.atan2(dx, dz);
     let nh = was + Math.atan2(Math.sin(to - was), Math.cos(to - was)) * (LEN / this.reach(t.long));
     let a = Math.atan2(Math.sin(h - nh), Math.cos(h - nh));
-    // Well folded, a real driver would pull forward to straighten up. This gearbox cannot, so the pair eases open by itself.
+    // Well folded, a real driver would pull forward to straighten up. You can, but there is rarely time, so the pair also eases open by itself.
     const open = Math.sign(a) * Math.max(0, Math.abs(a) - 0.45) * 1.3 * dt * clamp(Math.abs(t.long) / 2, 0, 1);
     nh += open;
     a -= open;

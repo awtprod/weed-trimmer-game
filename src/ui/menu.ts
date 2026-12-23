@@ -19,12 +19,12 @@ const UPS: Record<Upgrade, { name: string; text: string }> = {
 };
 const PRICE = [800, 2000, 4500, 9000];
 const CHUNK = `<div class="keys">
-<kbd>S or Down</kbd><span>Hold to speed up, let go to slow down</span><kbd>A D or Left Right</kbd><span>Steer</span><kbd>W or Up</kbd><span>Brake. Drives forward in Open chase</span>
+<kbd>S or Down</kbd><span>Hold to speed up, let go to slow down</span><kbd>A D or Left Right</kbd><span>Steer</span><kbd>W or Up</kbd><span>Brake. Keep holding to drive forward</span>
 <kbd>Space</kbd><span>Scream boost</span><kbd>Shift</kbd><span>Handbrake</span><kbd>C</kbd><span>Change camera</span><kbd>Q</kbd><span>Hold to look the other way</span>
 <kbd>E</kbd><span>Drop a probe, launch the rocket</span><kbd>F</kbd><span>Hold to drop the spikes</span><kbd>H</kbd><span>Horn</span><kbd>M</kbd><span>Radio station</span><kbd>R</kbd><span>Restart</span><kbd>Esc</kbd><span>Pause</span></div>`;
 
-const BASICS = `<div class="keys"><kbd>S or Down</kbd><span>Hold to speed up, let go to slow down</span><kbd>A D or Left Right</kbd><span>Steer</span><kbd>W or Up</kbd><span>Brake hard</span><kbd>Space</kbd><span>Scream boost</span><kbd>Q</kbd><span>Hold to look where you are going</span><kbd>C</kbd><span>Change camera</span></div>`;
-const TOUCH = '<p class="say">Hold Back up with your right thumb to speed up and let go to slow down. Steer with your left. The truck follows the road when you let go of the wheel. Scream is a speed boost. Turn the phone sideways for a wider view.</p>';
+const BASICS = `<div class="keys"><kbd>S or Down</kbd><span>Hold to speed up, let go to slow down</span><kbd>A D or Left Right</kbd><span>Steer</span><kbd>W or Up</kbd><span>Brake. Keep holding to drive forward</span><kbd>Space</kbd><span>Scream boost</span><kbd>Q</kbd><span>Hold to look where you are going</span><kbd>C</kbd><span>Change camera</span></div>`;
+const TOUCH = '<p class="say">Hold Back up with your right thumb to speed up and let go to slow down. Steer with your left. The truck follows the road when you let go of the wheel. Hold Brake to stop, and keep holding to pull forward. Scream is a speed boost. Turn the phone sideways for a wider view.</p>';
 
 export interface MenuHost {
   save: Save;
@@ -120,7 +120,7 @@ export class Menu {
     const lane = (k: string, a: string, b: string, first = false) => `<button class="lane" data-do="${k}" data-k="${k}"${first ? ' data-first' : ''}>${DOWN}<span>${a}</span><small>${b}</small></button>`;
     const on = { play: () => this.begin(n), pick: () => this.pick(), endless: () => this.begin(ENDLESS), free: () => this.begin(FREE), garage: () => this.garage(), set: () => this.settings(() => this.title()) };
     this.show('title', `<div class="screen title"><div class="gantry"><div class="tab">Exits 1 to 8</div><div class="sign">
-<h1>Back up!</h1><p class="sub">There is a tornado on the hood and the gearbox only goes one way. Weed Trimmer will tell you which.</p>
+<h1>Back up!</h1><p class="sub">There is a tornado on the hood and only one gear worth using. Weed Trimmer will tell you which.</p>
 <nav class="lanes">${lane('play', n === ENDLESS ? 'Play endless' : `Play exit ${n.exit}`, n.title, true)}${lane('pick', 'Choose a mission', `${MISSIONS.filter((m) => this.h.save.best[m.id]?.medal > 0).length} of 8 done`)}${lane('free', 'Open chase', 'Free roam')}${lane('garage', 'Garage', `$${fmt(this.h.save.cash)}`)}${lane('set', 'Settings and controls', '')}</nav>
 </div></div><p class="foot">Sound on. He is most of the game.</p></div>`, () => {}, on);
   }

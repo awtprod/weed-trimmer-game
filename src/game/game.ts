@@ -98,6 +98,10 @@ export class Game {
   private camK = 1;
   private camY = 0;
   private fwdT = 0;
+  /** How long the brake has been held at a standstill. */
+  private gearT = 0;
+  /** Furthest point reached, so shuffling back and forth is not paid twice. */
+  private far = 0;
   private chatT = 2;
   private spawnT = 0;
   private popT = 0;
@@ -280,6 +284,8 @@ export class Game {
     const u = this.save.up;
     this.truck.spec = {
       ...BASE_SPEC, reverse: BASE_SPEC.reverse + u.gear * 1.6, power: BASE_SPEC.power * (1 + u.engine * 0.13), grip: BASE_SPEC.grip * (1 + u.tyres * 0.07), armor: 1 + u.armor * 0.28,
+      // The missions leave one limping forward gear, about 15 mph: enough to get unstuck or straighten up, never enough to run from a storm.
+      forward: this.mission.reverseOnly ? 6.5 : BASE_SPEC.forward,
     };
     this.hero.setPaint(PAINTS.find((p) => p.id === this.save.paint) ?? PAINTS[0]);
   }
@@ -366,7 +372,7 @@ export class Game {
       p.mesh.visible = false;
     }
     Object.assign(this, {
-      t: 0, prog: 0, feet: 0, score: 0, mult: 1, near: 0, top: 0, scream: 1, viewers: 4, peak: 4, caughtT: 0, endT: 0, reason: '', stillT: 0, pinT: 0, camK: 1, fwdT: 0, hold: 0, help: 0, edgeT: 0, chatT: 2, spawnT: 0, drops: [], probes: [], probeHits: 0, probeStock: 9,
+      t: 0, prog: 0, feet: 0, score: 0, mult: 1, near: 0, top: 0, scream: 1, viewers: 4, peak: 4, caughtT: 0, endT: 0, reason: '', stillT: 0, pinT: 0, camK: 1, fwdT: 0, gearT: 0, far: 0, hold: 0, help: 0, edgeT: 0, chatT: 2, spawnT: 0, drops: [], probes: [], probeHits: 0, probeStock: 9,
       roof: [], missed: 0, cue: null, sway: { x: 0, z: 0, vx: 0, vz: 0, lx: 0, lz: 0 }, dropT: 5, endless: 0, stage: 0, strain: 0, strainV: 0, insideT: 0, rocket: null, freeT: 0, filmed: 0, crack: 0, trauma: 0, hitAt: -9, holdT: 0,
     });
     this.hud.balance = null;
@@ -607,9 +613,12 @@ export class Game {
     let throttle = -back;
     let brake = inp.hand && live ? 1 : 0;
     if (brk > 0) {
-      if (vl < -0.8 || m.reverseOnly) brake = Math.max(brake, brk * 0.75);
-      else throttle = brk;
-    }
+      // Stop first, then a beat on the brake before it finds the forward gear, so stopping on the brake does not send it at the storm.
+      if (vl > -0.8) this.gearT += dt;
+      const go = !inp.anchor && tr.anchored < 0.05 && (vl > 0.8 || this.gearT > (m.reverseOnly ? 0.3 : 0));
+      if (go) throttle = brk;
+      else brake = Math.max(brake, brk * 0.75);
+    } else this.gearT = 0;
     if (vl > 0.8 && back > 0) brake = Math.max(brake, back * 0.6);
 
     const wantAnchor = live && m.kind === 'finale' && this.stage >= 1 && inp.anchor && tr.speed < 2.5;
@@ -659,7 +668,8 @@ export class Game {
     const gap = this.tornado.gapTo(tr.p.x, tr.p.z);
     const storm = this.tornado.strength > 0.35;
     this.mult = !storm ? 1 : gap < 55 ? 5 : gap < 120 ? 3 : gap < 230 ? 2 : 1;
-    if (live) this.score += moved * 2.5 * this.mult;
+    if (live && (m.kind === 'free' || this.prog > this.far - 3)) this.score += moved * 2.5 * this.mult;
+    this.far = Math.max(this.far, this.prog);
 
     if (live) {
       this.rules(dt, gap, storm, near);
@@ -735,7 +745,7 @@ export class Game {
       h.big = `${fmt(Math.max(0, left * FT))} ft to go`;
       h.progress = this.prog / m.length;
       if (m.kind === 'trailer') h.hint = `Radar condition ${Math.round(this.trailer.health)}%${this.trailer.jack > 0.05 ? '. It is folding! Let go of the wheel and slow down.' : this.save.help === 'off' ? '. Steer left to go right.' : this.input.usingTouch ? '. Hold Back up to speed up, let go to slow down.' : '. Hold S to speed up, let go to slow down.'}`;
-      else if (this.t < 14) h.hint = this.input.usingTouch ? 'Hold Back up to speed up, let go to slow down. Brake for bends.' : 'Hold S to speed up, let go to slow down, W to brake. Space to scream.';
+      else if (this.t < 14) h.hint = this.input.usingTouch ? 'Hold Back up to speed up, let go to slow down. Brake for bends.' : 'Hold S to speed up, let go to slow down. W brakes, then drives forward. Space to scream.';
       if (left < m.length / 2 && left > m.length / 2 - 40) this.voice.say('dana_half', 4, 60);
       if (left <= 0) this.win();
     } else if (m.kind === 'film') {
@@ -781,6 +791,8 @@ export class Game {
     } else if (m.kind === 'finale') this.finaleRules(dt, gap);
     else this.freeRules(dt, gap, framed, heat);
     if (m.reverseOnly && this.stage === 0 && (!near || near.dist > 24)) h.hint = 'It is coming straight for you. Get back on the road.';
+    // Leaning on something that will not move: say how to get off it.
+    if (this.pinT > 0.5 && this.input.back > 0) h.hint = this.input.usingTouch ? 'Stuck. Hold Brake to pull forward.' : 'Stuck. Hold W to pull forward.';
     this.peak = Math.max(this.peak, this.viewers);
     if (this.save.vol.master >= 0) h.viewers = this.viewers;
   }
@@ -1122,7 +1134,7 @@ export class Game {
     const calm = !storm || gap > 700;
     if (!intro && !calm && this.stage === 0) {
       if (gap < 38) this.voice.say('close', 4, 4.5);
-      if (this.fwdT > 0.8 && m.reverseOnly === false && gap < 420) this.voice.say('forward', 3, 9);
+      if (this.fwdT > (m.reverseOnly ? 1.6 : 0.8) && gap < 420) this.voice.say('forward', 3, 9);
       if (this.stillT > 2.2) this.voice.say('stuck', 3, 8);
       if (near && near.dist > near.road.half + 5 && tr.speed > 5) this.voice.say('offroad', 2, 14);
       const every = gap < 60 ? 2.6 : gap < 110 ? 4.2 : gap < 200 ? 7 : 13;
@@ -1184,7 +1196,7 @@ export class Game {
     this.chatT -= dt;
     if (this.chatT < 0) {
       this.chatT = storm && gap < 90 ? 0.55 + Math.random() * 0.5 : 1.8 + Math.random() * 2.4;
-      this.chat(this.fwdT > 1 && !m.reverseOnly ? 'forward' : storm && gap < 90 ? 'close' : gap > 320 && Math.random() < 0.4 ? 'far' : 'idle');
+      this.chat(this.fwdT > 1 ? 'forward' : storm && gap < 90 ? 'close' : gap > 320 && Math.random() < 0.4 ? 'far' : 'idle');
     }
     const w = this.hero.weed;
     const g = this.voice.level > 0.15 ? (gap < 70 ? 'hands' : this.time % 5 < 2.6 ? 'point' : h.turn ? 'side' : 'back') : gap < 120 ? 'brace' : 'camera';
@@ -1322,6 +1334,12 @@ export class Game {
     // With the radar on the back it is the trailer that has to stay on the road, so that is what gets steered.
     const tow = this.trailer.on, at = tow ? this.trailer.pos : tr.p;
     if ((set === 'off' && !tow) || tr.lofted) return raw;
+    // Pulling forward, the trailer just follows, so the wheel is a plain wheel.
+    if (tow && tr.long > 0.5) {
+      this.help = 0;
+      this.hold = 0;
+      return raw;
+    }
     const free = this.mission.kind === 'free';
     const n = set === 'off' ? null : this.world.land.roads.nearest(at.x, at.z, 24, free ? undefined : this.road);
     const v = Math.max(Math.abs(tr.long), 3), way = tr.long < 0.8 ? -1 : 1;

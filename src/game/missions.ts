@@ -40,7 +40,7 @@ const base = { gap: 105, min: 7.5, max: 25, lunge: 21, traffic: 3, oncoming: 2, 
 export const MISSIONS: Mission[] = [
   {
     ...base, id: 'backup', exit: '1', title: 'Back up!', kind: 'reach', mood: 'supercell', road: 'hwy9', s: 1180, dir: 1, length: 2150, shape: 'aloft', life: { arc: ['cone', 'stovepipe', 'trunk', 'multi', 'bowl', 'drill'], hold: 14, twins: 0.35 }, gap0: 190, max: 23, gap: 120, traffic: 2, oncoming: 1,
-    blurb: 'The gearbox only has reverse and there is a tornado on the hood. Back up through Mulch to the gas station.', goal: 'Back up to the gas station', silver: 11000, gold: 17000, intro: ['backup', 'm1_weed', 'm1_dana'],
+    blurb: 'Reverse is the only good gear left and there is a tornado on the hood. Back up through Mulch to the gas station.', goal: 'Back up to the gas station', silver: 11000, gold: 17000, intro: ['backup', 'm1_weed', 'm1_dana'],
   },
   {
     ...base, id: 'shot', exit: '2', title: 'Get the shot', kind: 'film', mood: 'golden', road: 'loop', s: 900, dir: 1, length: 0, shape: 'stovepipe', life: { arc: ['trunk', 'cone', 'multi', 'drill', 'bowl', 'rope'], hold: 15, twins: 0.4 }, gap0: 230, gap: 95, max: 24, bolts: 0, rain: 0, traffic: 2, oncoming: 1,
@@ -77,7 +77,7 @@ export const ENDLESS: Mission = {
 };
 export const FREE: Mission = {
   ...base, id: 'free', exit: '0', title: 'Open chase', kind: 'free', mood: 'supercell', road: 'hwy9', s: 3650, dir: 1, length: 0, shape: 'cone', gap0: 900, gap: 0, max: 0, lunge: 0, traffic: 7, oncoming: 5, parked: 2,
-  blurb: 'All of Mulch County, and a gearbox with a drive in it. Find storms, film them, back away.', goal: 'Film storms for sponsor money', silver: 1e9, gold: 1e9, intro: ['free_dana'], reverseOnly: false,
+  blurb: 'All of Mulch County, and a gearbox that goes forward properly. Find storms, film them, back away.', goal: 'Film storms for sponsor money', silver: 1e9, gold: 1e9, intro: ['free_dana'], reverseOnly: false,
 };
 export const ALL = [...MISSIONS, ENDLESS, FREE];
 
