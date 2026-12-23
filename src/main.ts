@@ -269,7 +269,10 @@ async function main() {
       }
       pip.pFinal.u.uMirror.value = game.pipMirror ? 1 : 0;
       pip.present(look2(), rPip);
-      if (frame % 2) face.render(cam2);
+      if (frame % 2) {
+        face.through(pip.comp.texture, game.pipCam, !game.pipMirror, world.scene.environment);
+        face.render(cam2);
+      }
       cam2.present({ ...look2(), exposure: 1.05, tint: [1, 1, 1], night: m.look.night * 0.4 }, rFace);
     }
     frame++;

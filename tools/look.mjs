@@ -38,6 +38,7 @@ if (want.includes('truck')) {
   await snap('truck3', [1.7, 1.0, 2.6], [-0.1, 0.8, 0.2], 40);
 }
 if (want.includes('face')) {
+  await p.evaluate(() => { document.getElementById('hud').hidden = false; bu.game.cine = false; for (let i = 0; i < 8; i++) bu.draw(1 / 60); document.getElementById('hud').hidden = true; });
   for (const [i, o] of [[0, 0.02], [1, 0.95]]) {
     const png = await p.evaluate(async ([o, i]) => {
       const g = bu.game, f = g.face;

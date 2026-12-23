@@ -198,11 +198,11 @@ vec3 wallShade(float lit){ return mix(1.0, 0.66, smoothstep(110.0, 230.0, uTR.y)
 
 vec4 clouds(vec3 ro, vec3 rd, float j){
   if (rd.y < 0.006) return vec4(0.0, 0.0, 0.0, 1.0);
-  vec2 c = uTPos.xz + uTTop;
+  vec2 c = uTPos.xz + uTTop; float Rc = 0.0;
   float t0 = max(0.0, (uTPos.y + uTR.z - 185.0 - ro.y) / rd.y), t1 = (uTPos.y + mix(1750.0, 2150.0, uForm.x) - ro.y) / rd.y;
   // Nothing outside the storm's own cylinder.
   { vec2 o = ro.xz - c; float R = max(uCell.z * mix(1.45, 1.0, uForm.x), max(uCell.x + uCell.w + 60.0, max(uBands.x > 0.02 ? uCell.x * 0.5 + 1560.0 : 0.0, uForm.x > 0.01 ? uTower.x + uTower.y + 620.0 : 0.0))), a = dot(rd.xz, rd.xz), b = dot(o, rd.xz), q = b * b - a * (dot(o, o) - R * R);
-    if (q < 0.0) return vec4(0.0, 0.0, 0.0, 1.0); q = sqrt(q); t0 = max(t0, (-b - q) / a); t1 = min(t1, (-b + q) / a); }
+    if (q < 0.0) return vec4(0.0, 0.0, 0.0, 1.0); q = sqrt(q); t0 = max(t0, (-b - q) / a); t1 = min(t1, (-b + q) / a); Rc = R; }
   if (t1 <= t0) return vec4(0.0, 0.0, 0.0, 1.0);
   float T = 1.0, t = t0; vec3 L = vec3(0.0), hz = haze(vec3(rd.x, 0.02, rd.z));
   // Low light reaching in under the storm from the open side.
@@ -214,7 +214,8 @@ vec4 clouds(vec3 ro, vec3 rd, float j){
     float s = cell(p, c, rd.y, true, safe, fm, s0), mn = (9.0 + t * 0.011) * (1.0 - 0.42 * uForm.x), collar = gCol;
     if (s > 0.0){ t += max(mn, min(safe * 0.8, 520.0)) * (hit ? 1.0 : 0.75 + 0.35 * j); continue; }
     hit = true;
-    float dn = smoothstep(0.0, 34.0, -s), st = mn * (0.75 + 0.5 * j);
+    // Toward the edge of that cylinder it thins away into the deck, or the edge shows as a straight line down the sky.
+    float dn = smoothstep(0.0, 34.0, -s) * smoothstep(1.0, 0.72, length(p.xz - c) / Rc), st = mn * (0.75 + 0.5 * j);
     float nl = clamp((cell(p + l1 * 42.0, c, rd.y, false, sf2, f2, s0Unused) - s0) / 42.0, -1.0, 1.0);
     float y = p.y - uTPos.y, rim = smoothstep(0.35, 1.25, fm.z), lit = nl * 0.5 + 0.5; lit *= lit;
     vec3 col = mix(uCloudDark * 0.6, uCloudLight * 0.9, clamp(lit * (0.22 + 0.85 * rim) + 0.03, 0.0, 1.0));
@@ -265,7 +266,8 @@ vec4 deck(vec3 ro, vec3 rd, out float tD){
   tD = t; q += w; vec2 l = -normalize(uSunDir.xz) * 90.0; float n2, b2, lod = log2(max(1.0, t * gPix * 0.0052 * 128.0));
   // Rounded undersides: each lump is bright on the side facing the open sky and dark in the folds between.
   float h1 = textureLod(uStormN, vec3(q * 0.00088, 0.3 - uTime * 0.006), lod - 2.5).b, h2 = textureLod(uStormN, vec3(q * 0.0027 + 0.4, 0.7 - uTime * 0.014), lod - 0.95).b, h3 = textureLod(uStormN, vec3((q - l * 1.1) * 0.00088, 0.3 - uTime * 0.006), lod - 2.5).b;
-  float s = (ceil1(q + l, d + l, n2, b2) - B) / 90.0, soft = exp(-t * 0.00022), lit = clamp(0.36 + s * 0.30 * soft + (h1 - h3) * 1.15 + (h2 - 0.5) * 0.34 * soft + (b - 0.5) * 0.45, 0.0, 1.0);
+  float h4 = textureLod(uStormN, vec3(q * 0.0081 + 0.2, 0.2 - uTime * 0.03), lod + 0.7).b, h5 = textureLod(uStormN, vec3(q * 0.0235 + 0.7, 0.9 - uTime * 0.05), lod + 2.2).b;
+  float s = (ceil1(q + l, d + l, n2, b2) - B) / 90.0, soft = exp(-t * 0.00022), lit = clamp(0.36 + ((h4 - 0.5) * 0.42 + (h5 - 0.5) * 0.30) * (0.35 + 0.65 * soft) + s * 0.30 * soft + (h1 - h3) * 1.15 + (h2 - 0.5) * 0.34 * soft + (b - 0.5) * 0.45, 0.0, 1.0);
   float far = smoothstep(uCell.z, uCell.z * 4.5, r);
   vec3 col = mix(uCloudDark * 0.62, uCloudLight * 0.8, lit * (0.42 + 0.3 * far)); col *= 0.8 + 0.4 * smoothstep(0.3, 0.7, h1);
   // Blackest over the heart of the rain.
@@ -302,14 +304,23 @@ vec4 flank(vec3 ro, vec3 rd){
   if (uBands.w < 0.02 || rd.y < 0.01) return vec4(0.0);
   vec2 e = normalize(uRainDir), eb = turn(e, -2.75), w = uTPos.xz + uTTop + turn(e, -1.45) * 1900.0 + eb * uCell.z * 0.5 - ro.xz; float k = rd.x * eb.y - eb.x * rd.z; if (abs(k) < 1e-4) return vec4(0.0);
   float t = (w.x * eb.y - eb.x * w.y) / k, u = (rd.z * w.x - rd.x * w.y) / k; if (t < 300.0 || t > 9000.0 || u < 0.0 || u > 3900.0) return vec4(0.0);
-  float y = ro.y + rd.y * t - uTPos.y, U = u / 650.0, i = floor(U), hs = fract(sin(i * 7.31 + 2.0) * 43.7), g = (U - i - 0.5) * 2.0;
-  float lod = log2(max(1.0, t * gPix * 0.0007 * 128.0)) + 0.7; vec3 q = vec3(u * 0.00062, y * 0.00072 - uTime * 0.003, 0.37);
-  float b1 = textureLod(uStormN, q, lod).b, b2 = textureLod(uStormN, q * 3.1 + 0.2, lod + 1.2).b, side = sign(dot(uSunDir.xz, eb)), bx = textureLod(uStormN, q + vec3(0.045 * side, 0.05, 0.0), lod).b;
-  float top = uCell.y + 60.0 + (mix(1500.0, 330.0, min(1.0, U / 6.0)) * (0.75 + 0.5 * hs)) * sqrt(max(0.0, 1.0 - 0.75 * g * g)) + (b1 - 0.5) * 620.0 + (b2 - 0.5) * 220.0;
-  float a = smoothstep(0.0, 60.0, top - y) * smoothstep(uCell.y - 10.0, uCell.y + 50.0, y + (b1 - 0.5) * 90.0) * smoothstep(3900.0, 3000.0, u) * smoothstep(0.0, 650.0, u + (b1 - 0.5) * 500.0);
-  float lit = clamp(0.26 + (b1 - bx) * 1.5 + (b2 - 0.5) * 0.45 + 0.5 * smoothstep(uCell.y, top, y) + 0.12 * side * g, 0.0, 1.0);
+  float y = ro.y + rd.y * t - uTPos.y, i = floor(u / 650.0), f = -9.0, side = sign(dot(uSunDir.xz, eb)); vec2 nb = vec2(0.0);
+  // Each tower is a few rounded heads, one on another, run together with its neighbours.
+  for (float k = -1.0; k <= 1.0; k++){
+    float j = i + k; if (j < 0.0) continue; float hs = fract(sin(j * 7.31 + 2.0) * 43.7), hq = fract(sin(j * 3.17 + 5.0) * 91.3), H = mix(1500.0, 330.0, min(1.0, (j + 0.5) / 6.0)) * (0.75 + 0.5 * hs), cx = (j + 0.5 + (hq - 0.5) * 0.5) * 650.0;
+    for (float m = 0.0; m < 3.0; m++){
+      float w = mix(430.0, 210.0, m * 0.5) * (0.8 + 0.4 * hq) * mix(1.0, 0.7, min(1.0, j / 5.0)); vec2 e = vec2(u - cx - (hs - 0.5) * 260.0 * m, y - uCell.y - H * (0.16 + 0.32 * m)) / vec2(w * 1.35, max(w, H * 0.34));
+      float g = 1.0 - dot(e, e), q = clamp(0.5 + (g - f) * 1.4, 0.0, 1.0); f = mix(f, g, q) + 0.18 * q * (1.0 - q); nb = mix(nb, e, q);
+    }
+  }
+  if (f < -1.1) return vec4(0.0);
+  float lod = log2(max(1.0, t * gPix * 0.0011 * 128.0)); vec3 q = vec3(u * 0.00105, y * 0.00115 - uTime * 0.003, 0.37), o = vec3(0.028 * side, 0.036, 0.0);
+  float b1 = textureLod(uStormN, q, lod).b, b2 = textureLod(uStormN, q * 2.7 + 0.2, lod + 1.0).b, b3 = textureLod(uStormN, q * 7.3 + 0.6, lod + 2.2).b, bx = textureLod(uStormN, q + o, lod).b, by = textureLod(uStormN, (q + o * 0.45) * 2.7 + 0.2, lod + 1.0).b;
+  f += (b1 - 0.5) * 1.0 + (b2 - 0.5) * 0.55 + (b3 - 0.5) * 0.26;
+  float top = uCell.y + 1300.0, a = smoothstep(0.0, 0.2, f) * smoothstep(uCell.y - 60.0, uCell.y + 170.0, y + (b2 - 0.5) * 160.0) * smoothstep(3900.0, 3000.0, u) * smoothstep(0.0, 520.0, u + (b1 - 0.5) * 420.0);
+  float lit = clamp(0.30 + 0.30 * side * nb.x + 0.22 * nb.y + (b1 - bx) * 0.95 + (b2 - by) * 0.55 + (b3 - 0.5) * 0.2 + 0.28 * smoothstep(uCell.y, top, y), 0.0, 1.0);
   vec3 col = mix(uCloudDark * 0.9 + uZenith * 0.12, uCloudLight * 0.85 + uHorizon * 0.22, lit);
-  return vec4(mix(col, haze(vec3(rd.x, 0.05, rd.z)), 1.0 - exp(-t * 0.00021)), a * uBands.w);
+  return vec4(mix(col, haze(vec3(rd.x, 0.05, rd.z)), 1.0 - exp(-t * 0.00021)), a * uBands.w * smoothstep(700.0, 2200.0, t)); // standing right under one it would be a flat sheet with a hard edge
 }
 /** Where a ray meets the clear slot at the height of the base, 0..1. */
 float slotAt(vec3 ro, vec3 rd){

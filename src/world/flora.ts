@@ -34,38 +34,22 @@ export class Grass {
   constructor(land: Land, density: number) {
     this.land = land;
     if (density <= 0) return;
-    this.layer(land, Math.round(46000 * density), 74, density < 0.5 ? 6 : 8, 1, 5);
-    this.layer(land, Math.round(44000 * density), 200, 5, 1.9, 5);
+    this.layer(land, Math.round(58000 * density), 74, 6, density < 0.5 ? 1 : 2);
+    this.layer(land, Math.round(56000 * density), 200, 6, 0);
   }
 
-  private layer(land: Land, count: number, span: number, blades: number, wide: number, n: number) {
+  /** Clumps as crossed pictures of real grass, bent by the wind. `segs` 0 is the far ring: wider clumps with nothing to bend but the top. */
+  private layer(land: Land, count: number, span: number, n: number, segs: number) {
     const r = new Rng(9);
     const pos: number[] = [], idx: number[] = [], aux: number[] = [];
-    const segs = wide > 1 ? 1 : 2;
-    for (let b = 0; b < blades; b++) {
-      const a = r.range(0, 6.28);
-      const ox = r.range(-0.2, 0.2) * wide;
-      const oz = r.range(-0.2, 0.2) * wide;
-      const h = r.range(0.7, 1);
-      const lean = r.range(0.05, wide > 1 ? 0.3 : 0.5);
-      const base = pos.length / 3;
-      const ca = Math.cos(a), sa = Math.sin(a);
-      const wScale = wide > 1 ? 0.022 * wide : blades < 7 ? 0.02 : 0.0145;
-      for (let k = 0; k < segs; k++) {
-        const t = k / segs;
-        const w = (1 - t * t * 0.92) * wScale;
-        const l = lean * t * t;
-        for (const s of [-1, 1]) {
-          pos.push(ox + ca * w * s + sa * l, t * h, oz + sa * w * s - ca * l);
-          aux.push(t, b / blades);
-        }
-        if (k < segs - 1) idx.push(base + k * 2, base + k * 2 + 1, base + k * 2 + 2, base + k * 2 + 1, base + k * 2 + 3, base + k * 2 + 2);
+    const far = segs === 0, rows = Math.max(1, segs);
+    for (let q = 0; q < 2; q++) {
+      const a = q * 1.75 + 0.3, ca = Math.cos(a), sa = Math.sin(a), base = pos.length / 3, lean = q ? 0.16 : -0.16;
+      for (let k = 0; k <= rows; k++) {
+        const t = k / rows;
+        for (const x of [-0.5, 0.5]) { pos.push(x * ca + sa * lean * t, t, x * sa - ca * lean * t); aux.push(x + 0.5, q); }
+        if (k < rows) idx.push(base + k * 2, base + k * 2 + 1, base + k * 2 + 2, base + k * 2 + 1, base + k * 2 + 3, base + k * 2 + 2);
       }
-      // Pointed tip vertex: preserves blade curvature while halving triangle count.
-      const tip = base + segs * 2;
-      pos.push(ox + sa * lean, h, oz - ca * lean);
-      aux.push(1, b / blades);
-      idx.push(tip - 2, tip - 1, tip);
     }
     const perTile = Math.max(1, Math.round(count / (n * n)));
     const tileSize = span / n;
@@ -85,8 +69,9 @@ export class Grass {
       s.uniforms.uHeight = { value: land.heightTex };
       s.uniforms.uLand = { value: land.landTex };
       s.uniforms.uCam = uCam;
+      s.uniforms.uBlades = { value: blades };
       s.vertexShader = s.vertexShader
-        .replace('#include <common>', `#include <common>\n${GLSL_LAND}\n${GLSL_STORM}\nattribute vec4 aRnd; attribute vec2 aT; uniform vec2 uCam; uniform vec3 uPal[23]; uniform float uGrow[6]; uniform vec4 uVeg; varying vec3 vCol; varying float vTip;`)
+        .replace('#include <common>', `#include <common>\n${GLSL_LAND}\n${GLSL_STORM}\nattribute vec4 aRnd; attribute vec2 aT; uniform vec2 uCam; uniform vec3 uPal[23]; uniform float uGrow[6]; uniform vec4 uVeg; varying vec3 vCol; varying vec3 vTip; varying vec3 vTop;`)
         .replace('#include <begin_vertex>', `
 const float S = ${span.toFixed(1)};
 const float T = ${tileSize.toFixed(4)};
@@ -103,38 +88,48 @@ float keep = ty == 3 ? 0.0 : step(d, 0.55 + 0.45 * rnd.w) * smoothstep(0.3, 1.1,
 if (ty == 2) keep *= step(rnd.w, 0.86);
 if (ty == 0) keep *= step(rnd.y, uVeg.x);
 if (uVeg.z > 0.01) keep *= step(length(heightAt4(wp).zw), uVeg.w + 0.08);
-if (keep < 0.01) { vCol = vec3(0.0); vTip = 0.0; gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+if (keep < 0.01) { vCol = vTop = vTip = vec3(0.0); gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
 float H = 0.34; vec3 c0 = vec3(0.10, 0.125, 0.04), c1 = vec3(0.25, 0.27, 0.10); float wd = 1.0;
 float dry = smoothstep(0.35, 0.75, sin(wp.x * 0.021 + 1.3 * sin(wp.y * 0.017)) * sin(wp.y * 0.026 + 1.1 * sin(wp.x * 0.013)) * 0.5 + 0.5 + (rnd.z - 0.5) * 0.3);
 if (ty == 0) { H = 0.30 + 0.38 * rnd.z; c0 = uPal[17] * 0.48; c1 = mix(uPal[17], uPal[18], rnd.w * rnd.z * 1.6); }
-else if (ty == 1) { H = 0.92 + 0.14 * rnd.z; c0 = vec3(0.23, 0.165, 0.065); c1 = uPal[20] * (0.85 + 0.3 * rnd.w); wd = 1.25; }
-else if (ty == 2) { H = 1.75 + 0.55 * rnd.z; c0 = vec3(0.028, 0.042, 0.014); c1 = mix(uPal[21] * vec3(0.56, 0.70, 0.65), uPal[21], rnd.w * rnd.w); wd = 3.0;
-  // Planted in rows, with leaves that arch out from the stalk.
+else if (ty == 1) { H = 0.92 + 0.14 * rnd.z; c0 = vec3(0.23, 0.165, 0.065); c1 = uPal[20] * (0.85 + 0.3 * rnd.w); }
+else if (ty == 2) { H = 1.75 + 0.55 * rnd.z; c0 = vec3(0.028, 0.042, 0.014); c1 = mix(uPal[21] * vec3(0.56, 0.70, 0.65), uPal[21], rnd.w * rnd.w); 
+  // Planted in rows.
   float rw = ld.a > 0.5 ? wp.x : wp.y; float snap = (floor(rw / 0.95) + 0.5) * 0.95 - rw + (rnd.x - 0.5) * 0.2; if (ld.a > 0.5) { wp.x += snap; lp.x += snap; } else { wp.y += snap; lp.y += snap; } }
 else if (ty == 4) { H = 0.13; c0 = vec3(0.25, 0.2, 0.09); c1 = vec3(0.47, 0.40, 0.19); }
 else { H = 0.13 + 0.10 * rnd.z + 0.16 * smoothstep(4.0, 8.0, hr.y); c0 = uPal[22] * 0.52; c1 = uPal[22]; }
 H *= uGrow[ty];
 if (ty == 0 || ty == 5) { c1 = mix(c1, uPal[19], dry * 0.75 * rnd.w); H *= 0.8 + 0.5 * dry; }
-if (rnd.w > 1.0 - uVeg.y && ty == 0) { c1 = rnd.x > 0.5 ? vec3(0.75, 0.6, 0.12) : vec3(0.66, 0.62, 0.68); H *= 1.25; }
-float a = rnd.z * 6.283;
+if (rnd.w > 1.0 - uVeg.y && ty == 0) { c1 = mix(c1, rnd.x > 0.5 ? vec3(0.75, 0.6, 0.12) : vec3(0.66, 0.62, 0.68), 0.6); H *= 1.25; }
+// Which picture: turf, taller grass gone to seed, wheat or corn, two of each.
+float pic = ty == 1 ? 4.0 : ty == 2 ? 6.0 : (ty != 4 && (rnd.y * 0.55 + dry * 0.55 > 0.52 || H > 0.6)) ? 2.0 : 0.0; pic += step(0.5, fract(rnd.w * 7.3));
+wd = (ty == 1 ? 0.95 : ty == 2 ? 1.15 : ty == 4 ? 0.55 : 0.62 + 0.3 * rnd.x) * ${far ? '1.7' : '1.0'};
+if (ty != 1 && ty != 2) H *= pic > 1.5 ? 1.75 : 1.45; else H *= 1.08;
+float t = position.y, a = ty == 2 ? (ld.a > 0.5 ? 1.27 : -0.3) + (rnd.z - 0.5) * 0.5 : rnd.z * 6.283;
 vec3 q = position; q.xz *= wd; q.xz = mat2(cos(a), -sin(a), sin(a), cos(a)) * q.xz;
-if (ty == 1) q.xz *= 1.0 + 0.9 * smoothstep(0.72, 0.86, aT.x) * (1.0 - smoothstep(0.98, 1.0, aT.x));
-if (ty == 2) { float up = aT.x; q.xz += normalize(q.xz + 0.001) * up * up * 0.34; q.y -= up * up * up * 0.26 * step(0.2, aT.y); }
 q.y *= H;
 vec2 w = stormWind(wp);
 float sp = length(w);
 float gust = sin(uTime * (2.2 + sp * 0.12) + wp.x * 0.23 + wp.y * 0.19 + rnd.w * 2.0) * 0.5 + 0.5;
-float gw = sin(dot(wp, normalize(w + 0.01)) * 0.09 - uTime * 2.4) * 0.5 + 0.5;
+// Gusts crossing a field show as bands of bent, paler grass running downwind.
+float gw = sin(dot(wp, normalize(w + 0.01)) * 0.09 - uTime * 2.4 + 1.5 * sin(dot(wp, vec2(-w.y, w.x) / (sp + 0.01)) * 0.05)) * 0.5 + 0.5;
 float bend = (1.0 - exp(-sp * 0.045)) * (0.45 + 0.35 * gust + 0.4 * gw);
-float bt = aT.x * aT.x * bend * H;
+float bt = t * t * bend * H;
 q.xz += normalize(w + 0.001) * bt * 1.05;
 q.y -= bt * bend * 0.55;
-vec3 transformed = vec3(lp.x, hr.x - 0.02, lp.y) + q * keep;
-if (ty == 2 && aT.x > 0.9 && aT.y < 0.2) c1 = vec3(0.34, 0.27, 0.12);
-vCol = mix(c0, c1, aT.x * (0.75 + 0.35 * gw)) * (0.8 + 0.4 * rnd.w); vTip = aT.x;`);
+// Shorter toward the edge of what is drawn, so it never appears from nowhere.
+q.y *= 1.0 - 0.75 * smoothstep(0.78, 1.0, d);
+vec3 transformed = vec3(lp.x, hr.x - 0.03, lp.y) + q;
+float br = (0.8 + 0.4 * rnd.w);
+// Further off a clump takes on the colour of the field, so the far ring joins the painted ground without dots.
+if (ty == 0 || ty == 5 || ty == 4) { vec3 gr = ty == 0 ? mix(uPal[0], uPal[1], 0.55) : ty == 4 ? mix(uPal[8], uPal[9], 0.4) : mix(uPal[10], uPal[11], 0.6); float fk = 0.75 * smoothstep(18.0, 85.0, distance(wp, cameraPosition.xz)); c0 = mix(c0, gr * 0.9, fk); c1 = mix(c1, gr * 1.15, fk); }
+vCol = c0 * br; vTop = mix(c0, c1, 0.70 + 0.32 * gw) * br * (ty == 0 || ty == 5 ? 0.86 : 1.05); vTip = vec3(aT.x, t, pic);`);
       s.fragmentShader = s.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vCol; varying float vTip;')
-        .replace('#include <map_fragment>', 'diffuseColor.rgb = vCol;')
+        .replace('#include <common>', '#include <common>\nvarying vec3 vCol; varying vec3 vTop; varying vec3 vTip; uniform sampler2D uBlades;')
+        .replace('#include <map_fragment>', `float pc = floor(vTip.z + 0.5); vec2 bu = (vec2(mod(pc, 4.0), 1.0 - floor(pc / 4.0)) + 0.006 + vec2(vTip.x, vTip.y) * 0.988) / vec2(4.0, 2.0);
+vec4 bx = texture2D(uBlades, bu); float bd = length(vViewPosition);
+if (bx.a < mix(0.42, 0.16, smoothstep(8.0, 60.0, bd))) discard;
+diffuseColor.rgb = mix(vCol, vTop, smoothstep(0.0, 0.65, vTip.y)) * mix(vec3(dot(bx.rgb * bx.rgb, vec3(0.6, 1.1, 0.3))), 2.0 * bx.rgb * bx.rgb, mix(0.5, 0.15, smoothstep(20.0, 80.0, bd)));`)
         .replace('#include <normal_fragment_begin>', 'vec3 normal = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz); vec3 nonPerturbedNormal = normal; float faceDirection = 1.0;');
     };
     const tiles: GrassLayer['tiles'] = [];
@@ -201,18 +196,28 @@ interface Lod { v: number; nv: number; i: number; ni: number; big: boolean }
 interface Model { name: string; h: number; leaf: number; r: number; trunk: number; lods: Lod[] }
 let file: ArrayBuffer | null = null;
 let leaves: THREE.Texture | null = null;
+/** Which way each leaf on a twig faces, bark, and grass seen from the side. */
+let leavesN: THREE.Texture | null = null;
+let bark: THREE.Texture | null = null;
+let blades: THREE.Texture | null = null;
 export async function loadTrees() {
   const get = async <T>(f: () => Promise<T>) => f().catch(f);
-  [file, leaves] = await Promise.all([
+  const tex = (n: string) => get(() => new THREE.TextureLoader().loadAsync(`tex/${n}.webp`) as Promise<THREE.Texture>);
+  [file, leaves, leavesN, bark, blades] = await Promise.all([
     get(async () => { const r = await fetch('models/trees.bin'); if (!r.ok) throw new Error('trees'); return r.arrayBuffer(); }),
-    get(() => new THREE.TextureLoader().loadAsync('tex/leaves.webp') as Promise<THREE.Texture>),
+    tex('twigs'), tex('twigs_n'), tex('bark'), tex('blades'),
   ]);
   leaves.colorSpace = THREE.SRGBColorSpace;
-  leaves.anisotropy = 4;
+  bark.wrapS = bark.wrapT = THREE.RepeatWrapping;
+  leaves.anisotropy = bark.anisotropy = blades.anisotropy = 4;
 }
 
-/** Models a planted kind can turn into: field tree, cottonwood, cedar, dead tree, bush. */
-const OF = [[0, 1, 2], [3, 4], [5], [6], [7, 8]];
+/** Models a planted kind can turn into: field tree, cottonwood, cedar, dead tree, bush, pine. */
+const OF = [[0, 1, 2], [3, 4], [5], [6], [7, 8], [9, 10]];
+const BUSH = OF[4], isBush = (k: number) => k === BUSH[0] || k === BUSH[1];
+/** What the light does to each kind of leaf: oak, elm, cottonwood, brush, cedar, pine, and none. */
+const TINT = ['vec3(2.5,2.0,1.9)', 'vec3(2.0,1.8,1.7)', 'vec3(2.3,2.0,2.0)', 'vec3(2.2,2.0,2.0)', 'vec3(2.3,1.9,1.8)', 'vec3(2.6,2.1,2.0)', 'vec3(1.0)'];
+const BARK = (leaf: number) => (leaf < 0 ? 'vec3(0.25,0.225,0.195)' : leaf === 5 ? 'vec3(0.21,0.135,0.095)' : 'vec3(0.15,0.128,0.105)');
 const VIEWS = 8;
 const CELL = 256;
 /** Speckled hand-over between the thin mesh and the picture, so trees do not pop as the truck passes. */
@@ -238,7 +243,7 @@ export class Forest {
 
   /** Distances over which a model hands over to its picture. */
   private band(k: number): [number, number] {
-    const b = 105 * this.detail * (this.models[k].leaf === 4 || k >= OF[4][0] ? 0.45 : 1);
+    const b = 105 * this.detail * (isBush(k) ? 0.45 : 1);
     return [b * 0.82, b];
   }
 
@@ -277,10 +282,10 @@ export class Forest {
   private leafMaterial(md: Model, k: number) {
     const [b0, b1] = this.band(k).map((v) => v.toFixed(2));
     const m = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide, map: leaves });
-    const cell = md.leaf < 0 ? 'vec2(0.0)' : `vec2(${(md.leaf % 2) * 0.5}, ${md.leaf < 2 ? 0.5 : 0})`;
-    const tint = ['vec3(0.62,0.72,0.55)', 'vec3(0.86,0.95,0.80)', 'vec3(0.70,0.74,0.60)', 'vec3(0.50,0.60,0.50)', 'vec3(1.0)'][md.leaf < 0 ? 4 : md.leaf];
     m.onBeforeCompile = (s) => {
       linkStorm(s);
+      s.uniforms.uTwigN = { value: leavesN };
+      s.uniforms.uBark = { value: bark };
       s.vertexShader = s.vertexShader
         .replace('#include <common>', `#include <common>\n${GLSL_STORM}\nattribute vec2 aLeaf; varying vec3 vLeaf; varying vec3 vTp; flat varying float vFade;`)
         .replace('#include <begin_vertex>', `#include <begin_vertex>
@@ -301,24 +306,31 @@ export class Forest {
  transformed.xz += dw;
  // Each spray of leaves flutters about its stem, harder at the tip.
  float ph = uTime * (6.0 + sp * 0.12) + position.x * 3.1 + position.z * 2.7 + position.y * 1.3;
- transformed += aLeaf.x * uv.y * vec3(sin(ph), 0.6 * sin(ph * 1.31 + 1.0), cos(ph * 0.87)) * min(0.025 + sp * 0.0022, 0.17); }`);
+ transformed += max(0.0, aLeaf.x * 2.5 - 1.5) * vec3(sin(ph), 0.6 * sin(ph * 1.31 + 1.0), cos(ph * 0.87)) * min(0.025 + sp * 0.0022, 0.17); }`);
       s.fragmentShader = s.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vLeaf; varying vec3 vTp; flat varying float vFade; float trans;\n' + DITHER)
+        .replace('#include <common>', '#include <common>\nvarying vec3 vLeaf; varying vec3 vTp; flat varying float vFade; float trans; uniform sampler2D uTwigN; uniform sampler2D uBark;\n' + DITHER)
         .replace('#include <map_fragment>', `
 if (vFade > 0.0 && spk() < vFade) discard;
 trans = 0.0;
 if (vLeaf.x > 0.5) {
-  vec4 tx = texture2D(map, vMapUv * 0.5 + ${cell});
-  if (tx.a < 0.38) discard;
+  vec4 tx = texture2D(map, vMapUv);
+  // Far off, small gaps close up: ask for less of a leaf, or crowns thin out with distance.
+  if (tx.a < mix(0.45, 0.22, smoothstep(15.0, 90.0, length(vViewPosition)))) discard;
   float l = dot(tx.rgb, vec3(0.3, 0.55, 0.15));
-  diffuseColor.rgb = mix(vec3(l), tx.rgb, 0.8) * ${tint} * mix(vec3(0.86, 0.95, 0.9), vec3(1.18, 1.08, 0.86), vLeaf.z) * vLeaf.y;
-  trans = 0.55 * vLeaf.y;
+  diffuseColor.rgb = mix(vec3(l), tx.rgb, 0.72) * ${TINT[md.leaf < 0 ? 6 : md.leaf]} * mix(vec3(0.84, 0.94, 0.9), vec3(1.2, 1.08, 0.84), vLeaf.z) * vLeaf.y;
+  trans = 0.6 * vLeaf.y;
 } else {
-  float b = abs(sin(vMapUv.x * 44.0 + 3.0 * sin(vTp.y * 2.3) + 1.7 * sin(vTp.y * 7.1))); float b2 = fract(sin(dot(floor(vec2(vMapUv.x * 22.0, vTp.y * 9.0)), vec2(12.9, 78.2))) * 43758.5);
-  diffuseColor.rgb = vec3(${md.leaf < 0 ? '0.25,0.225,0.195' : '0.17,0.14,0.112'}) * (0.45 + 0.55 * b) * (0.8 + 0.35 * b2) * vLeaf.y;
+  vec3 bk = texture2D(uBark, vec2(vMapUv.x * ${md.leaf === 5 ? '3.0' : '2.0'}, vTp.y * 0.55)).rgb;
+  diffuseColor.rgb = 2.0 * bk * bk * ${BARK(md.leaf)} * vLeaf.y;
 }`)
         // Leaves are lit from both sides, with light glowing through from behind.
-        .replace('#include <normal_fragment_begin>', 'vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal; float faceDirection = 1.0;')
+        .replace('#include <normal_fragment_begin>', `vec3 normal = normalize(vNormal);
+if (vLeaf.x > 0.5 && length(vViewPosition) < 70.0) {
+  // Each leaf on the card tilts its own way. The card's own axes come from how its picture runs across the screen.
+  vec3 px = dFdx(-vViewPosition), py = dFdy(-vViewPosition); vec2 ux = dFdx(vMapUv), uy = dFdy(vMapUv); vec3 T = normalize(px * uy.y - py * ux.y + 1e-7), B = normalize(py * ux.x - px * uy.x + 1e-7);
+  float dt = sign(ux.x * uy.y - ux.y * uy.x); vec3 tn = texture2D(uTwigN, vMapUv).rgb * 2.0 - 1.0; normal = normalize(normal + (T * tn.x + B * tn.y) * dt * 0.75 * (1.0 - smoothstep(35.0, 70.0, length(vViewPosition))));
+}
+vec3 nonPerturbedNormal = normal; float faceDirection = 1.0;`)
         .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
 #if NUM_DIR_LIGHTS > 0
  if (trans > 0.0) { vec3 ld = directionalLights[0].direction; float bk = pow(clamp(dot(normalize(vViewPosition), -ld), 0.0, 1.0), 3.0) + 0.25 * clamp(-dot(normal, ld), 0.0, 1.0);
@@ -354,12 +366,11 @@ if (vLeaf.x > 0.5) {
     const old = r.getClearColor(new THREE.Color()), oa = r.getClearAlpha(), ac = r.autoClear;
     r.autoClear = false;
     this.models.forEach((md, k) => {
-      const cell = md.leaf < 0 ? [0, 0] : [(md.leaf % 2) * 0.5, md.leaf < 2 ? 0.5 : 0];
       const mat = (mode: number) => new THREE.ShaderMaterial({
-        side: THREE.DoubleSide, uniforms: { map: { value: leaves }, uCell: { value: cell } },
+        side: THREE.DoubleSide, uniforms: { map: { value: leaves }, uBark: { value: bark } },
         vertexShader: 'attribute vec2 aLeaf; varying vec2 vUv; varying vec2 vL; varying vec3 vN; varying vec3 vP; void main(){ vUv = uv; vL = aLeaf; vN = normal; vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-        fragmentShader: `uniform sampler2D map; uniform vec2 uCell; varying vec2 vUv; varying vec2 vL; varying vec3 vN; varying vec3 vP; void main(){ vec3 c = vec3(${md.leaf < 0 ? '0.25,0.225,0.195' : '0.17,0.14,0.112'}) * 0.8 * vL.y;
- if (vL.x > 0.5) { vec4 t = texture2D(map, vUv * 0.5 + uCell); if (t.a < 0.3) discard; float l = dot(t.rgb, vec3(0.3, 0.55, 0.15)); c = mix(vec3(l), t.rgb, 0.8) * ${['vec3(0.62,0.72,0.55)', 'vec3(0.86,0.95,0.80)', 'vec3(0.70,0.74,0.60)', 'vec3(0.50,0.60,0.50)', 'vec3(1.0)'][md.leaf < 0 ? 4 : md.leaf]} * vL.y; }
+        fragmentShader: `uniform sampler2D map; uniform sampler2D uBark; varying vec2 vUv; varying vec2 vL; varying vec3 vN; varying vec3 vP; void main(){ vec3 c = texture2D(uBark, vec2(vUv.x * 2.0, vP.y * 0.55)).rgb; c *= 2.0 * c * ${BARK(md.leaf)} * vL.y;
+ if (vL.x > 0.5) { vec4 t = texture2D(map, vUv); if (t.a < 0.25) discard; float l = dot(t.rgb, vec3(0.3, 0.55, 0.15)); c = mix(vec3(l), t.rgb, 0.72) * ${TINT[md.leaf < 0 ? 6 : md.leaf]} * vL.y; }
  gl_FragColor = ${mode ? 'vec4(normalize(vN) * 0.5 + 0.5, 1.0)' : 'vec4(sqrt(c), 1.0)'}; }`,
       });
       const w = Math.max(md.r * 1.06, 0.1), h = md.h * 1.02;
@@ -372,7 +383,7 @@ if (vLeaf.x > 0.5) {
         sc.add(mesh);
         rt.texture.generateMipmaps = k === N - 1;
         r.setRenderTarget(rt, k);
-        const bg = [0x4c5a30, 0x5f6d3a, 0x55603a, 0x36472c][md.leaf] ?? 0x6b655c;
+        const bg = [0x5d6636, 0x667038, 0x67753a, 0x606a40, 0x455634, 0x535f33][md.leaf] ?? 0x6b655c;
         r.setClearColor(0, 0);
         const back = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.ShaderMaterial({
           depthTest: false, depthWrite: false, uniforms: { c: { value: new THREE.Color(mode ? 0x80c080 : bg).convertLinearToSRGB() } },
@@ -416,12 +427,11 @@ if (vLeaf.x > 0.5) {
     };
     this.models.forEach((md, i) => {
       const d = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide, map: leaves });
-      const cell = md.leaf < 0 ? 'vec2(0.0)' : `vec2(${(md.leaf % 2) * 0.5}, ${md.leaf < 2 ? 0.5 : 0})`;
       d.onBeforeCompile = (s) => {
         s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aLeaf; varying float vLeaf;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvLeaf = aLeaf.x;');
-        s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vLeaf;').replace('#include <map_fragment>', `if (vLeaf > 0.5 && texture2D(map, vMapUv * 0.5 + ${cell}).a < 0.4) discard;`);
+        s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vLeaf;').replace('#include <map_fragment>', `if (vLeaf > 0.5 && texture2D(map, vMapUv).a < 0.4) discard;`);
       };
-      d.customProgramCacheKey = () => `treeD-${md.leaf}`;
+      d.customProgramCacheKey = () => 'treeD';
       this.near.push(inst(this.nearGeo[i], this.mats[i], Math.min(count[i], 140), true));
       this.mid.push(inst(this.farGeo[i], this.mats[i], count[i], true));
       this.near[i].customDepthMaterial = this.mid[i].customDepthMaterial = d;
@@ -443,7 +453,7 @@ if (vLeaf.x > 0.5) {
 vec3 ip = instanceMatrix[3].xyz; vec2 to = normalize(cameraPosition.xz - ip.xz);
 float an = atan(to.x, to.y) - aCard.y; float v = mod(floor(an / 6.2831853 * ${VIEWS}.0 + 0.5), ${VIEWS}.0);
 vU = (vec2(mod(v, 4.0), floor(v / 4.0)) + vec2(position.x + 0.5, position.y) * 0.992 + 0.004) / vec2(4.0, 2.0);
-{ float e = aCard.x > ${OF[4][0] - 0.5} ? ${this.band(OF[4][0])[1].toFixed(2)} : ${this.band(0)[1].toFixed(2)}; vFade = smoothstep(e * 0.82, e, distance(ip.xz, cameraPosition.xz)); }
+{ float e = abs(aCard.x - ${BUSH[0] + 0.5}) < 0.75 ? ${this.band(OF[4][0])[1].toFixed(2)} : ${this.band(0)[1].toFixed(2)}; vFade = smoothstep(e * 0.82, e, distance(ip.xz, cameraPosition.xz)); }
 vM = aCard.x; vRot = aCard.y; vTv = fract(ip.x * 0.137 + ip.z * 0.071);
 vec3 transformed = vec3(to.y * position.x * aCard.z, position.y * aCard.w, -to.x * position.x * aCard.z);`);
       s.fragmentShader = s.fragmentShader

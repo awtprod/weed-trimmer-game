@@ -128,6 +128,8 @@ float k1 = det ? texture(uNoise3, vec3(p * 0.047, 0.22)).r : 0.5;
 vec3 pc = vec3(1.0), t3; vec4 pn = vec4(0.0, 0.0, 0.6, 0.5), t4;
 if (det) { lay(p, LA, 2.7, k1, pc, pn); float m0 = fine * 0.55 + n * 0.45; if (m0 > 0.36) { lay(p + 7.3, LB, 2.3, k1, t3, t4); float mb = smoothstep(0.42, 0.6, m0 + (t4.w - pn.w) * 0.22); pc = mix(pc, t3, mb); pn = mix(pn, t4, mb); } float df = smoothstep(150.0, 220.0, dist); pc = mix(pc, vec3(1.0), df); }
 col *= mix(vec3(1.0), pc, 0.9);
+// Between standing plants the ground is in their shade. Further off, ground and grass are one colour.
+if (ty != 3 && ty != 4) col *= mix(vec3(0.60, 0.56, 0.48), vec3(1.0), max(smoothstep(35.0, 100.0, dist), smoothstep(4.5, 1.0, vRoad)));
 vec3 dc = vec3(1.0); vec4 dn = vec4(0.0, 0.0, 0.6, 0.5); if (det && (uVeg.z > 0.01 || ld.b > 0.2 || ld.g > 0.01 || uTR.w > 0.0 && length(p - uTPos.xz) < uTR.x * 3.0 + 40.0)) lay(p, ${Tex.Dirt}.0, 3.1, k1, dc, dn);
 vec3 dirtC = mix(uPal[13], uPal[14], fine) * dc;
 float d1 = smoothstep(0.55, 0.95, ld.b + (fine - 0.5) * 0.5 + (dn.w - 0.5) * 0.2), d2 = clamp(ld.g * 1.4 * (0.5 + fine), 0.0, 1.0);

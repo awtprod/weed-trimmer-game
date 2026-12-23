@@ -22,6 +22,40 @@ function win(b: Builder, x: number, y: number, z: number, w: number, h: number, 
   }
 }
 
+/** What gathers round any house: gutters and downspouts, vents, a dish, the power meter and a hose. `w`, `d` its size, `h` the height of its eaves, `y0` of its floor, `along` when the ridge runs its long way. */
+function dress(b: Builder, r: Rng, w: number, d: number, h: number, y0: number, along: boolean) {
+  const over = 0.42, G = '#d8d8d0', S = '#8f948f';
+  for (const s of [-1, 1]) {
+    if (along) b.box(0, h - 0.02, s * (d / 2 + over + 0.14), w + 1, 0.11, 0.12, Tex.Plain, G, { hold: 29 });
+    else b.box(s * (w / 2 + over), h - 0.12, 0, 0.12, 0.11, d + 0.9, Tex.Plain, G, { hold: 29 });
+    for (const q of [-1, 1]) {
+      const x = along ? q * (w / 2 - 0.12) : s * (w / 2 + 0.15), z = along ? s * (d / 2 + 0.15) : q * (d / 2 - 0.12);
+      b.box(x, (y0 + h) / 2, z, 0.08, h - y0 - 0.1, 0.08, Tex.Plain, G, { hold: 31 });
+      b.box(along ? x : x + s * 0.2, y0 + 0.04, along ? z + s * 0.2 : z, along ? 0.08 : 0.4, 0.07, along ? 0.4 : 0.08, Tex.Plain, G, { hold: 31 });
+    }
+  }
+  const m = r.chance(0.5) ? 1 : -1;
+  b.box(m * (w / 2 + 0.17), y0 + 1.45, -d * 0.4, 0.13, 0.5, 0.32, Tex.Plain, S, { hold: 42 });
+  b.add('cyl', m * (w / 2 + 0.25), y0 + 1.55, -d * 0.4, 0.2, 0.13, 0.2, Tex.Plain, '#c9d2d0', { rz: Math.PI / 2, hold: 42 });
+  b.add('cyl', m * (w / 2 + 0.15), (y0 + 1.7 + h) / 2, -d * 0.4, 0.05, h - y0 - 1.4, 0.05, Tex.Plain, S, { hold: 42 });
+  // Coiled hose on its tap, and basement or crawl-space vents low in the wall.
+  if (r.chance(0.6)) for (let i = 0; i < 2; i++) b.add('cyl', -m * (w / 2 + 0.2), y0 + 0.55, d * 0.36, 0.5 - i * 0.14, 0.09 + i * 0.05, 0.5 - i * 0.14, Tex.Plain, i ? '#1f3a26' : '#3c6b43', { rz: Math.PI / 2, hold: 25 });
+  if (r.chance(0.55)) {
+    const x = m * w * 0.33, z = along ? -d / 2 - 0.5 : -d * 0.42, y = h + (along ? 0.2 : 0.5);
+    b.add('cyl', x, y + 0.2, z, 0.05, 0.6, 0.05, Tex.Plain, S, { hold: 27 });
+    b.add('cyl', x, y + 0.55, z, 0.62, 0.05, 0.62, Tex.Plain, '#b9bdb9', { rx: 1.0, ry: 0.5, hold: 25 });
+    b.box(x, y + 0.72, z + 0.3, 0.05, 0.05, 0.4, Tex.Plain, S, { rx: -0.5, hold: 25 });
+  }
+}
+
+/** Shutters either side of a window. */
+function shutters(b: Builder, x: number, y: number, z: number, w: number, h: number, ax: 'x' | 'z', col: string) {
+  for (const s of [-1, 1]) {
+    if (ax === 'z') b.box(x + s * (w / 2 + 0.3), y, z, 0.38, h + 0.1, 0.06, Tex.BarnWood, col, { hold: 27 });
+    else b.box(x, y, z + s * (w / 2 + 0.3), 0.06, h + 0.1, 0.38, Tex.BarnWood, col, { hold: 27 });
+  }
+}
+
 /** Wall split into panels, so the storm can peel it one sheet at a time. */
 function wall(b: Builder, x0: number, z0: number, x1: number, z1: number, y0: number, h: number, tex: Tex, col: string, panel = 2.6) {
   const L = Math.hypot(x1 - x0, z1 - z0);
@@ -55,6 +89,7 @@ export function farmhouse(f: PartField, r: Rng, x: number, y: number, z: number,
   const w = r.range(8.5, 11);
   const d = r.range(7.5, 9.5);
   const h = two ? 5.7 : 3;
+  const shut = r.chance(0.65) ? r.pick(['#2f4a44', '#3b3f46', '#6b2f2a', '#2d4258', '#4c5638']) : null;
   b.box(0, 0.2, 0, w + 0.3, 0.7, d + 0.3, Tex.Concrete, '#9b968c', { hold: 200 });
   for (let k = 0; k < (two ? 2 : 1); k++) {
     const y0 = 0.5 + k * 2.85;
@@ -63,22 +98,49 @@ export function farmhouse(f: PartField, r: Rng, x: number, y: number, z: number,
     wall(b, -w / 2, -d / 2, -w / 2, d / 2, y0, 2.85, Tex.Clapboard, col);
     wall(b, w / 2, -d / 2, w / 2, d / 2, y0, 2.85, Tex.Clapboard, col);
     for (const s of [-1, 1]) {
-      for (const wx of [-w * 0.32, w * 0.32]) win(b, wx, y0 + 1.6, s * (d / 2 + 0.11), 1.1, 1.5, 'z', r.chance(0.6));
+      for (const wx of [-w * 0.32, w * 0.32]) {
+        win(b, wx, y0 + 1.6, s * (d / 2 + 0.11), 1.1, 1.5, 'z', r.chance(0.6));
+        if (shut) shutters(b, wx, y0 + 1.6, s * (d / 2 + 0.13), 1.1, 1.5, 'z', shut);
+      }
       for (const wz of [-d * 0.25, d * 0.25]) win(b, s * (w / 2 + 0.11), y0 + 1.6, wz, 1.05, 1.5, 'x', r.chance(0.5));
     }
     if (k) win(b, 0, y0 + 1.6, d / 2 + 0.11, 1.1, 1.5, 'z', true);
   }
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) b.box(sx * w / 2, 0.5 + h / 2, sz * d / 2, 0.26, h, 0.26, Tex.Plain, TRIM);
-  gable(b, 0, 0.5 + h, 0, w, d, r.range(2.2, 3.1), roof, Tex.Clapboard, col);
+  const rise = r.range(2.2, 3.1);
+  gable(b, 0, 0.5 + h, 0, w, d, rise, roof, Tex.Clapboard, col);
+  dress(b, r, w, d, 0.5 + h, 0.5, false);
+  // Boards along the slopes of each gable end, a vent up in the peak, and a pipe or two through the roof.
+  const ga = Math.atan2(rise, w / 2), gl = Math.hypot(w / 2, rise) + 0.45;
+  for (const s of [-1, 1]) {
+    for (const q of [-1, 1]) b.box(q * (w / 4 + 0.2), 0.5 + h + rise / 2 - 0.1, s * (d / 2 + 0.44), gl, 0.2, 0.05, Tex.Plain, TRIM, { rz: -q * ga, hold: 31 });
+    b.box(0, 0.5 + h + rise * 0.55, s * (d / 2 + 0.03), 0.6, 0.8, 0.08, Tex.GarageDoor, '#d9d5c8', { hold: 40 });
+  }
+  b.add('cyl', -w * 0.18, 0.5 + h + rise * 0.72, d * 0.2, 0.11, 0.7, 0.11, Tex.Plain, '#55595a', { hold: 33 });
+  b.add('cyl', w * 0.12, 0.5 + h + rise * 0.8, d * 0.05, 0.3, 0.45, 0.3, Tex.Corrugated, '#a9aca8', { hold: 30 });
   // Porch
   b.box(0, 0.35, d / 2 + 1.2, w * 0.8, 0.25, 2.3, Tex.BarnWood, '#9a8a76', { hold: 60 });
   b.box(0, 3.25, d / 2 + 1.25, w * 0.86, 0.12, 2.7, Tex.Shingle, roof, { rx: 0.13, hold: 32 });
   for (let i = 0; i < 4; i++) b.box(-w * 0.37 + (i * w * 0.74) / 3, 1.8, d / 2 + 2.2, 0.15, 2.8, 0.15, Tex.Plain, TRIM);
-  b.box(-w * 0.22, 0.95, d / 2 + 2.2, w * 0.3, 0.08, 0.08, Tex.Plain, TRIM);
-  b.box(w * 0.22, 0.95, d / 2 + 2.2, w * 0.3, 0.08, 0.08, Tex.Plain, TRIM);
+  b.box(0, 3.0, d / 2 + 2.2, w * 0.8, 0.22, 0.14, Tex.Plain, TRIM, { hold: 34 });
+  for (const s of [-1, 1]) {
+    b.box(s * w * 0.37, 3.12, d / 2 + 1.15, 0.12, 0.2, 2.2, Tex.Plain, TRIM, { hold: 34 });
+    for (const ry of [1.32, 0.62]) b.box(s * w * 0.247, ry, d / 2 + 2.2, w * 0.247, 0.07, 0.09, Tex.Plain, TRIM);
+    for (let i = 0; i < 9; i++) b.box(s * (w * 0.135 + ((i + 0.5) / 9) * w * 0.225), 0.97, d / 2 + 2.2, 0.045, 0.66, 0.045, Tex.Plain, TRIM, { hold: 30 });
+    b.box(s * w * 0.37, 0.8, d / 2 + 2.2, 0.21, 0.7, 0.21, Tex.Plain, TRIM);
+    b.box(s * w * 0.37, 0.12, d / 2 + 1.2, 0.05, 0.3, 2.1, Tex.BarnWood, '#6f6353', { hold: 60 });
+  }
+  // Something to sit on, a light by the door and a mat.
+  if (r.chance(0.7)) { b.box(-w * 0.26, 0.86, d / 2 + 0.62, 1.3, 0.07, 0.5, Tex.BarnWood, '#7d5a3a', { hold: 24 }); b.box(-w * 0.26, 1.18, d / 2 + 0.36, 1.3, 0.5, 0.06, Tex.BarnWood, '#7d5a3a', { hold: 24 }); for (const s of [-1, 1]) b.box(-w * 0.26 + s * 0.6, 0.72, d / 2 + 0.6, 0.06, 0.55, 0.5, Tex.BarnWood, '#6b4c31', { hold: 24 }); }
+  b.box(0.72, 2.25, d / 2 + 0.2, 0.14, 0.26, 0.16, Tex.Plain, '#ffe2ab', { hold: 32, emis: 0.9 });
+  b.box(0, 0.49, d / 2 + 0.7, 0.9, 0.03, 0.5, Tex.Plain, '#4d3f33', { hold: 20 });
+  b.box(0, 1.6, d / 2 + 0.115, 1.24, 2.36, 0.07, Tex.Plain, TRIM, { hold: 41 });
   b.box(0, 1.6, d / 2 + 0.12, 1, 2.2, 0.09, Tex.Door, r.pick(AWN), { hold: 40 });
   b.box(0, 0.12, d / 2 + 2.6, 1.6, 0.3, 0.6, Tex.Concrete, '#aaa69c', { hold: 200 });
-  b.box(w * 0.28, 0.5 + h + 2.2, -d * 0.2, 0.75, 2.6, 0.75, Tex.Brick, '#96523f', { hold: 48 });
+  b.box(0, 0.0, d / 2 + 3.05, 1.6, 0.18, 0.5, Tex.Concrete, '#a29e94', { hold: 200 });
+  b.box(w * 0.28, 0.5 + h + 1.9, -d * 0.2, 0.75, 2.4, 0.75, Tex.Brick, '#96523f', { hold: 48 });
+  b.box(w * 0.28, 0.5 + h + 3.15, -d * 0.2, 0.92, 0.14, 0.92, Tex.Concrete, '#8f8a80', { hold: 44 });
+  b.add('cyl', w * 0.28, 0.5 + h + 3.4, -d * 0.2, 0.28, 0.4, 0.28, Tex.Brick, '#b0684c', { hold: 38 });
   b.box(-w / 2 - 0.6, 0.55, -d * 0.2, 0.9, 0.9, 0.9, Tex.Corrugated, '#c8cac6');
   b.collide(0, 0, w / 2, d / 2, h + 3, 1e6);
   return b.st;
@@ -106,6 +168,15 @@ export function ranch(f: PartField, r: Rng, x: number, y: number, z: number, rot
     for (let i = 0; i < n; i++)
       b.box(-(w + 1) / 2 + ((i + 0.5) / n) * (w + 1), 3 + rise / 2, s * (d / 4 + 0.2), (w + 1) / n, 0.12, Math.hypot(d / 2, rise) + 0.5, Tex.Shingle, roof, { rx: s * a, hold: 36 });
   b.add('prism', 0, 3 + rise / 2, 0, d - 0.05, rise, w, Tex.Clapboard, col, { ry: Math.PI / 2, hold: 46 });
+  dress(b, r, w, d, 3, 0.2, true);
+  b.box(0, 3 + rise + 0.08, 0, w + 1, 0.1, 0.32, Tex.Plain, roof, { hold: 34 });
+  for (const q of [-0.2, 0.1, 0.27]) b.box(w * q, 3 + rise * 0.62, -d * 0.2, 0.32, 0.22, 0.3, Tex.Plain, '#5b5e5f', { hold: 30 });
+  b.box(-w * 0.32, 1.32, d / 2 + 0.1, 4.5, 2.5, 0.09, Tex.Plain, TRIM, { hold: 44 });
+  b.box(w * 0.05, 1.32, d / 2 + 0.1, 1.24, 2.36, 0.08, Tex.Plain, TRIM, { hold: 41 });
+  b.box(w * 0.05 + 0.85, 1.9, d / 2 + 0.2, 0.14, 0.26, 0.16, Tex.Plain, '#ffe2ab', { hold: 32, emis: 0.9 });
+  b.box(w * 0.05, 0.16, d / 2 + 0.8, 1.7, 0.2, 1.3, Tex.Concrete, '#b3aea3', { hold: 200 });
+  // A hoop over the garage on some.
+  if (r.chance(0.35)) { b.box(-w * 0.32, 3.35, d / 2 + 0.75, 1.3, 0.9, 0.05, Tex.Plain, '#e9ebea', { hold: 28 }); b.box(-w * 0.32, 3.05, d / 2 + 1.0, 0.46, 0.03, 0.46, Tex.Plain, '#d2541f', { hold: 28 }); }
   b.box(-w * 0.32, 1.3, d / 2 + 0.12, 4.2, 2.3, 0.09, Tex.GarageDoor, '#efece2', { hold: 43 });
   b.box(w * 0.05, 1.3, d / 2 + 0.12, 1, 2.15, 0.09, Tex.Door, r.pick(AWN), { hold: 40 });
   win(b, w * 0.2, 1.75, d / 2 + 0.11, 1.8, 1.4, 'z', r.chance(0.6));

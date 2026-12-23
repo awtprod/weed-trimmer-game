@@ -12,6 +12,7 @@ await p.waitForFunction(() => window.bu, null, { timeout: 60000 });
 const spots = {
   street: { m: 0, eye: [-60, 2.2, 4], at: [40, 4, -6], fov: 55 },
   house: { m: 0, find: 'house', n: 4, off: [13, 2.4, 15], fov: 50 },
+  ranch: { m: 0, find: 'house', n: 9, off: [12, 2.2, 14], fov: 50 },
   farm: { m: 0, find: 'barn', n: 1, off: [24, 2.6, 30], fov: 50 },
   road: { m: 0, truck: [0.4, 1.7, 12], look: [0, 1.6, -40], fov: 50 },
   tree: { m: 0, tree: 40, off: [9, 2, 10], fov: 50 },

@@ -166,6 +166,15 @@ uniform float uBlur; uniform float uLens; uniform float uShake; uniform float uS
 float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 vec2 h22(vec2 p){ return fract(sin(vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)))) * 43758.5453); }
 vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
+// AgX, after Troy Sobotka's transform with Benjamin Wrensch's fit: bright and strong colours fade toward white the way film does, instead of clipping to neon.
+vec3 agx(vec3 v){
+  v = mat3(0.842479062253094, 0.0423282422610123, 0.0423756549057051, 0.0784335999999992, 0.878468636469772, 0.0784336, 0.0792237451477643, 0.0791661274605434, 0.879142973793104) * v;
+  v = clamp((log2(max(v, 1e-6)) + 12.47393) / 16.5, 0.0, 1.0); vec3 x2 = v * v, x4 = x2 * x2;
+  v = 15.5 * x4 * x2 - 40.14 * x4 * v + 31.96 * x4 - 6.868 * x2 * v + 0.4298 * x2 + 0.1191 * v - 0.00232;
+  float l = dot(v, vec3(0.2126, 0.7152, 0.0722)); v = pow(max(v, 0.0), vec3(1.30)); v = l + 1.30 * (v - l);
+  return clamp(mat3(1.19687900512017, -0.0528968517574562, -0.0529716355144438, -0.0980208811401368, 1.15190312990417, -0.0980434501171241, -0.0990297440797205, -0.0989611768448433, 1.15107367264116) * v, 0.0, 1.0);
+}
+uniform float uTone;
 // Raindrops sitting and sliding on the lens.
 vec3 drops(vec2 uv, float t){
   vec2 off = vec2(0.0); float m = 0.0;
@@ -206,7 +215,7 @@ void main(){
   float ck = uCrack > 0.01 ? cracks(vUv) : 0.0;
   uv += ck * 0.012;
   vec3 col;
-  float ca = 0.0012 + uShake * 0.004;
+  float ca = 0.0004 + uShake * 0.004;
   vec2 dir = c * dot(c, c);
   if (uBlur > 0.004){
     col = vec3(0.0); float w = 0.0;
@@ -226,10 +235,11 @@ void main(){
   col = mix(col, vec3(0.75), ck * 0.65);
   float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
   col = mix(vec3(lum), col, uSat) * uTint;
-  col = aces(col);
+  if (uTone > 0.5){ col = agx(col * 2.1); }
+  else { col = aces(col);
   col = pow(col, vec3(1.0 / 2.2));
-  col = mix(col, col * col * (3.0 - 2.0 * col), 0.28);
-  col *= 1.0 - 0.55 * pow(length(c * vec2(1.0, 0.86)) * 1.25, 3.2);
+  col = mix(col, col * col * (3.0 - 2.0 * col), 0.28); }
+  col *= 1.0 - 0.40 * pow(length(c * vec2(1.0, 0.86)) * 1.25, 3.2);
   col += (h(gl_FragCoord.xy + fract(uTime2 * 7.13) * 911.0) - 0.5) * (0.014 + uNight * 0.03);
   outColor = vec4(col, 1.0);
 }`;
@@ -307,7 +317,7 @@ export class View {
     this.pAo = new Pass(AO, { uDepth: { value: null }, uInvProj: { value: new THREE.Matrix4() }, uPx: { value: new THREE.Vector2() }, uScale: { value: 1 }, uFar: { value: 1 }, uNear: { value: 1 }, uN: { value: 8 } });
     this.pFinal = new Pass(FINAL, {
       uTex: { value: null }, uBloom: { value: null }, uBloomAmt: { value: 0.5 }, uTime2: { value: 0 }, uExposure: { value: 1 }, uBlur: { value: 0 }, uLens: { value: 0 },
-      uShake: { value: 0 }, uSat: { value: 1 }, uTint: { value: new THREE.Vector3(1, 1, 1) }, uNight: { value: 0 }, uAspect: { value: 1.7 }, uMirror: { value: 0 }, uCrack: { value: 0 }, uCrackAt: { value: new THREE.Vector2(0.3, 0.6) },
+      uShake: { value: 0 }, uSat: { value: 1 }, uTint: { value: new THREE.Vector3(1, 1, 1) }, uNight: { value: 0 }, uAspect: { value: 1.7 }, uMirror: { value: 0 }, uCrack: { value: 0 }, uTone: { value: 1 }, uCrackAt: { value: new THREE.Vector2(0.3, 0.6) },
     });
   }
 

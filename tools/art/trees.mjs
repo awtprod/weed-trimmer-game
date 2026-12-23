@@ -22,18 +22,23 @@ const lib = pathToFileURL(`${src}/src/lib/`).href;
 const { Tree } = await import(`${lib}tree.js`);
 const P = (n) => JSON.parse(readFileSync(`${src}/src/lib/presets/${n}.json`));
 const merge = (a, b) => { for (const k in b) a[k] = b[k] && typeof b[k] === 'object' ? merge(a[k] ?? {}, b[k]) : b[k]; return a; };
-// name, preset, height in metres, leaf picture (0 ash, 1 cottonwood, 2 oak, 3 pine), overrides, crown density of the far model
+// name, preset, height in metres, twig picture (0 oak, 1 elm, 2 cottonwood, 3 small-leaved, 4 cedar, 5 pine; two of each in twigs.webp), overrides
 const MODELS = [
-  ['oakA', 'oak_medium', 9.5, 2, { seed: 35729, branch: { children: { 0: 7, 1: 5, 2: 3 }, segments: { 0: 8, 1: 5, 2: 3, 3: 3 } }, leaves: { count: 13, size: 3.3 } }],
-  ['oakB', 'oak_large', 11, 2, { seed: 911, branch: { segments: { 0: 8, 1: 5, 2: 3, 3: 3 }, sections: { 3: 1 } }, leaves: { count: 12, size: 3.6 } }],
-  ['elm', 'ash_medium', 10.5, 0, { seed: 36330, branch: { segments: { 0: 8, 1: 5, 2: 3, 3: 3 }, sections: { 0: 8, 1: 6, 2: 3, 3: 1 } }, leaves: { count: 14, size: 3.6 } }],
-  ['cottonA', 'ash_large', 16, 1, { seed: 77, branch: { segments: { 0: 9, 1: 5, 2: 3, 3: 3 }, sections: { 0: 8, 1: 6, 2: 3, 3: 1 } }, leaves: { count: 14, size: 3.8 } }],
-  ['cottonB', 'ash_medium', 14, 1, { seed: 4242, branch: { angle: { 1: 38 }, length: { 1: 32 }, segments: { 0: 9, 1: 5, 2: 3, 3: 3 }, sections: { 0: 8, 1: 6, 2: 3, 3: 1 } }, leaves: { count: 14, size: 3.6 } }],
-  ['cedar', 'pine_medium', 6.5, 3, { seed: 13977, branch: { children: { 0: 105 }, angle: { 1: 72 }, start: { 1: 0.05 }, length: { 1: 20 }, segments: { 0: 6, 1: 3 }, sections: { 0: 8, 1: 3 }, force: { strength: 0.01 } }, leaves: { count: 11, size: 5.2, start: 0.12 } }],
+  ['oakA', 'oak_medium', 10.5, 0, { seed: 35729, branch: { children: { 0: 7, 1: 5, 2: 3 }, segments: { 0: 8, 1: 5, 2: 3, 3: 3 } }, leaves: { count: 4, size: 7.0 } }],
+  ['oakB', 'oak_large', 12.5, 0, { seed: 911, branch: { segments: { 0: 8, 1: 5, 2: 3, 3: 3 }, sections: { 3: 1 } }, leaves: { count: 4, size: 7.4 } }],
+  ['elm', 'ash_medium', 11.5, 1, { seed: 36330, branch: { segments: { 0: 8, 1: 5, 2: 3, 3: 3 }, sections: { 0: 8, 1: 6, 2: 3, 3: 1 } }, leaves: { count: 4, size: 7.4 } }],
+  ['cottonA', 'ash_large', 17, 2, { seed: 77, branch: { segments: { 0: 9, 1: 5, 2: 3, 3: 3 }, sections: { 0: 8, 1: 6, 2: 3, 3: 1 } }, leaves: { count: 4, size: 7.6 } }],
+  ['cottonB', 'ash_medium', 15, 2, { seed: 4242, branch: { angle: { 1: 38 }, length: { 1: 32 }, segments: { 0: 9, 1: 5, 2: 3, 3: 3 }, sections: { 0: 8, 1: 6, 2: 3, 3: 1 } }, leaves: { count: 4, size: 7.6 } }],
+  ['cedar', 'pine_medium', 6.5, 4, { seed: 13977, branch: { children: { 0: 105 }, angle: { 1: 72 }, start: { 1: 0.05 }, length: { 1: 20 }, segments: { 0: 6, 1: 3 }, sections: { 0: 8, 1: 3 }, force: { strength: 0.01 } }, leaves: { count: 8, size: 6.8, start: 0.12 } }],
   ['dead', 'oak_medium', 8.5, -1, { seed: 5150, branch: { gnarliness: { 1: 0.18, 2: 0.25, 3: 0.2 }, segments: { 0: 8, 1: 5, 2: 4, 3: 3 }, sections: { 3: 3 }, children: { 0: 7, 1: 4, 2: 4 } }, leaves: { count: 0 } }],
-  ['bushA', 'bush_1', 1.7, 0, { seed: 45590, branch: { sections: { 1: 3, 2: 2, 3: 1 }, segments: { 0: 3, 1: 3, 2: 3, 3: 3 } }, leaves: { count: 7, size: 4 } }],
-  ['bushB', 'bush_2', 2.3, 2, { seed: 88, branch: { sections: { 1: 3, 2: 2, 3: 1 }, segments: { 0: 3, 1: 3, 2: 3, 3: 3 } }, leaves: { count: 6, size: 4 } }],
+  ['bushA', 'bush_1', 1.7, 3, { seed: 45590, branch: { sections: { 1: 3, 2: 2, 3: 1 }, segments: { 0: 3, 1: 3, 2: 3, 3: 3 } }, leaves: { count: 7, size: 4.6 } }],
+  ['bushB', 'bush_2', 2.3, 3, { seed: 88, branch: { sections: { 1: 3, 2: 2, 3: 1 }, segments: { 0: 3, 1: 3, 2: 3, 3: 3 } }, leaves: { count: 6, size: 4.6 } }],
+  // Loblolly pine: a tall bare trunk and a loose, open crown.
+  ['pineA', 'pine_large', 21, 5, { seed: 40, branch: { children: { 0: 44 }, angle: { 1: 66 }, start: { 1: 0.5 }, length: { 1: 17 }, gnarliness: { 0: 0.02, 1: 0.16 }, segments: { 0: 8, 1: 4 }, sections: { 0: 10, 1: 5 }, force: { strength: 0.012 } }, leaves: { count: 11, size: 7.0, start: 0.2 } }],
+  ['pineB', 'pine_large', 17, 5, { seed: 7131, branch: { children: { 0: 40 }, angle: { 1: 62 }, start: { 1: 0.42 }, length: { 1: 19 }, gnarliness: { 0: 0.03, 1: 0.18 }, segments: { 0: 8, 1: 4 }, sections: { 0: 10, 1: 5 }, force: { strength: 0.012 } }, leaves: { count: 11, size: 7.2, start: 0.2 } }],
 ];
+/** Where a twig picture sits in twigs.webp, 4 across and 3 down, a little inside its edge. */
+const cellUv = (leaf, q, u, v) => { const c = leaf * 2 + (q % 2), m = 0.006; return [(c % 4 + m + u * (1 - 2 * m)) / 4, 1 - (Math.floor(c / 4) + 1 - m - v * (1 - 2 * m)) / 3]; };
 const bufs = [], models = [];
 let at = 0;
 for (const [name, preset, H, leaf, over] of MODELS) {
@@ -72,14 +77,14 @@ for (const [name, preset, H, leaf, over] of MODELS) {
       }
     }
     // Far model: every third card, grown to cover the same area.
-    const Q = L.verts.length / 12, step = lod ? 5 : 1, grow = lod ? 1.75 : 1;
+    const Q = leaf < 0 ? 0 : L.verts.length / 12, step = lod ? 5 : 1, grow = lod ? 1.75 : 1;
     for (let q = 0; q < Q; q += step) {
       const o = vs.length, cx = [0, 1, 2].map((a) => (L.verts[q * 12 + a] + L.verts[q * 12 + 3 + a] + L.verts[q * 12 + 6 + a] + L.verts[q * 12 + 9 + a]) / 4 * k);
       for (let e = 0; e < 4; e++) {
         const p = [0, 1, 2].map((a) => cx[a] + (L.verts[q * 12 + e * 3 + a] * k - cx[a]) * grow);
         const v = [0, 1, 2].map((a) => (p[a] - c[a]) / r[a]), d = Math.hypot(...v);
         const n = [v[0], v[1] * 0.9 + 0.3, v[2]], nl = Math.hypot(...n) || 1;
-        vs.push({ p, n: n.map((x) => x / nl), uv: [L.uvs[q * 8 + e * 2], L.uvs[q * 8 + e * 2 + 1]], ao: Math.min(1, 0.22 + 0.62 * Math.min(1.1, d) ** 1.6 + 0.16 * Math.max(0, v[1])), l: 1 });
+        vs.push({ p, n: n.map((x) => x / nl), uv: cellUv(leaf, q + (q >> 2), L.uvs[q * 8 + e * 2], L.uvs[q * 8 + e * 2 + 1]), ao: Math.min(1, 0.42 + 0.46 * Math.min(1.1, d) ** 1.6 + 0.14 * Math.max(0, v[1])), l: 0.6 + 0.4 * L.uvs[q * 8 + e * 2 + 1] });
       }
       ix.push(o, o + 1, o + 2, o, o + 2, o + 3);
     }
@@ -96,7 +101,7 @@ for (const [name, preset, H, leaf, over] of MODELS) {
     bufs.push(vb, ib, pad); at += vb.length + ib.length + pad.length;
   }
   models.push({ name, h: H, leaf, r: Math.max(r[0] + Math.abs(c[0]), r[2] + Math.abs(c[2])), trunk: t.options.branch.radius[0] * k, lods });
-  console.log(name, 'tris', lods.map((l) => l.ni / 3).join(' / '), 'radius', models.at(-1).r.toFixed(1), 'trunk', models.at(-1).trunk.toFixed(2));
+  console.log(name, 'tris', lods.map((l) => l.ni / 3).join(' / '), 'radius', models.at(-1).r.toFixed(1), 'twig', (t.options.leaves.size * k).toFixed(2) + ' m', 'cards', L.verts.length / 12, 'trunk', models.at(-1).trunk.toFixed(2));
 }
 const head = Buffer.from(JSON.stringify({ models })), len = Buffer.alloc(4), padH = Buffer.alloc((4 - (head.length % 4)) % 4, 32);
 len.writeUInt32LE(head.length + padH.length);

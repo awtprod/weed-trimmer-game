@@ -138,7 +138,7 @@ export const PLACES: Record<PlaceId, Place> = {
       ...HOME, pasture: [[0.065, 0.12, 0.03], [0.13, 0.17, 0.05]], verge: [[0.07, 0.13, 0.03], [0.14, 0.185, 0.055]], thatch: [0.25, 0.17, 0.085], plowed: [[0.19, 0.075, 0.035], [0.30, 0.13, 0.065]],
       dirt: [[0.31, 0.125, 0.055], [0.43, 0.205, 0.10]], blade: [[0.13, 0.235, 0.055], [0.26, 0.30, 0.10]], dry: [0.32, 0.26, 0.11], mown: [0.14, 0.215, 0.06],
     },
-    trees: { belts: 20, lone: 1200, roadside: 0.12, creek: 4, brush: 1.6, woods: 0.3, kinds: [2, 2, 2, 0, 1], size: [0.95, 1.75] }, farms: 24, fence: 0.8, marks: {},
+    trees: { belts: 20, lone: 1200, roadside: 0.12, creek: 4, brush: 1.6, woods: 0.3, kinds: [5, 5, 5, 5, 0, 1], size: [0.95, 1.75] }, farms: 24, fence: 0.8, marks: {},
   },
   badlands: {
     id: 'badlands', name: 'Dakota Badlands', region: 'The Badlands, South Dakota', about: 'Striped clay spires with grass in between.', town: 'Rubble', people: '64',
