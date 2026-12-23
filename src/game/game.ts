@@ -117,6 +117,8 @@ export class Game {
   private hitch = 0;
   private holdT = 0;
   private bestStart = 0;
+  /** Missions whose briefing has been heard this visit. */
+  private briefed = new Set<string>();
   private lookUp = 0;
   private hitAt = -9;
   private finish: THREE.Group;
@@ -183,11 +185,20 @@ export class Game {
     };
     this.tornado.onLunge = () => {
       if (this.phase !== 'play') return;
-      this.voice.say(this.tornado.gapTo(this.truck.p.x, this.truck.p.z) < 95 ? 'close' : 'backup', 5, 3);
+      this.voice.say(Math.random() < 0.65 ? 'lunge' : this.tornado.gapTo(this.truck.p.x, this.truck.p.z) < 95 ? 'close' : 'backup', 5, 3);
       this.ui.pop('It sped up!', '#ff9d8c');
       this.shake(0.3);
     };
-    this.wx.onThunder = (d) => this.snd.thunder(d);
+    this.tornado.onShape = (id) => {
+      if (this.phase === 'play' && this.stage === 0) this.voice.say(`new_${id}`, 3, 6);
+    };
+    this.tornado.onTwin = () => {
+      if (this.phase === 'play' && this.stage === 0) this.voice.say('twin', 4, 20);
+    };
+    this.wx.onThunder = (d) => {
+      this.snd.thunder(d);
+      if (d < 900 && this.phase === 'play' && this.t > 12) this.voice.say('bolt', 2, 25);
+    };
     world.onBreak = (e) => {
       const d = Math.hypot(e.x - this.truck.p.x, e.z - this.truck.p.z);
       if (d > 520) return;
@@ -276,6 +287,7 @@ export class Game {
       Object.assign(this.tornado.seen, { x: this.truck.p.x, z: this.truck.p.z });
       this.tornado.place(q.x + q.tx * over, q.z + q.tz * over, m.shape, 1);
       this.tornado.follow({ road: this.road, dir: m.dir, gap: m.gap, min: m.min, max: m.max, lunge: m.lunge, sway: m.kind === 'probes' ? 34 : m.kind === 'trailer' ? 9 : 18 }, ts);
+      this.tornado.live(m.life, 9);
     }
     this.wx.rainAmount = m.rain;
     this.wx.hailAmount = m.hail;
@@ -294,7 +306,10 @@ export class Game {
     this.headS = m.s + m.dir * 130;
     this.pickS = 260;
     this.bestStart = this.save.best[m.id]?.score ?? 0;
-    this.voice.sequence(m.intro);
+    // Second time round he has something new to say instead of the whole briefing.
+    const again = this.briefed.has(m.id);
+    this.briefed.add(m.id);
+    this.voice.sequence(again ? (Math.random() < 0.4 ? [this.voice.pick('dana_again'), this.voice.pick('again')] : [this.voice.pick('again')]) : m.intro.map((l) => (l === 'backup' ? this.voice.pick('backup') : l)));
     this.music.playing = true;
     this.music.station = this.radio === 2 ? 2 : m.mood === 'night' ? 1 : this.radio;
     this.fillRoad(true);
@@ -425,7 +440,7 @@ export class Game {
     // Damage climbs faster than speed, the way crash energy does. Cars crumple, so they are kinder than walls.
     this.damage(again * (soft ? 0.32 : kind === 'car' ? 0.33 : 0.55) * Math.max(0, speed - (soft ? 1.6 : 2)) ** 1.4);
     if (this.phase === 'play') {
-      if (kind === 'mailbox') this.voice.say('hit_06', 3, 14);
+      if (kind === 'mailbox') this.voice.say('mail', 3, 14);
       else if (speed > 4) this.voice.say('hit', 3, 9);
       if (Math.random() < 0.6) this.chat('hit');
     }
@@ -467,7 +482,7 @@ export class Game {
     this.phase = 'won';
     this.endT = 0;
     this.score += Math.round(this.truck.health * 25);
-    this.voice.sequence([['win_01', 'win_02', 'win_03'][Math.floor(Math.random() * 3)], 'dana_win']);
+    this.voice.sequence([this.voice.pick('win'), this.voice.pick('dana_win')]);
     this.snd.good(0);
     if (this.tornado.chase) {
       this.tornado.chase.max = 0;
@@ -634,7 +649,7 @@ export class Game {
         this.endT = 0;
         tr.lofted = true;
         tr.v.y += 9;
-        this.voice.sequence([['close_06', 'lose_01', 'lose_02'][Math.floor(Math.random() * 3)]]);
+        this.voice.sequence([Math.random() < 0.2 ? 'close_06' : this.voice.pick('lose')]);
         this.reason = 'The tornado drove for a while.';
         this.chat('lose');
         this.chat('lose');
@@ -646,7 +661,7 @@ export class Game {
       if (this.phase === 'caught' && this.endT > 4.6) {
         this.phase = 'lost';
         this.endT = 0;
-        this.voice.sequence([Math.random() < 0.5 ? 'lose_03' : 'dana_lose']);
+        this.voice.sequence([Math.random() < 0.5 ? 'lose_03' : this.voice.pick('dana_lose')]);
         this.finishUp();
         this.phase = 'paused';
       } else if (this.phase === 'lost' && this.endT > 2.4) {
@@ -691,9 +706,9 @@ export class Game {
       if (framed && gap < 420) this.viewers += dt * 13000 * heat * (tr.long < -4 ? 1 : 0.45);
       else {
         this.viewers = Math.max(4, this.viewers - dt * (6000 + this.viewers * 0.022));
-        if (this.t > 12) this.voice.say('shot_03', 3, 9);
+        if (this.t > 12) this.voice.say('lost', 3, 9);
       }
-      if (framed) this.voice.say('shot_01', 1, 24);
+      if (framed) this.voice.say('film', 1, 24);
       h.big = fmt(this.viewers);
       h.progress = this.viewers / 1e6;
       h.hint = framed ? (gap < 420 ? 'In frame. Closer pays more.' : 'Too far away to see it.') : 'Point the nose at the tornado.';
@@ -714,7 +729,9 @@ export class Game {
       const lv = Math.floor(this.prog / 1100);
       if (lv > this.endless) {
         this.endless = lv;
-        this.tornado.morph((['cone', 'stovepipe', 'drill', 'multi', 'wedge'] as ShapeId[])[Math.min(4, lv)]);
+        const now = (['cone', 'stovepipe', 'drill', 'multi', 'wedge'] as ShapeId[])[Math.min(4, lv)];
+        this.tornado.morph(now);
+        this.tornado.live({ arc: ['trunk', 'bowl', 'multi', now], hold: 16, twins: 0.35 }, 15);
         const mood = (['supercell', 'golden', 'green', 'steel', 'night'] as const)[lv % 5];
         // Swap the light on a lightning strike so the cut is hidden by the flash.
         this.wx.strike(this.cam.position, this.camYaw, 700);
@@ -722,7 +739,7 @@ export class Game {
         this.wx.rainAmount = [0.15, 0, 0.5, 0.35, 1][lv % 5];
         this.wx.hailAmount = lv % 5 === 2 ? 0.35 : 0;
         this.wx.boltEvery = lv % 5 === 4 ? 3.5 : 9;
-        this.ui.pop(`Stage ${lv + 1}: ${SHAPES[(['cone', 'stovepipe', 'drill', 'multi', 'wedge'] as ShapeId[])[Math.min(4, lv)]].name}`, '#f0b51c');
+        this.ui.pop(`Stage ${lv + 1}: ${SHAPES[now].name}`, '#f0b51c');
         this.snd.good(lv);
       }
     } else if (m.kind === 'finale') this.finaleRules(dt, gap);
@@ -790,7 +807,7 @@ export class Game {
         this.snd.moo(false);
         this.snd.good(this.roof.length);
         this.ui.pop('Cow secured +900', '#f0b51c');
-        this.voice.say(Math.random() < 0.6 ? 'cow_01' : 'cow_02', 5, 3);
+        this.voice.say('caught', 5, 3);
         this.chat('cow');
         if (this.roof.length >= 5) this.win();
         return false;
@@ -808,7 +825,7 @@ export class Game {
     c.v.copy(this.truck.v).multiplyScalar(0.5);
     c.v.y = 5;
     c.w.set(3, 1, 2);
-    this.voice.say('cow_03', 6, 3);
+    this.voice.say('missed', 6, 3);
     this.snd.moo(true);
   }
   private roofCows() {
@@ -844,7 +861,7 @@ export class Game {
     this.probes.push({ x, z, min: 1e9, done: false, mesh });
     this.probeStock--;
     this.snd.clunk();
-    this.voice.say('probe_01', 4, 4);
+    this.voice.say('planted', 4, 4);
   }
   private probeRules(gap: number) {
     const h = this.hud;
@@ -864,12 +881,12 @@ export class Game {
         this.score += pts;
         this.ui.pop(`Direct hit +${fmt(pts)}`, '#f0b51c');
         this.snd.good(this.probeHits);
-        this.voice.say('probe_02', 5, 3);
+        this.voice.say('gotit', 5, 3);
         if (this.probeHits >= 5) this.win();
       } else if (d > p.min + 45 && p.min < 160) {
         p.done = true;
         this.ui.pop('It missed the probe', '#ffb3a6');
-        this.voice.say('probe_03', 4, 4);
+        this.voice.say('missit', 4, 4);
       }
     }
     if (this.probeStock <= 0 && this.probeHits < 5 && this.probes.every((p) => p.done)) this.lose('Out of probes. Dana has questions about the budget.');
@@ -883,8 +900,10 @@ export class Game {
       const left = m.length - this.prog;
       h.big = `${fmt(Math.max(0, left * FT))} ft to go`;
       h.progress = this.prog / m.length;
-      if (this.t > 18) this.voice.say('wedge_01', 2, 45);
-      if (left <= 0) {
+            if (left <= 0) {
+        // It arrives as a wedge and stays one.
+        this.tornado.live(null);
+        this.tornado.morph('wedge');
         this.stage = 1;
         this.voice.say('anchor_01', 8, 0);
         this.finish.visible = false;
@@ -972,6 +991,7 @@ export class Game {
         const z = clamp(this.truck.p.z + Math.cos(a) * d, -2700, 2700);
         const shape = (['rope', 'cone', 'stovepipe', 'drill', 'multi', 'wedge'] as ShapeId[])[Math.floor(Math.random() * 6)];
         t.place(x, z, shape, 0);
+        t.live({ arc: ([['cone', 'bowl', 'wedge', 'multi', 'rope'], ['stovepipe', 'multi', 'cone', 'trunk'], ['trunk', 'drill', 'cone', 'bowl', 'trunk']] as ShapeId[][])[Math.floor(Math.random() * 3)], hold: 20, twins: 0.35 }, 18);
         t.want = 1;
         t.wander = true;
         t.heading = Math.atan2(this.truck.p.x - x, this.truck.p.z - z) + (Math.random() - 0.5) * 0.8;
@@ -981,6 +1001,7 @@ export class Game {
       } else {
         t.want = 0;
         t.morph('rope');
+        this.voice.say('new_rope', 2, 5);
         this.freeT = 20;
       }
     }
@@ -1019,9 +1040,13 @@ export class Game {
       if (vl < 3) this.voice.say('backup', gap < 60 ? 3 : 2, every);
       if (gap > 300 && this.t > 20 && m.kind !== 'finale') this.voice.say('safe', 1, 22);
       // He never really stops talking. Anything more urgent cuts him off.
+      if (gap > 85 && this.t > 16) this.voice.call(34);
+      if (m.mood === 'night') this.voice.say(U.uFlash.value > 0.5 || U.uGlow.value.w > 0.6 ? 'lit' : 'dark', 1, 17);
+      if (m.kind === 'trailer') this.voice.say('tow', 1, 24);
+      if (m.kind === 'convoy' && this.t > 8) this.voice.say('jam', 1, 24);
+      if (this.t > 10 && Math.hypot(tr.p.x, tr.p.z) < 230) this.voice.say('town', 1, 30);
+      if (this.t > 9) this.voice.say('sky', 1, 21);
       if (this.t > 6) this.voice.say('ramble', 1, gap < 200 ? 6 : 9);
-      if (m.mood === 'night') this.voice.say(U.uFlash.value > 0.5 ? 'night_02' : 'night_01', 1, 26);
-      if (m.kind === 'trailer') this.voice.say('trailer_02', 1, 34);
       if (this.wx.hailAmount > 0.2) this.voice.say('haz_hail', 1, 45);
     }
     // Road ahead of the tailgate: bends first, then things to hit.
@@ -1413,7 +1438,7 @@ export class Game {
     h.health = tr.health;
     h.gapFt = gap * FT;
     h.hideStorm = !storm;
-    h.stormName = `${SHAPES[(Object.keys(SHAPES) as ShapeId[]).reduce((a, b) => (Math.abs(SHAPES[a].r0 - this.tornado.shape.r0) + Math.abs(SHAPES[a].r1 - this.tornado.shape.r1) < Math.abs(SHAPES[b].r0 - this.tornado.shape.r0) + Math.abs(SHAPES[b].r1 - this.tornado.shape.r1) ? a : b))].name}${this.mult > 1 ? `, score x${this.mult}` : ''}`;
+    h.stormName = `${SHAPES[this.tornado.id].name}${this.mult > 1 ? `, score x${this.mult}` : ''}`;
     h.danger = storm ? sat(1 - gap / 75) * (1 - U.uEye.value) : 0;
     h.steer = tr.steer;
     h.viewers = this.viewers;

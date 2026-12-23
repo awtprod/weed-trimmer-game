@@ -117,7 +117,7 @@ void main(){
   for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++){ vec2 u = vUv + vec2(x, y) * uPx; float k = step(1.0, texture(uDepth, u).r); vec3 c = texture(uNew, u).rgb; m1 += c * k; m2 += c * c * k; w += k; }
   m1 /= w; vec3 sd = sqrt(max(m2 / w - m1 * m1, 0.0)) * 1.6 + 0.004;
   vec2 u = q.xy / q.w * 0.5 + 0.5; vec3 c = m1;
-  if (q.w > 0.0 && u.x > 0.0 && u.y > 0.0 && u.x < 1.0 && u.y < 1.0){ vec4 o = texture(uOld, u); if (o.a < 0.002) c = mix(n.rgb, clamp(o.rgb, m1 - sd, m1 + sd), uKeep); }
+  if (q.w > 0.0 && u.x > 0.0 && u.y > 0.0 && u.x < 1.0 && u.y < 1.0){ vec4 o = texture(uOld, u); if (o.a < 0.002) c = mix(n.rgb, clamp(o.rgb, m1 - sd, m1 + sd), uKeep * (1.0 - 0.42 * n.a)); }
   outColor = vec4(c, 0.0);
 }`;
 
@@ -277,7 +277,7 @@ export class View {
 
   constructor(private r: THREE.WebGLRenderer, public opts: ViewOpts) {
     this.pAtmos = new Pass(ATMOS_FRAG, {
-      ...haze(), uTime: U.uTime, uNoise3: U.uNoise3, uTPos: U.uTPos, uTTop: U.uTTop, uTR: U.uTR, uTShape: U.uTShape, uTRot: U.uTRot, uEye: U.uEye, uWind: U.uWind, uDust: U.uDust, uCell: U.uCell,
+      ...haze(), uTime: U.uTime, uNoise3: U.uNoise3, uTPos: U.uTPos, uTTop: U.uTTop, uTR: U.uTR, uTShape: U.uTShape, uTRot: U.uTRot, uEye: U.uEye, uWind: U.uWind, uDust: U.uDust, uCell: U.uCell, uGlow: U.uGlow, uTwin: U.uTwin,
       uDepth: { value: null }, uInvViewProj: { value: this.inv }, uCam: { value: this.pos }, uFrame: { value: 0 }, uSkySteps: { value: 16 }, uFunnelSteps: { value: 40 },
     });
     this.pComp = new Pass(COMP, {

@@ -10,8 +10,8 @@ float sceneZ(){ float d = texture2D(uDepthTex, gl_FragCoord.xy / uRes).r; return
 `;
 const PROJ = /* glsl */ `uniform mat4 projectionMatrix; float projZ(float d){ return -projectionMatrix[3][2] / (d * 2.0 - 1.0 + projectionMatrix[2][2]); }`;
 
-const stormU = () => ({ uTime: U.uTime, uTPos: U.uTPos, uTTop: U.uTTop, uTR: U.uTR, uTShape: U.uTShape, uTRot: U.uTRot, uWind: U.uWind });
-const litU = () => ({ uHorizon: U.uHorizon, uCloudLight: U.uCloudLight, uFlash: U.uFlash, uDust: U.uDust });
+const stormU = () => ({ uTime: U.uTime, uTPos: U.uTPos, uTTop: U.uTTop, uTR: U.uTR, uTShape: U.uTShape, uTRot: U.uTRot, uWind: U.uWind, uCell: U.uCell });
+const litU = () => ({ uHorizon: U.uHorizon, uCloudLight: U.uCloudLight, uFlash: U.uFlash, uDust: U.uDust, uCloudDark: U.uCloudDark, uGlow: U.uGlow });
 
 function quads(n: number, seed: number) {
   const g = new THREE.InstancedBufferGeometry();
@@ -35,6 +35,8 @@ export class Weather {
   private hail: THREE.Mesh;
   private straw: THREE.Mesh;
   private orbit: THREE.Mesh;
+  private scud: THREE.Mesh;
+  private inflow: THREE.Mesh;
   private uRainAmt = { value: 0 };
   private uHailAmt = { value: 0 };
   private uVel = { value: new THREE.Vector3() };
@@ -131,6 +133,58 @@ void main(){
   vA = uTR.w * smoothstep(0.0, 0.06, life) * smoothstep(1.0, 0.75, life) * smoothstep(1500.0, 700.0, d);
   gl_Position = projectionMatrix * mv;
 }`, `varying vec4 vS; void main(){ if (vA < 0.05 || vZ < sceneZ()) discard; vec2 e = vS.xy; float k = vS.z * 40.0; if (abs(e.x) > 0.8 + 0.2 * sin(e.y * 5.0 + k) || abs(e.y) > 0.72 + 0.28 * sin(e.x * 4.0 + k * 1.7) || e.x + e.y * sin(k) > 1.05 + 0.4 * sin(k * 3.1)) discard; vec3 c = mix(vec3(0.035, 0.03, 0.026), uDust * 0.55, vQ.x); c *= 0.25 + min(uCloudLight * 2.6, vec3(0.9)); c += uCloudLight * 0.35 * vQ.y * step(0.7, vQ.x); gl_FragColor = vec4(c + uFlash * 0.06, vA); }`, {});
+
+    const soft = `
+uniform vec3 uCloudDark; uniform vec4 uGlow; varying vec4 vS; varying float vD;
+float h2(vec2 p){ return fract(sin(dot(p, vec2(41.3, 289.1))) * 45758.5); }
+float vn2(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h2(i), h2(i + vec2(1, 0)), f.x), mix(h2(i + vec2(0, 1)), h2(i + 1.0), f.x), f.y); }
+`;
+    // Ragged scraps of low cloud, drawn in around the wall cloud and up into it.
+    this.scud = mk(quads(Math.round(64 * Math.min(1, density)), 6), `
+uniform vec4 uCell; varying vec4 vS; varying float vD; varying float vZ; varying vec2 vQ; varying float vA;
+void main(){
+  float life = fract(aRnd.x + uTime * (0.045 + 0.03 * aRnd.y)), k = life * life * (3.0 - 2.0 * life);
+  vec2 c = uTPos.xz + uTTop; float R = mix(uCell.x * (1.7 + 1.3 * aRnd.z), uCell.x * 0.95, k);
+  // The nearer in, the faster around.
+  float ang = aRnd.w * 6.283 + floor(aRnd.x + uTime * (0.045 + 0.03 * aRnd.y)) * 2.4 + life * (1.4 + 1.5 * aRnd.y) + k * k * 1.1;
+  float y = mix(uTR.z * (0.62 + 0.3 * aRnd.w), uCell.y + 25.0, k * k);
+  vec3 p = vec3(c.x + cos(ang) * R, uTPos.y + y, c.y + sin(ang) * R);
+  float d = length(p - cameraPosition), s = mix(20.0, 56.0, aRnd.z) * (0.6 + 0.9 * sin(life * 3.1416));
+  vec2 f = normalize(c - cameraPosition.xz), o = p.xz - c;
+  float behind = smoothstep(-0.1, 0.35, dot(o, f) / R) * smoothstep(1.25, 0.85, abs(o.x * f.y - o.y * f.x) / uCell.x);
+  vec4 mv = viewMatrix * vec4(p, 1.0); { float t = (aRnd.y - 0.5) * 0.9; mv.xy += mat2(cos(t), sin(t), -sin(t), cos(t)) * (position.xy * s * vec2(2.0, 0.72)); } vZ = mv.z; vQ = position.xy; vS = vec4(aRnd.xzw * 40.0, uTime * 0.16); vD = d;
+  vA = uTR.w * smoothstep(0.0, 0.22, life) * smoothstep(1.0, 0.72, life) * (1.0 - behind) * smoothstep(90.0, 240.0, d) * smoothstep(30.0, 130.0, length(cameraPosition.xz - uTPos.xz) - uTR.x);
+  gl_Position = projectionMatrix * mv;
+}`, `${soft}void main(){
+  float r = length(vQ); if (vA < 0.01 || r > 1.0 || vZ < sceneZ()) discard;
+  vec2 q = vQ * vec2(2.6, 1.5) + vS.xy; float n = vn2(q + vec2(vS.w, -vS.w * 2.0)) * 0.55 + vn2(q * 2.7 - vS.w * 1.6) * 0.3 + vn2(q * 6.1 + vS.w) * 0.15;
+  float a = smoothstep(0.34, 1.0, n + 0.5 - r * 0.95); if (a < 0.01) discard;
+  vec3 c = mix(uCloudDark * 0.75, uCloudLight * 0.46, clamp(n * 1.2 + vQ.y * 0.3 - 0.2, 0.0, 1.0)); c = mix(c, uHorizon * 0.45, 1.0 - exp(-vD * 0.00022));
+  gl_FragColor = vec4(c + vec3(0.5, 0.55, 0.8) * (uFlash + uGlow.w * 0.5) * 0.14, a * vA * 0.8); }`, { uCell: U.uCell });
+    // Dust streaming in over the ground toward the foot of the funnel.
+    this.inflow = mk(quads(Math.round(130 * Math.min(1, density)), 7), `
+varying vec4 vS; varying float vD; varying float vZ; varying vec2 vQ; varying float vA;
+void main(){
+  float life = fract(aRnd.x + uTime * (0.16 + 0.12 * aRnd.y)), k = 1.0 - pow(1.0 - life, 0.75);
+  float R0 = uTShape.z * (1.8 + 2.4 * aRnd.z) + 60.0, R1 = uTR.x + uTShape.z * 0.45, R = mix(R0, R1, k);
+  float ang = aRnd.w * 6.283 + floor(aRnd.x + uTime * (0.16 + 0.12 * aRnd.y)) * 2.4 + log(R0 / R) * 1.5;
+  vec2 u = vec2(cos(ang), sin(ang)); vec3 p = vec3(uTPos.x + u.x * R, uTPos.y + 1.0 + 2.5 * aRnd.y + life * life * 4.0, uTPos.z + u.y * R);
+  vec3 dir = normalize(vec3(-u.x - u.y * 1.5, 0.12, -u.y + u.x * 1.5));
+  vec4 mv = viewMatrix * vec4(p, 1.0); vec2 sd = (viewMatrix * vec4(dir, 0.0)).xy; float sl = length(sd); sd = sl > 0.05 ? sd / sl : vec2(1.0, 0.0);
+  float s = mix(3.0, 8.0, aRnd.y) * (0.6 + life);
+  mv.xy += sd * position.x * s * (1.0 + 3.2 * sl) + vec2(-sd.y, sd.x) * position.y * s * 0.62; vZ = mv.z; vQ = position.xy; vD = length(p - cameraPosition); vS = vec4(aRnd.xzw * 40.0, uTime * 1.6);
+  // Nothing right in front of the funnel, where it would only veil it.
+  vec2 f = normalize(uTPos.xz - cameraPosition.xz), o = p.xz - uTPos.xz; float front = smoothstep(0.0, -20.0, dot(o, f)) * smoothstep(1.6, 0.7, abs(o.x * f.y - o.y * f.x) / (uTR.x + 25.0));
+  vA = uTR.w * smoothstep(0.0, 0.2, life) * smoothstep(1.0, 0.7, life) * smoothstep(12.0, 45.0, vD) * smoothstep(1400.0, 800.0, vD) * (1.0 - 0.75 * front);
+  gl_Position = projectionMatrix * mv;
+}`, `${soft}void main(){
+  float r = length(vQ), z = sceneZ(); if (vA < 0.01 || r > 1.0 || vZ < z) discard;
+  vec2 q = vQ * vec2(1.6, 2.4) + vS.xy; q.x -= vS.w; float n = vn2(q) * 0.6 + vn2(q * 2.9) * 0.4;
+  float a = smoothstep(0.25, 0.85, n + 0.45 - r) * clamp((vZ - z) * 0.12, 0.0, 1.0);
+  vec3 c = uDust * (0.35 + 0.9 * n) * (0.25 + uCloudLight * 1.1); c = mix(c, uHorizon * 0.42, 1.0 - exp(-vD * 0.0006));
+  gl_FragColor = vec4(c + uFlash * 0.05, a * vA * 0.3); }`, {});
+    this.scud.renderOrder = -2;
+    this.inflow.renderOrder = -1;
 
     this.pGeo = quads(MAXP, 5);
     this.pGeo.setAttribute('aP', this.pPos);
@@ -251,6 +305,8 @@ void main(){ if (vZ < sceneZ()) discard; float d = length(vec2(vP.x, vP.y - clam
     this.rain.visible = this.uRainAmt.value > 0.01;
     this.hail.visible = this.uHailAmt.value > 0.01;
     this.orbit.visible = U.uTR.value.w > 0.05;
+    // Inside the finale's eye there is only clear air.
+    this.inflow.visible = this.scud.visible = this.orbit.visible && U.uEye.value < 0.05;
     this.straw.visible = true;
     this.uVel.value.copy(vel);
     if (this.boltEvery > 0) {

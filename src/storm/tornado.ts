@@ -1,4 +1,4 @@
-import { clamp, damp, lerp } from '../core/math';
+import { clamp, damp, lerp, TAU } from '../core/math';
 import type { Road } from '../world/roads';
 import type { World } from '../world/world';
 import { U } from './shared';
@@ -11,9 +11,15 @@ export const SHAPES = {
   stovepipe: { name: 'Stovepipe', r0: 32, r1: 128, h: 285, rope: 24, debris: 84, dh: 74, power: 1.9, ground: 1, sub: 0, spin: 2.1 },
   drill: { name: 'Drillbit', r0: 14, r1: 98, h: 290, rope: 34, debris: 58, dh: 66, power: 1.2, ground: 1, sub: 0, spin: 3.8 },
   multi: { name: 'Multi-vortex', r0: 62, r1: 235, h: 275, rope: 8, debris: 130, dh: 84, power: 1.5, ground: 0.75, sub: 1, spin: 1.5 },
+  trunk: { name: 'Elephant trunk', r0: 15, r1: 116, h: 290, rope: 50, debris: 50, dh: 56, power: 1.75, ground: 1, sub: 0, spin: 3 },
+  aloft: { name: 'Funnel cloud', r0: 21, r1: 156, h: 285, rope: 30, debris: 66, dh: 62, power: 1.45, ground: 0.42, sub: 0, spin: 2.7 },
+  bowl: { name: 'Big cone', r0: 44, r1: 285, h: 276, rope: 12, debris: 112, dh: 80, power: 1.05, ground: 1, sub: 0.2, spin: 1.8 },
   wedge: { name: 'Wedge', r0: 118, r1: 330, h: 270, rope: 6, debris: 205, dh: 100, power: 1.4, ground: 1, sub: 0.7, spin: 1.05 },
 } satisfies Record<string, Shape>;
 export type ShapeId = keyof typeof SHAPES;
+
+/** What a storm turns into next, and for how long. It works through `arc` in order, then starts over. */
+export interface Life { arc: ShapeId[]; /** Mean seconds in each shape. */ hold: number; /** Chance that a change also drops a second funnel. */ twins: number }
 
 export interface Chase {
   road: Road;
@@ -51,6 +57,18 @@ export class Tornado {
   /** Fixed destination, for storms that pass over a spot. */
   aim: { x: number; z: number; v: number } | null = null;
   onLunge: () => void = () => {};
+  onShape: (id: ShapeId) => void = () => {};
+  onTwin: () => void = () => {};
+  /** The shape it is, or is turning into. */
+  id: ShapeId = 'cone';
+  private life: Life | null = null;
+  private lifeI = 0;
+  private lifeT = 0;
+  private twin = { t: 0, k: 0, a: 0, r: 12 };
+  private dip = 0;
+  private glow = { t: 2, n: 0, k: 0 };
+  /** Seconds between flickers inside the cloud, on average. */
+  flicker = 2.4;
   /** Where the truck is, and the smoothed direction from it to the storm. */
   seen = { x: 0, z: 1 };
   private away = { x: 0, z: -1 };
@@ -70,10 +88,40 @@ export class Tornado {
     this.lungeT = 14;
     this.lunging = 0;
     this.lat = 0;
+    this.id = shape;
+    this.life = null;
+    this.twin.t = this.twin.k = this.dip = 0;
     this.write(0);
   }
   morph(shape: ShapeId) {
     this.target = { ...SHAPES[shape] };
+    this.id = shape;
+  }
+  /** Lets it change shape by itself, `first` seconds from now. */
+  live(life: Life | null, first = 0) {
+    this.life = life;
+    this.lifeI = 0;
+    this.lifeT = first || (life?.hold ?? 0);
+  }
+  /** Drops a second funnel beside this one. It swings around the far side and never comes nearer the truck. */
+  split(secs = 17) {
+    this.twin.t = secs;
+    this.twin.a = (Math.random() < 0.5 ? -1 : 1) * 1.25;
+    this.twin.r = clamp(this.shape.r0 * 0.4, 8, 17) * (0.85 + Math.random() * 0.4);
+    this.onTwin();
+  }
+  private age(dt: number) {
+    const L = this.life;
+    if (!L || this.want < 0.5) return;
+    this.lifeT -= dt;
+    if (this.lifeT > 0) return;
+    this.lifeT = L.hold * (0.8 + Math.random() * 0.45);
+    const id = L.arc[this.lifeI++ % L.arc.length];
+    if (id !== this.id) {
+      this.morph(id);
+      this.onShape(id);
+    } else this.dip = 5;
+    if (this.twin.t <= 0 && Math.random() < L.twins) this.split();
   }
   /** Radius inside which the truck is lifted. */
   get core() {
@@ -99,8 +147,17 @@ export class Tornado {
     this.seen.x = truck.x;
     this.seen.z = truck.z;
     this.strength = damp(this.strength, this.want, 0.7, dt);
-    const k = 1 - Math.exp(-0.35 * dt);
+    this.age(dt);
+    const was = this.core;
+    const k = 1 - Math.exp(-0.3 * dt);
     for (const f of ['r0', 'r1', 'h', 'rope', 'debris', 'dh', 'power', 'ground', 'sub', 'spin'] as const) this.shape[f] = lerp(this.shape[f], this.target[f], k);
+    // It grows away from the truck, not over it: the near edge stays where it was.
+    const grew = this.core - was;
+    if (this.chase && this.strength > 0.3) {
+      this.x += this.away.x * grew;
+      this.z += this.away.z * grew;
+      if (!this.hunting) this.s -= grew * this.chase.dir;
+    }
     const px = this.x;
     const pz = this.z;
     if (this.chase) {
@@ -184,19 +241,46 @@ export class Tornado {
     const al = Math.hypot(this.away.x, this.away.z) || 1, ax = this.away.x / al, az = this.away.z / al;
     const wall = clamp(s.r1 * 1.05 + 110, 190, 440);
     const h = s.h + eye * 260;
-    U.uTR.value.set(s.r0, s.r1, h, this.strength);
-    U.uCell.value.set(wall, h + 165, 780 + wall, 620);
+    // Never quite the same from one moment to the next: it swells, tightens, and lifts its foot now and then.
+    const t = this.t, calm = 1 - eye;
+    this.dip = Math.max(0, this.dip - dt);
+    const lift = (this.dip > 0 ? Math.sin((this.dip / 5) * Math.PI) * 0.5 : 0) + 0.1 * Math.max(0, Math.sin(t * 0.23 + 1) - 0.4);
+    const w0 = 1 + calm * (0.1 * Math.sin(t * 0.61) + 0.06 * Math.sin(t * 1.43 + 2)), w1 = 1 + calm * (0.1 * Math.sin(t * 0.37 + 1) + 0.05 * Math.sin(t * 0.93));
+    U.uTR.value.set(s.r0 * w0, s.r1 * w1, h, this.strength);
+    U.uCell.value.set(wall * (1 + 0.07 * Math.sin(t * 0.19)), h + 165 + 16 * Math.sin(t * 0.11 + 2), 780 + wall, 620 + 130 * Math.sin(t * 0.15));
     const lean = Math.max(60, wall + 620 - d) * clamp((d - 15) / 90, 0, 1) * (1 - eye);
-    const tx = ax * lean + clamp(-vx * 1.5, -50, 50) + Math.sin(this.t * 0.17) * 30;
-    const tz = az * lean + clamp(-vz * 1.5, -50, 50) + Math.cos(this.t * 0.13) * 30;
+    const tx = ax * lean + clamp(-vx * 1.5, -50, 50) + Math.sin(this.t * 0.31) * 46 + Math.sin(this.t * 0.77) * 14;
+    const tz = az * lean + clamp(-vz * 1.5, -50, 50) + Math.cos(this.t * 0.27) * 46 + Math.cos(this.t * 0.69) * 14;
     U.uTTop.value.x = dt ? damp(U.uTTop.value.x, tx, 0.7, dt) : tx;
     U.uTTop.value.y = dt ? damp(U.uTTop.value.y, tz, 0.7, dt) : tz;
     // Rain falls to the right of the storm as the truck sees it, leaving a bright slot behind the funnel.
     U.uRainDir.value.set(ax * 0.2 - az * 0.98, az * 0.2 + ax * 0.98).normalize();
-    U.uTShape.value.set(s.rope, this.t * 0.35, s.debris * (0.6 + 0.4 * this.strength), s.dh);
+    U.uTShape.value.set(s.rope * (1 + 0.25 * Math.sin(t * 0.43)), t * 0.8, s.debris * (0.6 + 0.4 * this.strength) * (1 + 0.14 * Math.sin(t * 0.83)), s.dh * (1 + 0.22 * Math.sin(t * 0.57 + 1)));
     U.uTRot.value.x += dt * s.spin;
     U.uTRot.value.y = s.power;
-    U.uTRot.value.z = s.ground * this.strength;
+    U.uTRot.value.z = s.ground * this.strength * (1 - lift * calm);
     U.uTRot.value.w = s.sub * this.strength;
+    // The second funnel hangs off the first and circles it, staying on the side away from the truck.
+    const q = this.twin;
+    q.t = Math.max(0, q.t - dt);
+    q.k = damp(q.k, q.t > 0 ? this.strength * calm : 0, q.t > 0 ? 0.55 : 0.9, dt);
+    q.a += dt * 0.16 * (q.a > 0 ? -1 : 1) * (Math.abs(q.a) > 0.25 ? 1 : 0.4);
+    const off = s.r0 * 2.1 + 78 + 10 * Math.sin(t * 0.7), ca = Math.cos(q.a), sa = Math.sin(q.a);
+    U.uTwin.value.set((ax * ca - az * sa) * off, (az * ca + ax * sa) * off, q.r, q.k < 0.02 ? 0 : q.k);
+    // Lightning flickering inside the cloud, in bursts of two to five.
+    const f = this.glow;
+    f.t -= dt;
+    if (f.t < 0) {
+      if (f.n <= 0) {
+        f.n = 2 + Math.floor(Math.random() * 4);
+        const a = Math.random() * TAU, d2 = 200 + Math.random() * 700;
+        U.uGlow.value.set(this.x + U.uTTop.value.x + Math.cos(a) * d2, 230 + Math.random() * 260, this.z + U.uTTop.value.y + Math.sin(a) * d2, 0);
+      }
+      f.k = 0.5 + Math.random() * 0.8;
+      f.n--;
+      f.t = f.n > 0 ? 0.05 + Math.random() * 0.16 : this.flicker * (0.4 + Math.random() * 1.3);
+    }
+    f.k *= Math.exp(-9 * dt);
+    U.uGlow.value.w = f.k < 0.01 ? 0 : f.k;
   }
 }

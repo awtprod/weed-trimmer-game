@@ -5,12 +5,19 @@ export type Who = 'weed' | 'dana' | 'earl';
 export interface Line { id: string; who: Who; text: string; scream: number; /** Caption, where he draws the words out. */ cap?: string }
 const LINES = new Map((script.lines as Line[]).map((l) => [l.id, l]));
 /** Lines that fit a different moment than their name suggests. */
-const MOVED: Record<string, string> = { backup_11: 'stuck', title_01: 'boost' };
+const MOVED: Record<string, string> = {
+  backup_11: 'stuck', title_01: 'boost', hit_06: 'mail', night_01: 'dark', night_02: 'lit', trailer_02: 'tow', shot_01: 'film', shot_03: 'lost', cow_01: 'caught', cow_02: 'caught', cow_03: 'missed',
+  probe_01: 'planted', probe_02: 'gotit', probe_03: 'missit', wedge_01: 'new_wedge',
+};
 const GROUPS = new Map<string, Line[]>();
 for (const l of LINES.values()) {
   const g = MOVED[l.id] ?? l.id.replace(/_\d+$/, '');
   GROUPS.set(g, [...(GROUPS.get(g) ?? []), l]);
 }
+
+/** Radio calls and what he shouts back. */
+export const CALLS = [...LINES.keys()].filter((k) => /^rad_\d+$/.test(k)).map((k) => [k, `${k}r`]);
+const HEARD = 'back-up-heard';
 
 /** Picks, queues and plays voice lines, and reports loudness so mouths can move. */
 export class Voice {
@@ -27,13 +34,25 @@ export class Voice {
   private until = 0;
   private pri = 0;
   private last = new Map<string, number>();
-  private recent: string[] = [];
+  /** When each line was last heard, as a running count, kept between visits so he works through all of them before starting over. */
+  private heard: Record<string, number> = {};
+  private count = 0;
+  /** What each group will say next, picked early so it can be fetched in time. */
+  private next = new Map<string, Line>();
   private token = 0;
   private now = 0;
 
   constructor(private s: Sound) {
+    try {
+      const h = JSON.parse(localStorage.getItem(HEARD) ?? '{}') as Record<string, unknown>;
+      for (const [k, v] of Object.entries(h)) if (LINES.has(k) && typeof v === 'number' && v > 0) this.heard[k] = v;
+      this.count = Math.max(0, ...Object.values(this.heard));
+    } catch {
+      // No storage: he starts from the top each visit.
+    }
     fetch('audio/vo/manifest.json').then((r) => (r.ok ? r.json() : {})).then((m: Record<string, unknown>) => {
       for (const k of Object.keys(m)) if (LINES.has(k)) this.known.add(k);
+      this.next.clear();
     }).catch(() => undefined);
   }
 
@@ -45,37 +64,91 @@ export class Voice {
     }
     return p;
   }
-  /** Fetches the common yells up front so the first one is not late. */
+  /** Fetches the next line of every group up front so the first one is not late. */
   preload() {
     if (!this.s.ctx) return;
-    for (const id of this.known) if (/^(backup|close|left|right|haz|hit|near|drop|lose|ramble)/.test(id)) void this.load(id);
+    for (const g of GROUPS.keys()) this.ready(g);
+  }
+  /** The line a group will say next: one never heard before if there is any, otherwise one from the third heard longest ago. */
+  private ready(group: string) {
+    const had = this.next.get(group);
+    if (had) return had;
+    let list = GROUPS.get(group) ?? (LINES.has(group) ? [LINES.get(group)!] : []);
+    // Never caption a line that has no recording.
+    if (this.known.size) list = list.filter((l) => this.known.has(l.id));
+    if (!list.length) return null;
+    const at = (l: Line) => this.heard[l.id] ?? 0;
+    const fresh = list.filter((l) => !at(l));
+    const pool = fresh.length ? fresh : [...list].sort((a, b) => at(a) - at(b)).slice(0, Math.ceil(list.length / 3));
+    const l = pool[Math.floor(Math.random() * pool.length)];
+    this.next.set(group, l);
+    if (this.s.ctx) void this.load(l.id);
+    return l;
+  }
+  private said(l: Line) {
+    this.heard[l.id] = ++this.count;
+    for (const [g, n] of this.next) if (n.id === l.id) this.next.delete(g);
+    try {
+      localStorage.setItem(HEARD, JSON.stringify(this.heard));
+    } catch {
+      // Remembered for this visit only.
+    }
+    // Keep the decoded sound of recent lines only.
+    this.bufs.set(l.id, this.bufs.get(l.id) ?? this.load(l.id));
+    const keep = new Set([...this.next.values()].map((n) => n.id));
+    for (const id of this.bufs.keys()) {
+      if (this.bufs.size <= 90) break;
+      if (!keep.has(id) && id !== l.id && !this.queue.some((q) => q.id === id)) this.bufs.delete(id);
+    }
   }
 
-  /** Says a random line from a group. Higher priority interrupts. Returns false if it stayed quiet. */
+  /** Says a line from a group. Higher priority interrupts. Returns false if it stayed quiet. */
   say(group: string, pri = 1, cooldown = 4) {
-    let list = GROUPS.get(group) ?? (LINES.has(group) ? [LINES.get(group)!] : null);
-    // Never caption a line that has no recording.
-    if (this.known.size) list = list?.filter((l) => this.known.has(l.id)) ?? null;
-    if (!list?.length) return false;
     if (this.now - (this.last.get(group) ?? -99) < cooldown) return false;
     if (this.speaking && pri <= this.pri) return false;
-    const fresh = list.filter((l) => !this.recent.includes(l.id));
-    const l = (fresh.length ? fresh : list)[Math.floor(Math.random() * (fresh.length || list.length))];
+    const l = this.ready(group);
+    if (!l) return false;
+    // If all he has for this moment is something he said lately, he mostly lets it go and leaves room for something new.
+    const ago = this.count - (this.heard[l.id] ?? -999);
+    if (pri < 6 && ago < 110 && Math.random() < (ago < 55 ? 0.85 : 0.6)) {
+      this.last.set(group, this.now - cooldown * 0.35);
+      return false;
+    }
     this.last.set(group, this.now);
-    this.recent = [l.id, ...this.recent].slice(0, 9);
     this.queue = [];
     void this.play(l, pri);
+    this.ready(group);
+    return true;
+  }
+  /** A line from a group, for use in a sequence. */
+  pick(group: string) {
+    const id = this.ready(group)?.id ?? group;
+    this.next.delete(group);
+    return id;
+  }
+  /** Someone calls on the radio and he answers. The pair heard longest ago goes first. */
+  call(cooldown: number) {
+    if (this.speaking || this.now - (this.last.get('call') ?? -12) < cooldown) return false;
+    const ok = CALLS.filter((c) => c.every((k) => LINES.has(k) && (!this.known.size || this.known.has(k))));
+    if (!ok.length) return false;
+    const at = (c: string[]) => this.heard[c[0]] ?? 0;
+    const low = Math.min(...ok.map(at));
+    const pool = ok.filter((c) => at(c) === low);
+    this.last.set('call', this.now);
+    this.sequence(pool[Math.floor(Math.random() * pool.length)], 2);
     return true;
   }
   /** Plays specific lines back to back, over everything else. */
-  sequence(ids: string[]) {
+  sequence(ids: string[], pri = 9) {
     const ls = ids.map((i) => LINES.get(i)).filter((l): l is Line => !!l);
     this.queue = ls.slice(1);
-    if (ls[0]) void this.play(ls[0], 9);
+    for (const l of ls.slice(1)) if (this.s.ctx) void this.load(l.id);
+    if (ls[0]) void this.play(ls[0], pri);
   }
 
   private async play(l: Line, pri: number) {
     const tk = ++this.token;
+    this.said(l);
     this.stopSrc();
     this.speaking = l;
     this.pri = pri;

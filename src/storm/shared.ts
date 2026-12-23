@@ -17,6 +17,10 @@ export const U = {
   uTRot: { value: new THREE.Vector4(0, 1.6, 1, 0) },
   /** The parent storm: x wall cloud radius, y base height, z base radius, w tail cloud length */
   uCell: { value: new THREE.Vector4(240, 400, 1000, 620) },
+  /** Lightning inside the cloud: xz where, y how wide, w how bright. */
+  uGlow: { value: new THREE.Vector4(0, 400, 0, 0) },
+  /** Second funnel: xy offset of its foot, z radius, w strength. */
+  uTwin: { value: new THREE.Vector4(0, 0, 12, 0) },
   /** 0..1, hollows out the funnel for the finale. */
   uEye: { value: 0 },
   uWind: { value: new THREE.Vector2(3, 1) },
@@ -37,22 +41,7 @@ export const U = {
   uWet: { value: 0 },
 };
 
-/** Funnel centreline and radius, mirrored in GLSL below. */
-export function funnelCenter(h: number, out: { x: number; z: number }) {
-  const { uTPos, uTTop, uTR, uTShape } = U;
-  const t = clamp(h / uTR.value.z, 0, 1);
-  const k = Math.pow(t, 1.1);
-  const w = Math.sin(t * 3.14159) * uTShape.value.x;
-  const p = uTShape.value.y;
-  out.x = uTPos.value.x + uTTop.value.x * k + w * Math.sin(t * 5 + p);
-  out.z = uTPos.value.z + uTTop.value.y * k + w * Math.cos(t * 4.2 + p * 0.83);
-  return out;
-}
-export function funnelRadius(h: number) {
-  const t = clamp(h / U.uTR.value.z, 0, 1);
-  return lerp(U.uTR.value.x, U.uTR.value.y, Math.pow(t, U.uTRot.value.y)) + U.uTR.value.y * 0.9 * Math.pow(t, 9);
-}
-
+/** The funnel's centreline and radius, and the wind around it. */
 export const GLSL_STORM = /* glsl */ `
 uniform float uTime;
 uniform vec3 uTPos;
@@ -66,11 +55,14 @@ vec2 funnelCenter(float h){
   float t = clamp(h / uTR.z, 0.0, 1.0);
   float k = pow(t, 1.1);
   float w = sin(t * 3.14159) * uTShape.x;
-  return uTPos.xz + uTTop * k + w * vec2(sin(t * 5.0 + uTShape.y), cos(t * 4.2 + uTShape.y * 0.83));
+  float q = 9.0 * t - uTShape.y * 2.3;
+  return uTPos.xz + uTTop * k + w * (vec2(sin(t * 5.0 + uTShape.y), cos(t * 4.2 + uTShape.y * 0.83)) + 0.17 * vec2(sin(q), cos(q)));
 }
 float funnelRadius(float h){
   float t = clamp(h / uTR.z, 0.0, 1.0);
-  return mix(uTR.x, uTR.y, pow(t, uTRot.y)) + uTR.y * 0.9 * pow(t, 9.0);
+  // Bulges climb the funnel.
+  float b = 1.0 + 0.085 * sin(h * 0.031 - uTime * 2.6) + 0.055 * sin(h * 0.067 - uTime * 4.1 + 1.3);
+  return mix(uTR.x, uTR.y, pow(t, uTRot.y)) * b + uTR.y * 0.9 * pow(t, 9.0);
 }
 // Horizontal wind in m/s at a ground position: ambient plus the vortex.
 vec2 stormWind(vec2 p){

@@ -22,7 +22,9 @@ Local CPU TTS, no real person's voice used anywhere.
     $VOICE_BUILD/venv/bin/python tools/voice/generate.py synth --shard 0/1 --threads 5
     $VOICE_BUILD/venv/bin/python tools/voice/generate.py finalize --all
 
-Speed on 10 CPU threads: ~5 s compute per 1 s of audio (fp32; bf16 is ~5x slower on CPU). All 114 weed lines x 2 seeds ~ 2 h.
+Speed on 10 CPU threads: ~5 s compute per 1 s of audio (fp32; bf16 is ~5x slower on CPU). Lines of about the same length are spoken in batches
+(`--batch 8`), which is roughly three times quicker than one at a time; a process needs about 11 GB, so two at once is the most this machine should run.
+`--seeds` is the number of takes per line; failed takes are always retried up to `--max-seeds`.
 `weed --seeds N` raises the seed count per line (existing candidates are kept). `design-weed` regenerates a new identity
 clip (it will differ; audition before replacing `weed_ref.wav`, and then regenerate every weed line).
 Needs ffmpeg with rubberband. Output: mono 44.1 kHz 96k mp3, ~-14 LUFS (weed), true peak <= -1 dB, 30 ms pads.

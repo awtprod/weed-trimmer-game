@@ -213,6 +213,8 @@ def process_radio(raw, sr, cfg=None):
 def norm_words(s):
     s = s.lower().replace("’", "'")
     s = re.sub(r"\$?(\d[\d,]*)", lambda m: {"4,000": "four thousand", "4000": "four thousand"}.get(m.group(1), m.group(1)), s)
+    s = re.sub(r"multi-?\s?vor-?tex", "multi vortex", s)
+    for x, y in (("stove pipe", "stovepipe"), ("mothership", "mother ship"), ("seatbelt", "seat belt")): s = s.replace(x, y)
     s = s.replace("okay", "ok").replace("jackknifeing", "jackknifing").replace("hay", "hey")  # ASR spelling / homophones
     return re.findall(r"[a-z0-9']+", s)
 
@@ -259,7 +261,7 @@ def cmd_synth(a):
     allowed = [l for l in load_lines() if l["who"] != "weed"]   # weed lines: see cmd_weed
     lines = [l for k, l in enumerate(allowed) if k % n == i]
     if a.only:
-        lines = [l for l in allowed if l["id"] in a.only.split(",")]
+        lines = [l for l in lines if l["id"] in a.only.split(",")]
     tts = ChatterboxTTS.from_pretrained(device="cpu")
     asr = WhisperModel("base", device="cpu", compute_type="int8", cpu_threads=2)
     for line in lines:
@@ -344,30 +346,30 @@ def cmd_weed(a):
     emb = lambda y: enc.embed_utterance(preprocess_wav(resample(y / (np.max(np.abs(y)) + 1e-9) * 0.9, SR, 16000), source_sr=16000))
     rx, rsr = read_wav(WEED_REF)
     ref_emb = emb(process_weed(rx, rsr, WEED[3]))
-    for line in lines:
-        lid, sc = line["id"], line["scream"]
-        res_path = WCAND / f"{lid}.json"
-        res = json.load(open(res_path)) if res_path.exists() and not a.redo else {"id": lid, "cands": []}
-        cfgb = WEED[sc]
-        st = STRETCH.get(lid)
-        check_text = st[1] if st else line["text"]
-        edur = st[4] if st else weed_expect(line)
-        while len(res["cands"]) < a.max_seeds:
-            ok_n = [c for c in res["cands"] if c["ok"]]
-            if len(res["cands"]) >= a.seeds and ok_n:
-                break
-            t = len(res["cands"])
-            seed = 1000 * (t + 1) + sum(map(ord, lid)) % 997
-            torch.manual_seed(seed); np.random.seed(seed)
-            direct = (not st) or t % 2 == 0
+    def state(line):
+        p = WCAND / f"{line['id']}.json"
+        return json.load(open(p)) if p.exists() and not a.redo else {"id": line["id"], "cands": []}
+    book = {l["id"]: state(l) for l in lines}
+    def wants(line):
+        c = book[line["id"]]["cands"]
+        return len(c) < a.max_seeds and not (len(c) >= a.seeds and any(x["ok"] for x in c))
+    # Lines of about the same length are spoken together: on a CPU a batch costs little more than a single line.
+    while todo := sorted((l for l in lines if wants(l)), key=lambda l: (len(book[l["id"]]["cands"]), len(l["text"]))):
+        first = len(book[todo[0]["id"]]["cands"])
+        batch, jobs = [l for l in todo if len(book[l["id"]]["cands"]) == first][:a.batch], []
+        for line in batch:
+            lid = line["id"]; t = len(book[lid]["cands"]); st = STRETCH.get(lid); direct = (not st) or t % 2 == 0
             text = (st[0] if st else (WEED_ALT.get(lid, line["text"]) if t % 2 else line["text"])) if direct else st[2]
-            kw = dict(max_new_tokens=int(12.5 * (edur * 1.4 * 2.2 + 1.5)))
-            try:
-                w, sr = tts.generate_voice_clone(text=text, language="English", voice_clone_prompt=vp, **kw)
-            except TypeError:
-                w, sr = tts.generate_voice_clone(text=text, language="English", voice_clone_prompt=vp)
-            tempo = (1.0 if direct else st[3]) if st else None
-            y = process_weed(w[0], sr, cfgb, tempo)
+            jobs.append((line, t, 1000 * (t + 1) + sum(map(ord, lid)) % 997, st, direct, text, st[4] if st else weed_expect(line)))
+        seed0 = jobs[0][2]; torch.manual_seed(seed0); np.random.seed(seed0)
+        w, sr = tts.generate_voice_clone(text=[j[5] for j in jobs], language=["English"] * len(jobs), voice_clone_prompt=vp * len(jobs),
+                                         max_new_tokens=int(12.5 * (max(j[6] for j in jobs) * 1.4 * 2.2 + 1.5)))
+        for raw, (line, t, seed, st, direct, text, edur) in zip(w, jobs):
+            lid = line["id"]; cfgb = WEED[line["scream"]]; res = book[lid]; res_path = WCAND / f"{lid}.json"
+            check_text = st[1] if st else line["text"]
+            if re.search(r"back(ing)? up", line["text"], re.I):      # undoctored take, for drawl.py
+                (BUILD / "raw_backup").mkdir(exist_ok=True); np.save(BUILD / "raw_backup" / f"{lid}.{seed}.npy", np.asarray(raw, np.float32))
+            y = process_weed(raw, sr, cfgb, (1.0 if direct else st[3]) if st else None)
             dur = len(y) / SR
             y16 = resample(y / (np.max(np.abs(y)) + 1e-9) * 0.9, SR, 16000)
             segs, _ = asr.transcribe(y16, language="en", beam_size=1)
@@ -391,7 +393,6 @@ def cmd_weed(a):
             print(lid, t, f"match={m:.2f} sim={sim:.2f} dur={dur:.2f}/{edur:.2f} f0={mt['f0med']} rng={mt['rng']} syl/s={mt['syl_s']} "
                   f"ok={ok} score={score:.2f} heard={heard!r}", flush=True)
             json.dump(res, open(res_path, "w"), indent=1)
-        json.dump(res, open(res_path, "w"), indent=1)
 
 
 def cmd_rescore(a):
@@ -428,10 +429,10 @@ def cmd_finalize(a):
         lid, who = line["id"], line["who"]
         only = getattr(a, "only", None)
         if only and lid not in (([p.stem for p in (BUILD / "cand_drawl").glob("*.json")]) if only == "drawl" else only.split(",")):
-            manifest[lid] = old_manifest[lid]
+            if lid in old_manifest: manifest[lid] = old_manifest[lid]
             continue
-        if who != "weed" and not a.all:      # dana/earl mp3s are left byte-identical
-            manifest[lid] = old_manifest[lid]
+        if who != "weed" and not a.all and not only:      # dana/earl mp3s are left byte-identical unless named
+            if lid in old_manifest: manifest[lid] = old_manifest[lid]
             continue
         c = pick_weed(lid) if who == "weed" else json.load(open(CAND / f"{lid}.json"))
         x, _ = read_wav(c["wav"])
@@ -482,7 +483,7 @@ if __name__ == "__main__":
     s.add_argument("--soft", action="store_true"); s.add_argument("--only", default=""); s.add_argument("--redo", action="store_true")
     w = sp.add_parser("weed"); w.set_defaults(f=cmd_weed)
     w.add_argument("--threads", type=int, default=9); w.add_argument("--seeds", type=int, default=2)
-    w.add_argument("--max-seeds", type=int, default=6); w.add_argument("--sim-min", type=float, default=0.65)
+    w.add_argument("--max-seeds", type=int, default=6); w.add_argument("--batch", type=int, default=8); w.add_argument("--sim-min", type=float, default=0.65)
     w.add_argument("--asr", default="base"); w.add_argument("--only", default=""); w.add_argument("--redo", action="store_true")
     rr = sp.add_parser("rescore"); rr.set_defaults(f=cmd_rescore); rr.add_argument("--sim-min", type=float, default=0.65)
     sp.add_parser("design-weed").set_defaults(f=cmd_design_weed)
