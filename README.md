@@ -59,6 +59,7 @@ These drive the real game in Chrome with a GPU. Start the dev server first.
     node tools/road.mjs road backup cone,multi  # each tornado shape from the driver's view
     node tools/cows.mjs                         # cows on the roof from four sides
     node tools/cowride.mjs                      # how far roof cows slide at an uneven frame rate, the catch ring, and every loss message
+    node tools/tow.mjs full,some,off            # radar trailer: straight line, speed, folding, and whether clumsy drivers get it there
     node tools/spin.mjs                         # which way the tornado and the cloud above it turn; they must match
     node tools/talk.mjs 4 backup                # how soon anything Weed says repeats, over several runs
     node tools/listen.mjs backup 20 out.webm    # records the sound

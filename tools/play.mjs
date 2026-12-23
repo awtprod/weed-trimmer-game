@@ -66,7 +66,7 @@ await p.evaluate(({ id, bot, mode, tk }) => {
     const dx = tx - tr.p.x, dz = tz - tr.p.z;
     const lx = dx * f.z - dz * f.x, d2 = dx * dx + dz * dz;
     let st = (2 * lx * 3.4) / d2 / (0.62 / (1 + tr.speed * 0.066));
-    if (m.kind === 'trailer') { st = 0; const ta = g.trailer; const hd = ta.group.rotation.y; const b2 = R.at(g.road, g.s + 24); const e = Math.atan2(ta.pos.x - b2.x, ta.pos.z - b2.z); const want = Math.max(-0.4, Math.min(0.4, -Math.atan2(Math.sin(e - hd), Math.cos(e - hd)) * 1.3 - ta.angle * 0.5)); st = -want / 0.36; st = Math.abs(st) < 0.12 ? 0 : bot === 'sloppy' ? Math.sign(st) : st; }
+    if (m.kind === 'trailer') { st = 0; const ta = g.trailer; const hd = ta.group.rotation.y; const b2 = R.at(g.road, g.s + 24); const e = Math.atan2(ta.pos.x - b2.x, ta.pos.z - b2.z); const want = Math.max(-0.4, Math.min(0.4, -Math.atan2(Math.sin(e - hd), Math.cos(e - hd)) * 1.3 - ta.angle * 0.5)); st = want / 0.36; st = Math.abs(st) < 0.12 ? 0 : bot === 'sloppy' ? Math.sign(st) : st; }
     i.steer = Math.max(-1, Math.min(1, -st));
     if (bot === 'sloppy') { i.steer = Math.abs(i.steer) > 0.22 ? Math.sign(i.steer) : 0; i.back = Math.sin(g.t * 0.7) > -0.8 ? 1 : 0; }
     i.boost = gap < 60 && g.scream > 0.3;

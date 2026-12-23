@@ -124,7 +124,6 @@ export class Game {
   private filmed = 0;
   private acc = 0;
   private steerIn = 0;
-  private hitch = 0;
   private holdT = 0;
   private bestStart = 0;
   /** Missions whose briefing has been heard this visit. */
@@ -160,7 +159,7 @@ export class Game {
     };
     this.traffic.onNearMiss = () => this.nearMiss();
     this.trailer.onHit = (sp) => {
-      this.trailer.health = Math.max(0, this.trailer.health - sp * 3.2);
+      this.trailer.health = Math.max(0, this.trailer.health - sp * 2);
       this.snd.crash(sp / 12, 'car');
       this.shake(0.4);
       if (this.trailer.jack > 0.7) this.voice.say('trailer_01', 4, 6);
@@ -308,7 +307,7 @@ export class Game {
     this.hero.pad.visible = m.kind === 'cows';
     if (m.kind === 'trailer') {
       this.trailer.attach(this.truck);
-      this.truck.spec.reverse = 9.5;
+      this.truck.spec.reverse *= 0.62;
     } else this.trailer.detach();
     if (m.length > 0) {
       const e = this.world.land.roads.at(this.road, this.endS());
@@ -354,7 +353,7 @@ export class Game {
     }
     Object.assign(this, {
       t: 0, prog: 0, feet: 0, score: 0, mult: 1, near: 0, top: 0, scream: 1, viewers: 4, peak: 4, caughtT: 0, endT: 0, reason: '', stillT: 0, pinT: 0, camK: 1, fwdT: 0, hold: 0, help: 0, edgeT: 0, chatT: 2, spawnT: 0, drops: [], probes: [], probeHits: 0, probeStock: 9,
-      roof: [], missed: 0, cue: null, sway: { x: 0, z: 0, vx: 0, vz: 0, lx: 0, lz: 0 }, dropT: 5, endless: 0, stage: 0, strain: 0, strainV: 0, insideT: 0, rocket: null, freeT: 0, filmed: 0, crack: 0, trauma: 0, hitAt: -9, hitch: 0, holdT: 0,
+      roof: [], missed: 0, cue: null, sway: { x: 0, z: 0, vx: 0, vz: 0, lx: 0, lz: 0 }, dropT: 5, endless: 0, stage: 0, strain: 0, strainV: 0, insideT: 0, rocket: null, freeT: 0, filmed: 0, crack: 0, trauma: 0, hitAt: -9, holdT: 0,
     });
     this.hud.balance = null;
     U.uEye.value = 0;
@@ -598,14 +597,7 @@ export class Game {
     }
     tr.anchored = clamp(tr.anchored + (wantAnchor || (this.stage >= 2 && this.phase !== 'lost') ? dt * 2.2 : -dt * 2), 0, 1);
 
-    let steer = this.assist(dt, live ? inp.steer * flip : 0);
-    if (this.trailer.on) {
-      // The wheel asks for a hitch angle and the truck works out how to get it. Hold it too long and it folds.
-      const lock = live ? inp.steer : 0;
-      this.hitch = damp(this.hitch, lock * (0.36 + 0.4 * sat((this.holdT - 2.4) / 2)), lock ? 3.6 : 6, dt);
-      this.holdT = lock ? this.holdT + dt : 0;
-      steer = clamp((this.trailer.angle - this.hitch) * 4.2 + this.hitch * 0.9, -1, 1);
-    }
+    const steer = this.assist(dt, live ? inp.steer * flip : 0);
     throttle *= this.ease;
     brake = Math.max(brake, this.slow);
     const c: Controls = { throttle, steer, brake, boost, anchor: wantAnchor };
@@ -719,7 +711,7 @@ export class Game {
       const left = m.length - this.prog;
       h.big = `${fmt(Math.max(0, left * FT))} ft to go`;
       h.progress = this.prog / m.length;
-      if (m.kind === 'trailer') h.hint = `Radar condition ${Math.round(this.trailer.health)}%${this.trailer.jack > 0.05 ? '. Let go of the wheel!' : '. Steer left to go right.'}`;
+      if (m.kind === 'trailer') h.hint = `Radar condition ${Math.round(this.trailer.health)}%${this.trailer.jack > 0.05 ? '. It is folding! Let go of the wheel and slow down.' : this.save.help === 'off' ? '. Steer left to go right.' : this.input.usingTouch ? '. Hold Back up to speed up, let go to slow down.' : '. Hold S to speed up, let go to slow down.'}`;
       else if (this.t < 14) h.hint = this.input.usingTouch ? 'Hold Back up to speed up, let go to slow down. Brake for bends.' : 'Hold S to speed up, let go to slow down, W to brake. Space to scream.';
       if (left < m.length / 2 && left > m.length / 2 - 40) this.voice.say('dana_half', 4, 60);
       if (left <= 0) this.win();
@@ -1111,7 +1103,11 @@ export class Game {
       // He never really stops talking. Anything more urgent cuts him off.
       if (gap > 85 && this.t > 16) this.voice.call(34);
       if (m.mood === 'night') this.voice.say(U.uFlash.value > 0.5 || U.uGlow.value.w > 0.6 ? 'lit' : 'dark', 1, 17);
-      if (m.kind === 'trailer') this.voice.say('tow', 1, 24);
+      if (m.kind === 'trailer') {
+        // Only true when the truck is not doing it for you.
+        if (this.save.help === 'off') this.voice.say('towoff', 1, 90);
+        this.voice.say('tow', 1, 24);
+      }
       if (m.kind === 'convoy' && this.t > 8) this.voice.say('jam', 1, 24);
       if (this.t > 10 && Math.hypot(tr.p.x, tr.p.z) < 230) this.voice.say('town', 1, 30);
       if (this.t > 9) this.voice.say('sky', 1, 21);
@@ -1131,8 +1127,8 @@ export class Game {
           if (Math.abs(c) < 0.0072) continue;
           // Curving right in the direction of travel is a left on screen when facing the storm.
           const right = c > 0;
-          // A trailer goes the opposite way to the wheel.
-          const screenRight = (this.mode === 'road' ? right : !right) !== this.trailer.on;
+          // With the help off, a trailer goes the opposite way to the wheel.
+          const screenRight = (this.mode === 'road' ? right : !right) !== (this.trailer.on && this.save.help === 'off');
           h.turn = screenRight ? 'right' : 'left';
           h.turnFt = d * FT;
           if (d < 85) this.voice.say(h.turn, 3, 7);
@@ -1291,51 +1287,70 @@ export class Game {
     const raw = this.steerIn;
     this.ease = 1;
     this.slow = 0;
-    if (set === 'off' || this.trailer.on || tr.lofted) return raw;
+    // With the radar on the back it is the trailer that has to stay on the road, so that is what gets steered.
+    const tow = this.trailer.on, at = tow ? this.trailer.pos : tr.p;
+    if ((set === 'off' && !tow) || tr.lofted) return raw;
     const free = this.mission.kind === 'free';
-    const n = this.world.land.roads.nearest(tr.p.x, tr.p.z, 24, free ? undefined : this.road);
+    const n = set === 'off' ? null : this.world.land.roads.nearest(at.x, at.z, 24, free ? undefined : this.road);
     const v = Math.max(Math.abs(tr.long), 3), way = tr.long < 0.8 ? -1 : 1;
     let k = 0, auto = 0;
     if (n) {
-      const half = n.road.half, f = tr.forward(_v);
+      const half = n.road.half, f = tow ? this.trailer.forward(_v) : tr.forward(_v);
       // Direction of travel, and the road running the same way.
       const tx = f.x * way, tz = f.z * way, run = tx * n.tx + tz * n.tz < 0 ? -1 : 1;
       const rx = n.tx * run, rz = n.tz * run;
       const lat = n.side * run;
       // Positive when pointing toward greater `lat`.
       const off = Math.atan2(rx * tz - rz * tx, tx * rx + tz * rz);
-      k = (1 - sat((n.dist - half - 5) / 14)) * (1 - sat((Math.abs(off) - 0.75) / 0.5)) * sat((Math.abs(tr.long) - 1) / 3) * (set === 'full' ? 1 : 0.82);
+      k = (1 - sat((n.dist - half - 5) / 14)) * (1 - sat((Math.abs(off) - 0.75) / 0.5)) * sat((Math.abs(tr.long) - 1) / 3) * (set === 'full' ? 1 : tow ? 0.94 : 0.82);
       if (free && Math.abs(want) > 0.05) k *= 0.25;
       // The way the wheel is asking to go across the road, in the same sense as `lat`.
       const side = -way * this.steerIn;
       const push = Math.abs(want) > 0.05;
-      if (push) this.hold = lat;
+      // A trailer is slow to answer, so the wheel moves the spot it is heading for and it never gets sent off the edge.
+      if (push) this.hold = tow ? lat + side * 2 : lat;
       this.hold = clamp(this.hold, -half + 1.35, half - 1.35);
       let aim: number;
-      if (push) {
+      if (push && !tow) {
         const out = sat((lat * Math.sign(side) - (half - 2.1)) / 1.6);
         this.edgeT = out > 0.5 ? this.edgeT + dt : 0;
         aim = side * (0.3 - 0.13 * sat(v / 26)) * (1 - out * (1 - 0.8 * sat((this.edgeT - 0.9) / 0.6)));
       } else {
         this.edgeT = 0;
-        aim = clamp((this.hold - lat) * 1.15 / Math.max(v, 7), -0.3, 0.3);
+        // The trailer needs room to straighten up again, so the closer it is to its spot the shallower it goes.
+        const far = this.hold - lat, room = tow ? Math.min(0.3, Math.sqrt((this.trailer.most(tr) * 0.7 * Math.abs(far)) / v)) : 0.3;
+        aim = clamp((far * (tow ? 0.45 : 1.15)) / Math.max(v, 7), -room, room);
       }
-      const bend = this.world.land.roads.curvature(n.road, n.s + run * v * 0.32) * run;
+      const bend = this.world.land.roads.curvature(n.road, n.s + run * v * (tow ? 0.45 : 0.32)) * run;
       // Ease off for bends the way a careful driver would: no more than the grip under the wheels allows, looking far enough ahead to slow down.
       let most = 99;
       for (let d = 0; d < 100; d += 10) {
         const c = Math.abs(this.world.land.roads.curvature(n.road, n.s + run * d));
-        most = Math.min(most, Math.sqrt((0.42 * tr.grip * 9.81) / Math.max(c, 1e-4) + 2 * 2.2 * d));
+        most = Math.min(most, Math.sqrt(((tow ? 0.32 : 0.42) * tr.grip * 9.81) / Math.max(c, 1e-4) + 2 * 2.2 * d));
       }
       // Lifting off is not always enough on a wet road, so it touches the brakes too.
       this.slow = sat((Math.abs(tr.long) - most - 0.8) / 5) * 0.55 * k;
       this.ease = lerp(1, sat((most - Math.abs(tr.long)) / 2 + 1), k);
       // Bicycle model backwards: what wheel angle turns the truck this fast? Right of travel is a negative turn about the vertical.
-      const rate = v * bend + (aim - off) * 3.4;
+      const rate = v * bend + (aim - off) * (tow ? 1.6 : 3.4);
+      if (tow) auto = rate;
       const lock = 0.62 / (1 + Math.abs(tr.long) * 0.066);
-      auto = clamp(Math.atan((rate * 3.34) / v) / lock, -1, 1) * -way;
+      if (!tow) auto = clamp(Math.atan((rate * 3.34) / v) / lock, -1, 1) * -way;
     }
     this.help = damp(this.help, k, 6, dt);
+    if (tow) {
+      // Past a certain angle the front tyres cannot push the truck round fast enough to straighten the pair. The slower it goes, the further that is.
+      const safe = this.trailer.safe(tr);
+      this.slow = Math.max(this.slow, sat((-tr.long - safe - 0.5) / 3) * 0.7);
+      this.ease = Math.min(this.ease, sat((safe + tr.long) / 2 + 1));
+      // On your own, the wheel asks for a hitch angle, the wrong way round like a real one: a tap for a little, more the longer it is held.
+      const own = set === 'off' ? -1 : 1;
+      this.holdT = Math.abs(want) > 0.05 ? this.holdT + dt : 0;
+      const bent = own < 0 ? 0.13 + 0.3 * sat((this.holdT - 0.8) / 3) : 0.36;
+      const most = this.trailer.most(tr);
+      const turn = lerp(clamp((-way * this.steerIn * own * v * Math.sin(bent)) / this.trailer.reach(tr.long), -most, most), auto, this.help);
+      return this.trailer.wheelFor(tr, -turn);
+    }
     return lerp(raw, auto, this.help);
   }
   private edgeT = 0;

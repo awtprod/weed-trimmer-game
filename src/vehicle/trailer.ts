@@ -6,6 +6,10 @@ import type { Truck } from './physics';
 
 const HITCH = 3.05;
 const LEN = 5.2;
+/** From the truck's back axle to the ball. */
+const TAIL = 1.36;
+/** Seconds between turning the wheel and the truck swinging. */
+const LAG = 0.17;
 
 /** Dana's mobile radar on a single axle. When you back up, it goes first and it does not want to. */
 export class Trailer {
@@ -20,6 +24,7 @@ export class Trailer {
   jack = 0;
   onHit: (speed: number) => void = () => {};
   private cool = 0;
+  private th = 0;
 
   constructor(private world: World) {
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.5, metalness: 0.3 });
@@ -63,7 +68,8 @@ export class Trailer {
     this.on = true;
     this.group.visible = true;
     this.health = 100;
-    this.jack = 0;
+    this.jack = this.angle = 0;
+    this.th = h;
     this.ax = t.p.x - Math.sin(h) * (HITCH + LEN);
     this.az = t.p.z - Math.cos(h) * (HITCH + LEN);
     this.place(t, 0);
@@ -88,14 +94,15 @@ export class Trailer {
     const pull = l - LEN;
     this.ax += dx * pull;
     this.az += dz * pull;
-    // A little self-centring keeps it hard but fair.
-    const th = Math.atan2(dx, dz);
-    let a = Math.atan2(Math.sin(h - th), Math.cos(h - th));
-    const fix = a * 0.8 * dt * clamp(Math.abs(t.long) / 6, 0, 1.6);
-    const n = th + fix;
-    a -= fix;
     const lim = 1.15;
-    let nh = n;
+    // The trailer's own tyres slip sideways a little, more so with speed, so it swings as if it were longer.
+    const was = this.th, to = Math.atan2(dx, dz);
+    let nh = was + Math.atan2(Math.sin(to - was), Math.cos(to - was)) * (LEN / this.reach(t.long));
+    let a = Math.atan2(Math.sin(h - nh), Math.cos(h - nh));
+    // Well folded, a real driver would pull forward to straighten up. This gearbox cannot, so the pair eases open by itself.
+    const open = Math.sign(a) * Math.max(0, Math.abs(a) - 0.45) * 1.3 * dt * clamp(Math.abs(t.long) / 2, 0, 1);
+    nh += open;
+    a -= open;
     this.jack = clamp((Math.abs(a) - 0.6) / 0.5, 0, 1);
     if (Math.abs(a) > lim) {
       nh = h - Math.sign(a) * lim;
@@ -104,10 +111,10 @@ export class Trailer {
         this.onHit(t.speed * 0.55);
       }
       t.v.multiplyScalar(Math.exp(-3.2 * dt));
-      t.w.y *= Math.exp(-4 * dt);
       a = Math.sign(a) * lim;
     }
     this.angle = a;
+    this.th = nh;
     this.ax = hx - Math.sin(nh) * LEN;
     this.az = hz - Math.cos(nh) * LEN;
     // Hits: treat the box as two circles against world colliders.
@@ -148,6 +155,36 @@ export class Trailer {
       });
     }
     this.place(t, dt);
+  }
+
+  /** How long the trailer acts at this speed. */
+  reach(v: number) {
+    return LEN * (1 + (v / 14) ** 2);
+  }
+  /** The fastest it can go at this hitch angle and still be pulled straight. */
+  safe(t: Truck) {
+    return Math.sqrt((0.7 * t.grip * 9.81 * (this.reach(t.long) + TAIL)) / Math.max(Math.abs(Math.sin(this.angle)), 0.05));
+  }
+  /** Fastest turn the tyres can hold with something in hand, radians a second. */
+  most(t: Truck) {
+    return (0.6 * t.grip * 9.81) / Math.max(-t.long, 5);
+  }
+  /** Wheel position, -1 to 1, that makes the trailer turn at `rate` (radians a second about the vertical) while the truck keeps it from folding. */
+  wheelFor(t: Truck, rate: number) {
+    const v = -Math.max(-t.long, 2.5), now = this.angle, len = this.reach(t.long);
+    // The truck takes a moment to answer the wheel, so work from where the angle is about to be.
+    const a = clamp(now + (t.w.y * (1 + (TAIL * Math.cos(now)) / len) - (Math.min(t.long, 0) * Math.sin(now)) / len) * LAG, -1.15, 1.15);
+    const most = this.most(t);
+    // The hitch angle that turn needs, then the turn of the truck that gets there and stays there.
+    const lock = 0.62 / (1 + Math.abs(t.long) * 0.066);
+    // Never past what the front wheels can pull straight again: they run out of lock when slow and out of grip when fast.
+    const far = Math.min(0.8 * Math.tan(lock), (0.65 * t.grip * 9.81 * (len + TAIL)) / (v * v));
+    const need = Math.asin(clamp((clamp(rate, -most, most) * (len + TAIL)) / v, -far, far));
+    const w = ((v * Math.sin(a)) / len + (need - a) * 5) / (1 + (TAIL * Math.cos(a)) / len);
+    return clamp(Math.atan((w * 3.34) / v) / lock, -1, 1);
+  }
+  forward(out: THREE.Vector3) {
+    return out.set(Math.sin(this.group.rotation.y), 0, Math.cos(this.group.rotation.y));
   }
 
   private bump(t: Truck, k: number) {

@@ -6,7 +6,7 @@ export interface Line { id: string; who: Who; text: string; scream: number; /** 
 const LINES = new Map((script.lines as Line[]).map((l) => [l.id, l]));
 /** Lines that fit a different moment than their name suggests. */
 const MOVED: Record<string, string> = {
-  backup_11: 'stuck', title_01: 'boost', hit_06: 'mail', night_01: 'dark', night_02: 'lit', trailer_02: 'tow', shot_01: 'film', shot_03: 'lost', cow_01: 'caught', cow_02: 'caught', cow_03: 'missed',
+  backup_11: 'stuck', title_01: 'boost', hit_06: 'mail', night_01: 'dark', night_02: 'lit', trailer_02: 'towoff', shot_01: 'film', shot_03: 'lost', cow_01: 'caught', cow_02: 'caught', cow_03: 'missed',
   probe_01: 'planted', probe_02: 'gotit', probe_03: 'missit', wedge_01: 'new_wedge',
 };
 const GROUPS = new Map<string, Line[]>();
