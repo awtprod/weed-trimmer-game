@@ -8,6 +8,7 @@ import type { Weather } from '../storm/fx';
 import type { Lighting } from '../storm/moods';
 import { U } from '../storm/shared';
 import { SHAPES, ShapeId, Tornado } from '../storm/tornado';
+import { dip } from '../storm/survey';
 import { Hero, PAINTS } from '../vehicle/hero';
 import { Mesher } from '../vehicle/mesher';
 import { BASE_SPEC, Controls, Truck } from '../vehicle/physics';
@@ -879,7 +880,7 @@ export class Game {
         this.endless = lv;
         const now = (['cone', 'stovepipe', 'drill', 'multi', 'wedge'] as ShapeId[])[Math.min(4, lv)];
         this.tornado.morph(now);
-        this.tornado.live({ arc: ['trunk', 'bowl', 'multi', now], hold: 16, twins: 0.35 }, 15);
+        this.tornado.live({ arc: ['trunk', 'bowl', 'landspout', 'multi', 'dusty', now], hold: 16, twins: 0.35 }, 15);
         const mood = this.dealt.moods[(lv - 1) % this.dealt.moods.length];
         // Swap the light on a lightning strike so the cut is hidden by the flash.
         this.wx.strike(this.cam.position, this.camYaw, 700);
@@ -1084,6 +1085,7 @@ export class Game {
         const pts = Math.round(1100 + clamp(260 - gap, 0, 220) * 5);
         this.score += pts;
         this.ui.pop(`Direct hit +${fmt(pts)}`, '#f0b51c');
+        this.ui.pop(`Probe ${this.probeHits}: ${Math.round(this.tornado.peak * 2.237)} mph, pressure down ${Math.round(dip(this.tornado.peak))} mb`, '#cfe3ea');
         this.snd.good(this.probeHits);
         this.voice.say('gotit', 5, 3);
         if (this.probeHits >= 5) this.win();
@@ -1193,9 +1195,9 @@ export class Game {
         const d = 650 + Math.random() * 350;
         const x = clamp(this.truck.p.x + Math.sin(a) * d, -2700, 2700);
         const z = clamp(this.truck.p.z + Math.cos(a) * d, -2700, 2700);
-        const shape = (['rope', 'cone', 'stovepipe', 'drill', 'multi', 'wedge'] as ShapeId[])[Math.floor(Math.random() * 6)];
+        const shape = (['rope', 'cone', 'stovepipe', 'drill', 'multi', 'wedge', 'needle', 'landspout', 'dusty'] as ShapeId[])[Math.floor(Math.random() * 9)];
         t.place(x, z, shape, 0);
-        t.live({ arc: ([['cone', 'bowl', 'wedge', 'multi', 'rope'], ['stovepipe', 'multi', 'cone', 'trunk'], ['trunk', 'drill', 'cone', 'bowl', 'trunk']] as ShapeId[][])[Math.floor(Math.random() * 3)], hold: 20, twins: 0.35 }, 18);
+        t.live({ arc: ([['cone', 'bowl', 'wedge', 'multi', 'rope'], ['stovepipe', 'multi', 'cone', 'trunk'], ['trunk', 'drill', 'cone', 'bowl', 'trunk'], ['landspout', 'dusty', 'bowl', 'multi', 'needle']] as ShapeId[][])[Math.floor(Math.random() * 4)], hold: 20, twins: 0.35 }, 18);
         t.want = 1;
         t.wander = true;
         t.heading = Math.atan2(this.truck.p.x - x, this.truck.p.z - z) + (Math.random() - 0.5) * 0.8;

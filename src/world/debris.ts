@@ -16,11 +16,13 @@ const _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3
 /**
  * Full 3-D storm wind at a point, from published measurements: see docs/physics.md for each number and its source.
  * Counter-clockwise swirl that falls off outside the core as r^-0.67, strongest five metres up; shallow inflow; an updraft that starts from
- * nothing at the ground; and the storm's own travel added on, which makes its right side the strong one.
+ * nothing at the ground; the storm's own travel added on, which makes its right side the strong one; and, in the ones that have them,
+ * suction vortices going round near the edge of the core, each a small tornado of its own.
  */
 export function windAt(x: number, y: number, z: number, out: THREE.Vector3) {
   const p = U.uTPos.value;
   const R = U.uTR.value;
+  const V = U.uTV.value;
   out.set(U.uWind.value.x, 0, U.uWind.value.y);
   if (R.w < 0.02) return out;
   const h = Math.max(0, y - p.y);
@@ -28,16 +30,32 @@ export function windAt(x: number, y: number, z: number, out: THREE.Vector3) {
   const dx = x - p.x - U.uTTop.value.x * k;
   const dz = z - p.z - U.uTTop.value.y * k;
   const r = Math.hypot(dx, dz) + 0.01;
-  const rc = R.x * 1.4 + 12;
+  // The core widens going up, about 16 degrees off vertical.
+  const r0 = R.x * 1.4 + 12, rc = r0 + 0.28 * h;
   const v = (r < rc ? r / rc : Math.pow(rc / r, 0.67)) * R.w;
-  const peak = Math.min(95, 50 + rc * 0.22);
-  const s = peak * (h < 5 ? Math.pow(Math.max(h, 0.3) / 5, 1 / 7) : 0.8 + 0.2 * Math.exp((5 - h) / 4.8));
-  const inn = s * (0.03 + 0.12 * Math.exp(-Math.max(0, h - 8) / 6));
+  const s = V.y * (h < 5 ? Math.pow(Math.max(h, 0.3) / 5, 1 / 7) : 0.8 + 0.2 * Math.exp((5 - h) / 4.8));
+  // In a wide one the air sinks down the middle, spreads out along the ground and meets the inflow two thirds of the way to the strongest wind. It goes up there.
+  const q = r / rc, wide = clamp((r0 - 80) / 60, 0, 1);
+  const meet = 1 - wide * (1 - clamp((q - 0.65) / 0.3, -0.8, 1));
+  const inn = s * (0.03 + 0.12 * Math.exp(-Math.max(0, h - 8) / (6 + 14 * wide))) * meet * V.z;
   out.x += (dz / r) * s * v - (dx / r) * inn * v + U.uTMove.value.x * v;
   out.z += (-dx / r) * s * v - (dz / r) * inn * v + U.uTMove.value.y * v;
-  // Air rises in a ring near the strongest wind. Wide tornadoes have a sinking middle.
-  const q = r / rc, ring = Math.exp(-(((q - 0.85) / 0.6) ** 2)), sink = clamp((rc - 80) / 60, 0, 1) * Math.exp(-((q / 0.4) ** 2));
-  out.y += peak * R.w * (1 - Math.exp(-h / 12)) * (0.65 * ring * (1 - sink) - 0.35 * sink);
+  // Weak at the ground, strong aloft, and it takes longer to get going in a big one.
+  const ring = Math.exp(-(((q - 0.85 - 0.1 * wide) / (0.6 - 0.2 * wide)) ** 2)), sink = wide * Math.exp(-((q / 0.45) ** 2));
+  out.y += V.y * R.w * (1 - Math.exp(-h / (7 + r0 * 0.25))) * (0.62 * ring * (1 - sink) - 0.42 * sink);
+  if (U.uTRot.value.w > 0.01 && r < rc * 1.7) {
+    // Each one turns the same way with up to two fifths of the parent's speed on top, half of that within a quarter of its radius, and loses half by 500 m up.
+    const a0 = V.y * 0.42 * R.w * Math.exp(-h / 720), lift = 1 - Math.exp(-h / 4);
+    for (const c of U.uSub.value) {
+      if (c.w < 0.02) continue;
+      const cx = dx - c.x, cz = dz - c.y, l = Math.hypot(cx, cz) + 0.01, g = l / (c.z * (1 + h / 300));
+      if (g > 5) continue;
+      const a = a0 * c.w, f = a * (g < 1 ? g / (0.25 + 0.75 * g) : Math.exp((1 - g) * 0.5) / g), i = h < 10 ? 0.25 * f : 0;
+      out.x += (cz / l) * f - (cx / l) * i;
+      out.z += (-cx / l) * f - (cz / l) * i;
+      out.y += a * 0.9 * lift * Math.exp(-((g / 0.5) ** 2));
+    }
+  }
   return out;
 }
 

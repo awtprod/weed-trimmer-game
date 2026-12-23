@@ -20,7 +20,7 @@ for (const [i, v] of views.entries()) {
     bu.menu.h.play(bu.missions.find((x) => x.id === mission)); g.openT = 9; bu.scale = 1; document.getElementById('hud').hidden = true; document.getElementById('menu').style.display = 'none';
     bu.input.poll = () => Object.assign(bu.input, { back: 0, steer: 0, brake: 1, boost: false });
     g.tornado.live(null); g.tornado.chase = null; g.tornado.wander = false; g.tornado.want = g.tornado.strength = 1; g.wx.boltEvery = 0; g.tornado.split = () => {}; g.tornado.flicker = 1e9; g.wx.strike = () => {};
-    g.tornado.morph(shape); for (const k of ['r0', 'r1', 'h', 'rope', 'debris', 'dh', 'power', 'ground', 'sub', 'spin']) g.tornado.shape[k] = g.tornado.target[k];
+    g.tornado.morph(shape); for (const k of ['r0', 'r1', 'h', 'tip', 'rope', 'debris', 'dh', 'power', 'ground', 'sub', 'spin']) g.tornado.shape[k] = g.tornado.target[k];
     let f = g.truck.forward(new V()), o = g.truck.p.clone();
     if (at) { const [id, s] = at.split(','), r = L.roads.get(id), q = L.roads.at(r, +s); o.set(q.x, q.y, q.z); f = new V(q.tx, 0, q.tz).normalize(); g.truck.p.set(q.x - q.tx * 30, q.y + 1.2, q.z - q.tz * 30); }
     const d = gap + g.tornado.core, tick = () => { g.tornado.x = o.x + f.x * d; g.tornado.z = o.z + f.z * d; g.tornado.aim = { x: g.tornado.x, z: g.tornado.z, v: 0 }; g.tornado.speed = 0; if (g.phase !== "play") return; g.truck.health = 100; g.update(1 / 60); bu.U.uTime.value += 1 / 60; bu.world.debris.update(1 / 60); };

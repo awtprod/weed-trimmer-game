@@ -23,9 +23,9 @@ export function drum() {
 /** Middle and radius of the funnel at a height, the same curve the storm is drawn with. */
 function funnel(h: number, out: { x: number; z: number; r: number }) {
   const p = U.uTPos.value, top = U.uTTop.value, R = U.uTR.value, S = U.uTShape.value, t = clamp(h / R.z, 0, 1), k = t ** 1.1, w = Math.sin(t * Math.PI) * S.x;
-  out.x = p.x + top.x * k + w * Math.sin(t * 5 + S.y);
-  out.z = p.z + top.y * k + w * Math.cos(t * 4.2 + S.y * 0.83);
-  out.r = lerp(R.x, R.y, t ** U.uTRot.value.y);
+  out.x = p.x + top.x * k + w * Math.sin(t * 3.3 + S.y);
+  out.z = p.z + top.y * k + w * Math.cos(t * 2.8 + S.y * 0.83);
+  out.r = lerp(R.x * U.uTV.value.x, R.y, t ** U.uTRot.value.y);
 }
 const _f = { x: 0, z: 0, r: 0 };
 

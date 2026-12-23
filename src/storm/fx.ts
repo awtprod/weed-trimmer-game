@@ -10,7 +10,7 @@ float sceneZ(){ float d = texture2D(uDepthTex, gl_FragCoord.xy / uRes).r; return
 `;
 const PROJ = /* glsl */ `uniform mat4 projectionMatrix; float projZ(float d){ return -projectionMatrix[3][2] / (d * 2.0 - 1.0 + projectionMatrix[2][2]); }`;
 
-const stormU = () => ({ uTime: U.uTime, uTPos: U.uTPos, uTTop: U.uTTop, uTR: U.uTR, uTShape: U.uTShape, uTRot: U.uTRot, uWind: U.uWind, uTMove: U.uTMove, uCell: U.uCell });
+const stormU = () => ({ uTime: U.uTime, uTPos: U.uTPos, uTTop: U.uTTop, uTR: U.uTR, uTShape: U.uTShape, uTRot: U.uTRot, uTV: U.uTV, uSub: U.uSub, uWind: U.uWind, uTMove: U.uTMove, uCell: U.uCell });
 const litU = () => ({ uHorizon: U.uHorizon, uCloudLight: U.uCloudLight, uFlash: U.uFlash, uDust: U.uDust, uCloudDark: U.uCloudDark, uGlow: U.uGlow });
 
 function quads(n: number, seed: number) {

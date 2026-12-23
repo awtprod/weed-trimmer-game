@@ -261,6 +261,7 @@ vec4 anvil(vec3 ro, vec3 rd){
 // stop on it, and light every bulge and groove from the side the light is on. Everything here turns counter-clockwise seen from above, like its parent.
 float lodAt(float t, float f){ return max(0.0, log2(t * gPix * f * 128.0)); }
 vec2 unwind(vec2 d, float a){ float c = cos(a), s = sin(a); return vec2(c * d.x - s * d.y, s * d.x + c * d.y); }
+float gSub; // how far inside a suction vortex
 vec2 skinCoarse(vec2 d, float h, float R, float sc, float ph, float lodA, float lodB, out vec2 q){
   // The narrow parts spin faster than the wide ones, but only for a few turns before starting over, or the pattern winds itself into a screw thread.
   // Air goes round and up, so its streaks climb the way it turns: rising to the right on the near side. Wound the other way it reads as clockwise.
@@ -290,7 +291,7 @@ float skinCore(vec2 pxz, float h, vec2 c, vec2 d, float r, float R, float baseLo
   float s = r - R * (1.0 + 0.34 * kxy.x + (0.13 + 0.35 * foot) * kxy.y);
   float kz = 0.0;
   float fineAmp = min(R * 0.12, 6.0);
-  bool nearSub = uTRot.w > 0.01 && h < 240.0 && r < uTR.x * 1.15 + (24.0 + 0.18 * h) * uTRot.w + softMargin + 9.0;
+  bool nearSub = uTRot.w > 0.01 && h < 240.0 && r < uTR.x * 1.9 + 34.0 + softMargin;
   bool wantFine = fine && (s < fineAmp * 0.72 + softMargin || nearSub);
   if (wantFine){
     float lodF1 = max(0.0, baseLod - 5.058894), lodF2 = max(0.0, baseLod - 4.473931);
@@ -300,16 +301,16 @@ float skinCore(vec2 pxz, float h, vec2 c, vec2 d, float r, float R, float baseLo
     s -= fineAmp * kz;
   }
   k = vec3(kxy, kz);
-  // Suction vortices orbiting inside the wedge.
-  if (uTRot.w > 0.01 && h < 240.0){
-    float hf = uTRot.w * (1.0 - smoothstep(110.0, 240.0, h));
-    for (int i = 0; i < 4; i++){
-      float fi = float(i);
-      float a = uTRot.x * 0.62 + fi * 1.5708 + sin(uTRot.x * 0.21 + fi * 2.4) * 0.6 + sin(h * 0.02 + fi) * 0.25 + h * 0.006;
-      vec2 o = c + vec2(cos(a), -sin(a)) * uTR.x * (0.8 + 0.3 * sin(uTRot.x * 0.17 + fi * 1.9));
-      float rr = (9.0 + h * 0.07) * (1.0 + 0.45 * sin(uTRot.x * 0.29 + fi * 2.1)) * hf;
-      s = smin(s, length(pxz - o) - rr * (1.0 + 0.9 * k.y + 0.6 * k.z), 9.0);
+  // Suction vortices, where windAt has them: narrow at the ground, wider and leaning back into the parent higher up.
+  gSub = 0.0;
+  if (uTRot.w > 0.01 && h < 240.0 && r < uTR.x * 1.9 + 34.0 + softMargin){
+    float u = h / 240.0, hf = 1.0 - smoothstep(0.5, 1.0, u), sd = 1e3; vec2 dl = unwind(d, u * 0.7) / (1.0 - 0.35 * u * u);
+    for (int i = 0; i < 6; i++){
+      vec4 q = uSub[i]; if (q.w < 0.02) continue;
+      vec2 e = dl - q.xy; e += vec2(sin(h * 0.045 - uTime * 3.0 + float(i) * 2.0), cos(h * 0.038 - uTime * 2.6 + float(i))) * (1.0 + 6.0 * u);
+      sd = min(sd, length(e) - q.z * (0.2 + 0.75 * u) * q.w * (0.4 + 0.6 * hf) * (1.0 + 0.5 * k.y + 0.4 * k.z));
     }
+    gSub = smoothstep(5.0, -1.0, sd) * hf; s = smin(s, sd, 8.0);
   }
   return s;
 }
@@ -337,6 +338,7 @@ vec2 skirt(float h, vec2 d, float r, float baseLod, vec3 l, vec2 sunH){
   // It runs in along spiral arms and goes up in sheets.
   float arm = sin(atan(d.y, d.x) * 2.0 - log(r + 8.0) * 4.2 + uTRot.x * 0.9);
   float e = r / dr - 0.18 * low - (1.35 * n + 0.75 * m) * (1.0 - 0.45 * low) - 0.2 * arm * (1.0 - smoothstep(0.0, 0.7, h / uTShape.w));
+  if (uTRot.w > 0.01 && h < 60.0){ float g = 0.0; for (int i = 0; i < 6; i++){ vec4 q = uSub[i]; if (q.w < 0.02) continue; vec2 v = d - q.xy; g = max(g, q.w * exp(-dot(v, v) / (q.z * q.z * (0.5 + h * 0.02)))); } e -= 0.55 * g * smoothstep(60.0, 15.0, h); }
   float up = h / uTShape.w - 1.1 * n - 0.5 * m;
   float den = (1.0 - smoothstep(0.45, 0.95, e)) * (1.0 - smoothstep(0.35, 1.0, up));
   if (den < 0.02) return vec2(0.0);
@@ -372,7 +374,7 @@ vec4 tornado(vec3 ro, vec3 rd, float maxT, float j){
     float mn = (0.7 + t * 0.0035 + R0 * 0.02) * q * (1.0 + 2.0 * i / n);
     // Clear air: how far to the cone at its fattest, and to the dust.
     float gapF = dist - R0 * 1.36 - 4.0, gapD = max(dist - uTShape.z * 1.75, (h - uTShape.w * 1.4) * 0.7);
-    if (uTRot.w > 0.01) gapF = min(gapF, dist - uTR.x * 1.5 - 22.0);
+    if (uTRot.w > 0.01) if (h < 250.0) gapF = min(gapF, dist - uTR.x * 1.9 - 30.0);
     if (min(gapF, gapD) > mn * 2.0){
       float shut = -(dot(rd.xz - rd.y * (funnelCenter(h + 1.0) - c0), o0 / dist) - rd.y * (funnelRadius(h + 1.0) - R0));
       float go = max(sure, shut > 0.25 ? min(0.75 / shut, 3.0) : 1.2);
@@ -382,13 +384,13 @@ vec4 tornado(vec3 ro, vec3 rd, float maxT, float j){
     float baseLod = log2(max(t * gPix * 128.0, 1e-6));
     float s = 1e3, cond = 0.0, r = dist, R = R0, stp = max(mn, min(R0 * 0.4 + 6.0, uTShape.z * 0.19) * q); vec2 nrm = o0 / dist; vec3 k = vec3(0.0);
     if (gapF < mn * 2.0){
-      float softMax = 1.6 + R * 0.115 + t * gPix * 1.5;
+      float softMax = 2.2 + R * 0.19 + t * gPix * 1.5;
       s = skinCore(p.xz, h, c0, o0, dist, R0, baseLod, softMax, true, k);
       // Sharp lower down, dissolving into rags of ordinary cloud where it meets the wall cloud.
-      float top = smoothstep(0.58, 0.98, th + k.x * 0.22), soft = 1.6 + R * (0.075 + 0.2 * top) + t * gPix * 1.5;
+      float top = smoothstep(0.58, 0.98, th + k.x * 0.22), soft = mix(2.2 + R * (0.14 + 0.16 * top), 3.0, gSub) + t * gPix * 1.5;
       cond = smoothstep(soft, -soft * 1.4, s + R * 0.1 * top) * (1.0 - 0.3 * top);
       // Funnels that have not fully condensed fade out in rags above the ground.
-      cond *= smoothstep(0.0, 0.14, th - (1.0 - uTRot.z) * 0.75 + 0.16 * uTRot.z + (k.y + 0.6 * k.x) * 0.45 * (1.0 - uTRot.z));
+      cond *= max(gSub, smoothstep(0.0, 0.14 + 0.16 * (1.0 - uTRot.z), th - (1.0 - uTRot.z) * 0.75 + 0.16 * uTRot.z + (k.y + 0.6 * k.x) * 0.45 * (1.0 - uTRot.z)));
       cond *= mix(pow(1.0 - smoothstep(0.58, 0.95, th + 0.34 * k.x + 0.2 * k.y), 1.0 + R * 0.017), 1.0, uEye) - 0.8 * smoothstep(0.96, 1.0, th) * uEye;
       // The eye: clear air in the middle with the wall turning around it.
       if (uEye > 0.01) cond *= mix(1.0, smoothstep(0.42, 0.80, r / max(R, 24.0) + k.y * 0.4), uEye);
@@ -401,7 +403,7 @@ vec4 tornado(vec3 ro, vec3 rd, float maxT, float j){
       if (uEye > 0.01 && r < R){ cond *= mix(1.0, 0.09, uEye); stp = mix(stp, max(mn, max(R * 0.028, (0.3 * R - r) * 0.6)), uEye); }
     }
     vec2 db = gapD < mn * 2.0 ? skirt(h, o0, dist, baseLod, l1, sunH) : vec2(0.0);
-    float dF = cond * cond * (0.75 / (1.0 + R * 0.028)) * uTR.w, dD = db.x * 0.032 * uTR.w * (uEye > 0.01 ? mix(1.0, smoothstep(0.42, 0.8, r / max(R, 24.0)), uEye) : 1.0), dens;
+    float dF = cond * cond * (0.75 / (1.0 + mix(R, 12.0, gSub) * 0.028)) * uTR.w, dD = db.x * 0.032 * uTR.w * (uEye > 0.01 ? mix(1.0, smoothstep(0.42, 0.8, r / max(R, 24.0)), uEye) : 1.0), dens;
     // Close to the lens the air stays clear enough to see the truck, or being inside it is just a brown screen.
     { float near = smoothstep(9.0, 70.0, t); near *= near; dF *= near; dD *= near; dens = dF + dD; }
     if (dens > 0.0004){
@@ -414,10 +416,10 @@ vec4 tornado(vec3 ro, vec3 rd, float maxT, float j){
         // Seen from inside there is no skin to face the light, so the lumps themselves carry it, brighter toward the open top.
         if (uEye > 0.01) lit = mix(lit, clamp(0.32 + 0.45 * th + 2.0 * k.x + 1.7 * k.y - 0.3 * face, 0.0, 1.0), uEye);
         // The same grey as the cloud it hangs from, a little lighter low down where the open sky reaches it.
-        cc = mix(gDark * 0.62, uCloudLight * 0.52 + uHorizon * 0.05, lit) * mix(0.92, 0.58, smoothstep(0.25, 0.95, th)) * mix(1.0, 0.74, smoothstep(45.0, 170.0, R));
-        cc *= clamp(1.0 + 0.44 * k.x + 0.38 * k.y + 0.32 * k.z, 0.6, 1.35);
+        cc = mix(gDark * 0.62, uCloudLight * 0.52 + uHorizon * 0.05, lit) * mix(0.92, 0.58, smoothstep(0.25, 0.95, th)) * mix(1.0, 0.58, smoothstep(45.0, 170.0, R));
+        float even = 1.0 - 0.5 * smoothstep(50.0, 170.0, R); cc *= clamp(1.0 + (0.36 * k.x + 0.26 * k.y + 0.22 * k.z) * even, 0.65, 1.3); // the widest show hardly any relief
         // Going up it takes on the shade of the wall cloud it grows out of.
-        cc = mix(cc, wallShade(lit * lit * 1.25) * clamp(1.0 + 0.5 * k.x + 0.5 * k.y + 0.3 * k.z, 0.6, 1.4), smoothstep(0.30, 0.74, th) * (1.0 - uEye));
+        cc = mix(cc, wallShade(lit * lit * 1.25) * clamp(1.0 + (0.42 * k.x + 0.32 * k.y + 0.2 * k.z) * even, 0.65, 1.35), smoothstep(0.30, 0.74, th) * (1.0 - uEye));
         // Thin edges let the bright sky behind them through.
         cc += uHorizon * 0.07 * smoothstep(-R * 0.16, 1.0, s) * (1.0 - smoothstep(0.2, 0.66, th));
         cc = mix(cc, gDirt / gHue * (0.35 + 0.6 * lit) * (1.0 + 0.6 * k.y + 0.4 * k.z), (1.0 - smoothstep(0.0, 0.34, th + k.x * 0.25)) * 0.6);

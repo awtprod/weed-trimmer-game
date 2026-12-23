@@ -3,18 +3,24 @@ import type { Road } from '../world/roads';
 import type { World } from '../world/world';
 import { U } from './shared';
 
-/** A funnel's look and size. */
-export interface Shape { name: string; r0: number; r1: number; h: number; rope: number; debris: number; dh: number; power: number; ground: number; sub: number; spin: number }
+/**
+ * A funnel's look and size. r0 is where the wind's core meets the ground; tip is how much narrower the cloud is than that, because most funnels
+ * end in a point inside a wider ring of dust. ground below one leaves the lower part as dust alone.
+ */
+export interface Shape { name: string; r0: number; r1: number; h: number; tip: number; rope: number; debris: number; dh: number; power: number; ground: number; sub: number; spin: number }
 export const SHAPES = {
-  rope: { name: 'Rope', r0: 9, r1: 40, h: 290, rope: 46, debris: 34, dh: 46, power: 1.7, ground: 1, sub: 0, spin: 3.4 },
-  cone: { name: 'Cone', r0: 20, r1: 122, h: 290, rope: 16, debris: 58, dh: 54, power: 1.75, ground: 1, sub: 0, spin: 2.5 },
-  stovepipe: { name: 'Stovepipe', r0: 32, r1: 82, h: 290, rope: 14, debris: 78, dh: 62, power: 2.4, ground: 1, sub: 0, spin: 2.1 },
-  drill: { name: 'Drillbit', r0: 14, r1: 68, h: 290, rope: 20, debris: 50, dh: 56, power: 1.5, ground: 1, sub: 0, spin: 3.8 },
-  multi: { name: 'Multi-vortex', r0: 62, r1: 185, h: 280, rope: 8, debris: 125, dh: 78, power: 1.8, ground: 0.8, sub: 1, spin: 1.5 },
-  trunk: { name: 'Elephant trunk', r0: 15, r1: 78, h: 290, rope: 36, debris: 48, dh: 52, power: 2.1, ground: 1, sub: 0, spin: 3 },
-  aloft: { name: 'Funnel cloud', r0: 21, r1: 112, h: 288, rope: 20, debris: 62, dh: 58, power: 1.7, ground: 0.5, sub: 0, spin: 2.7 },
-  bowl: { name: 'Big cone', r0: 44, r1: 205, h: 284, rope: 12, debris: 105, dh: 74, power: 1.35, ground: 1, sub: 0.2, spin: 1.8 },
-  wedge: { name: 'Wedge', r0: 118, r1: 270, h: 275, rope: 6, debris: 195, dh: 92, power: 1.7, ground: 1, sub: 0.5, spin: 1.05 },
+  rope: { name: 'Rope', r0: 9, r1: 46, h: 290, tip: 0.62, rope: 50, debris: 32, dh: 34, power: 2.7, ground: 1, sub: 0, spin: 3.4 },
+  needle: { name: 'Needle', r0: 9, r1: 74, h: 290, tip: 0.2, rope: 34, debris: 26, dh: 26, power: 1.9, ground: 0.86, sub: 0, spin: 3.6 },
+  cone: { name: 'Cone', r0: 20, r1: 142, h: 290, tip: 0.55, rope: 14, debris: 60, dh: 50, power: 1.12, ground: 1, sub: 0, spin: 2.5 },
+  stovepipe: { name: 'Stovepipe', r0: 32, r1: 66, h: 290, tip: 0.9, rope: 14, debris: 92, dh: 66, power: 2.6, ground: 1, sub: 0, spin: 2.1 },
+  drill: { name: 'Drillbit', r0: 14, r1: 62, h: 290, tip: 0.36, rope: 22, debris: 46, dh: 44, power: 1.1, ground: 1, sub: 0, spin: 3.8 },
+  landspout: { name: 'Landspout', r0: 17, r1: 58, h: 290, tip: 0.9, rope: 16, debris: 34, dh: 235, power: 1.5, ground: 0.42, sub: 0, spin: 2.8 },
+  dusty: { name: 'Dust column', r0: 34, r1: 150, h: 288, tip: 0.8, rope: 10, debris: 92, dh: 165, power: 1.2, ground: 0.4, sub: 0, spin: 2 },
+  multi: { name: 'Multi-vortex', r0: 62, r1: 195, h: 280, tip: 0.85, rope: 8, debris: 108, dh: 38, power: 1.3, ground: 0.42, sub: 1, spin: 1.5 },
+  trunk: { name: 'Elephant trunk', r0: 15, r1: 82, h: 290, tip: 0.8, rope: 40, debris: 48, dh: 46, power: 2.1, ground: 1, sub: 0, spin: 3 },
+  aloft: { name: 'Funnel cloud', r0: 21, r1: 118, h: 288, tip: 0.3, rope: 20, debris: 58, dh: 50, power: 1.15, ground: 0.5, sub: 0, spin: 2.7 },
+  bowl: { name: 'Big cone', r0: 44, r1: 215, h: 284, tip: 0.8, rope: 12, debris: 112, dh: 70, power: 1.05, ground: 1, sub: 0.2, spin: 1.8 },
+  wedge: { name: 'Wedge', r0: 118, r1: 335, h: 275, tip: 1, rope: 6, debris: 195, dh: 84, power: 1.05, ground: 1, sub: 0.5, spin: 1.05 },
 } satisfies Record<string, Shape>;
 export type ShapeId = keyof typeof SHAPES;
 
@@ -66,6 +72,10 @@ export class Tornado {
   private lifeT = 0;
   private twin = { t: 0, k: 0, a: 0, r: 12 };
   private dip = 0;
+  /** Suction vortices: angle, how far round it keeps pace, distance out and size as shares of the core, full strength, strength now, and seconds left. */
+  private subs = Array.from({ length: 6 }, () => ({ a: 0, pace: 0.65, out: 0.85, size: 0.2, top: 1, k: 0, t: 0 }));
+  /** Peak wind right now, m/s. */
+  peak = 60;
   private glow = { t: 2, n: 0, k: 0 };
   /** Seconds between flickers inside the cloud, on average. */
   flicker = 2.4;
@@ -91,6 +101,7 @@ export class Tornado {
     this.id = shape;
     this.life = null;
     this.twin.t = this.twin.k = this.dip = 0;
+    for (const q of this.subs) q.t = q.k = 0;
     this.write(0);
   }
   morph(shape: ShapeId) {
@@ -162,7 +173,7 @@ export class Tornado {
     this.age(dt);
     const was = this.core;
     const k = 1 - Math.exp(-0.3 * dt);
-    for (const f of ['r0', 'r1', 'h', 'rope', 'debris', 'dh', 'power', 'ground', 'sub', 'spin'] as const) this.shape[f] = lerp(this.shape[f], this.target[f], k);
+    for (const f of ['r0', 'r1', 'h', 'tip', 'rope', 'debris', 'dh', 'power', 'ground', 'sub', 'spin'] as const) this.shape[f] = lerp(this.shape[f], this.target[f], k);
     // It grows away from the truck, not over it: the near edge stays where it was.
     const grew = this.core - was;
     if (this.chase && this.strength > 0.3) {
@@ -238,6 +249,36 @@ export class Tornado {
     this.write(dt, (this.x - px) / Math.max(dt, 1e-4), (this.z - pz) / Math.max(dt, 1e-4));
   }
 
+  /**
+   * Moves the suction vortices round. They keep inside the edge of the core, are about a fifth its size, travel at a half to three quarters of the
+   * peak wind, bunch up on one side, last half a minute or so, and swallow each other when they meet.
+   */
+  private swirl(dt: number, rc: number, sub: number) {
+    const L = this.subs, want = sub > 0.05 ? Math.round(2 + 3 * sub) : 0;
+    let live = L.reduce((n, q) => n + (q.t > 0 ? 1 : 0), 0);
+    for (const [i, q] of L.entries()) {
+      q.t -= dt;
+      if (q.t <= 0 && q.k < 0.03 && live < want) {
+        const lead = L.find((o) => o !== q && o.t > 0);
+        Object.assign(q, { a: lead ? lead.a + 0.7 + Math.random() * 0.8 : Math.random() * TAU, pace: 0.52 + Math.random() * 0.22, out: 0.74 + Math.random() * 0.22, size: 0.1 + Math.random() * 0.14, top: 0.55 + Math.random() * 0.45, t: dt ? 16 + Math.random() * 22 : 5 + i * 6 });
+        q.k = dt ? 0 : q.top;
+        live++;
+      }
+      q.k = damp(q.k, q.t > 0 ? q.top : 0, q.t > 0 ? 0.8 : 1.1, dt);
+      q.a += (dt * q.pace * this.peak) / (q.out * rc);
+      for (const o of L) {
+        if (o === q || o.t <= 0 || q.t <= 0 || o.size > q.size) continue;
+        const gap = Math.hypot(Math.cos(q.a) * q.out - Math.cos(o.a) * o.out, Math.sin(q.a) * q.out - Math.sin(o.a) * o.out);
+        if (gap < 0.8 * q.size) {
+          o.t = 0;
+          q.size = Math.min(0.27, q.size * 1.12);
+          q.t += 5;
+        }
+      }
+      U.uSub.value[i].set(Math.cos(q.a) * q.out * rc, -Math.sin(q.a) * q.out * rc, q.size * rc, q.k < 0.02 ? 0 : q.k * Math.min(1, sub * 1.6));
+    }
+  }
+
   private write(dt: number, vx = 0, vz = 0) {
     const s = this.shape;
     const y = this.world.land.terrain(this.x, this.z);
@@ -259,8 +300,14 @@ export class Tornado {
     const t = this.t, calm = 1 - eye;
     this.dip = Math.max(0, this.dip - dt);
     const lift = (this.dip > 0 ? Math.sin((this.dip / 5) * Math.PI) * 0.5 : 0) + 0.1 * Math.max(0, Math.sin(t * 0.23 + 1) - 0.4);
-    const w0 = 1 + calm * (0.1 * Math.sin(t * 0.61) + 0.06 * Math.sin(t * 1.43 + 2)), w1 = 1 + calm * (0.1 * Math.sin(t * 0.37 + 1) + 0.05 * Math.sin(t * 0.93));
+    const beat = calm * (0.65 * Math.sin(t * 0.26) + 0.35 * Math.sin(t * 0.61)), w0 = 1 - 0.09 * beat + calm * 0.05 * Math.sin(t * 1.43 + 2), w1 = 1 + calm * (0.1 * Math.sin(t * 0.37 + 1) + 0.05 * Math.sin(t * 0.93));
     U.uTR.value.set(s.r0 * w0, s.r1 * w1, h, this.strength);
+    // Its strength comes and goes. It draws in as it strengthens, a rush of inflow comes first, and a dying one breathes out along the ground.
+    const rc0 = s.r0 * 1.4 + 12, dying = this.want < 0.5 && this.strength > 0.04 ? 1 : 0;
+    this.peak = Math.min(95, 50 + rc0 * 0.22) * (1 + 0.1 * beat) * (1 - 0.14 * Math.min(1, s.sub * this.strength)); // the vortices bring their own share
+    const V = U.uTV.value;
+    V.set(s.tip, this.peak, damp(V.z, dying ? -1 : 1 + 0.4 * calm * Math.cos(t * 0.26 - 0.5), 1.2, dt), 0);
+    this.swirl(dt, rc0, s.sub * this.strength);
     U.uCell.value.set(wall * (1 + 0.07 * Math.sin(t * 0.19)), h + 165 + 16 * Math.sin(t * 0.11 + 2), 780 + wall, 620 + 130 * Math.sin(t * 0.15));
     const lean = Math.max(60, (wall + 620 - d) * 0.6) * clamp((d - 15) / 90, 0, 1) * (1 - eye);
     const tx = ax * lean + clamp(-vx * 1.5, -50, 50) + Math.sin(this.t * 0.31) * 46 + Math.sin(this.t * 0.77) * 14;

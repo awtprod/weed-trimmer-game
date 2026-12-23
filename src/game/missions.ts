@@ -37,31 +37,31 @@ export interface Mission {
   from?: Mission;
 }
 
-const base = { gap: 105, min: 7.5, max: 25, lunge: 21, traffic: 3, oncoming: 2, parked: 2, rain: 0.15, hail: 0, bolts: 9, reverseOnly: true, life: { arc: ['cone', 'stovepipe', 'multi', 'trunk', 'bowl', 'drill'], hold: 15, twins: 0.3 } } as const satisfies Partial<Mission>;
+const base = { gap: 105, min: 7.5, max: 25, lunge: 21, traffic: 3, oncoming: 2, parked: 2, rain: 0.15, hail: 0, bolts: 9, reverseOnly: true, life: { arc: ['cone', 'dusty', 'stovepipe', 'multi', 'trunk', 'landspout', 'bowl', 'drill', 'needle'], hold: 15, twins: 0.3 } } as const satisfies Partial<Mission>;
 
 export const MISSIONS: Mission[] = [
   {
-    ...base, id: 'backup', exit: '1', title: 'Back up!', kind: 'reach', mood: 'supercell', road: 'hwy9', s: 1510, dir: 1, length: 2150, shape: 'aloft', life: { arc: ['cone', 'stovepipe', 'trunk', 'multi', 'bowl', 'drill'], hold: 14, twins: 0.35 }, gap0: 190, max: 23, gap: 120, traffic: 2, oncoming: 1,
+    ...base, id: 'backup', exit: '1', title: 'Back up!', kind: 'reach', mood: 'supercell', road: 'hwy9', s: 1510, dir: 1, length: 2150, shape: 'aloft', life: { arc: ['cone', 'dusty', 'stovepipe', 'multi', 'trunk', 'bowl', 'drill'], hold: 14, twins: 0.35 }, gap0: 190, max: 23, gap: 120, traffic: 2, oncoming: 1,
     blurb: 'Reverse is the only good gear left and there is a tornado on the hood. Back up through Mulch to the gas station.', goal: 'Back up to the gas station', silver: 11000, gold: 17000, intro: ['backup', 'm1_weed', 'm1_dana'],
   },
   {
-    ...base, id: 'shot', exit: '2', title: 'Get the shot', kind: 'film', mood: 'golden', road: 'loop', s: 900, dir: 1, length: 0, shape: 'stovepipe', life: { arc: ['trunk', 'cone', 'multi', 'drill', 'bowl', 'rope'], hold: 15, twins: 0.4 }, gap0: 230, gap: 95, max: 24, bolts: 0, rain: 0, traffic: 2, oncoming: 1,
+    ...base, id: 'shot', exit: '2', title: 'Get the shot', kind: 'film', mood: 'golden', road: 'loop', s: 900, dir: 1, length: 0, shape: 'stovepipe', life: { arc: ['trunk', 'cone', 'multi', 'landspout', 'drill', 'dusty', 'bowl', 'needle', 'rope'], hold: 15, twins: 0.4 }, gap0: 230, gap: 95, max: 24, bolts: 0, rain: 0, traffic: 2, oncoming: 1,
     blurb: 'Four people are watching the stream. Keep the nose on the tornado. The closer it is, the faster they come.', goal: 'Reach 1 million viewers', silver: 9000, gold: 15000, intro: ['m2_dana', 'm2_weed'],
   },
   {
-    ...base, id: 'cows', exit: '3', title: 'Cow-lateral damage', kind: 'cows', mood: 'green', road: 'cr140', s: 900, dir: 1, length: 0, shape: 'cone', life: { arc: ['bowl', 'stovepipe', 'multi', 'trunk', 'cone'], hold: 15, twins: 0.3 }, gap0: 220, gap: 125, max: 21, hail: 0.25, rain: 0.35, traffic: 1, oncoming: 0, parked: 0,
+    ...base, id: 'cows', exit: '3', title: 'Cow-lateral damage', kind: 'cows', mood: 'green', road: 'cr140', s: 900, dir: 1, length: 0, shape: 'cone', life: { arc: ['bowl', 'stovepipe', 'multi', 'needle', 'dusty', 'trunk', 'cone'], hold: 15, twins: 0.3 }, gap0: 220, gap: 125, max: 21, hail: 0.25, rain: 0.35, traffic: 1, oncoming: 0, parked: 0,
     blurb: "Earl's herd is airborne. There is a mattress on the roof. Get under the shadow before the cow does.", goal: 'Catch 5 cows on the roof', silver: 18000, gold: 25000, intro: ['m3_earl', 'm3_weed'],
   },
   {
-    ...base, id: 'trailer', exit: '4', title: 'Trailer trouble', kind: 'trailer', mood: 'supercell', road: 'stump', s: 120, dir: 1, length: 1700, shape: 'rope', life: { arc: ['trunk', 'drill', 'aloft', 'rope'], hold: 19, twins: 0.35 }, gap0: 190, gap: 90, min: 4, max: 17.5, lunge: 24, traffic: 0, oncoming: 0, parked: 0,
+    ...base, id: 'trailer', exit: '4', title: 'Trailer trouble', kind: 'trailer', mood: 'supercell', road: 'stump', s: 120, dir: 1, length: 1700, shape: 'rope', life: { arc: ['trunk', 'drill', 'needle', 'landspout', 'aloft', 'rope'], hold: 19, twins: 0.35 }, gap0: 190, gap: 90, min: 4, max: 17.5, lunge: 24, traffic: 0, oncoming: 0, parked: 0,
     blurb: "Back Dana's radar trailer down a dirt road and keep it in one piece. Lift off for the bends. The storm will not.", goal: 'Deliver the radar in one piece', silver: 11000, gold: 15000, intro: ['m4_dana', 'm4_weed'],
   },
   {
-    ...base, id: 'probes', exit: '5', title: 'Five probes', kind: 'probes', mood: 'steel', road: 'loop', s: 5200, dir: 1, length: 0, shape: 'drill', life: { arc: ['cone', 'stovepipe', 'bowl', 'multi', 'trunk'], hold: 16, twins: 0.3 }, gap0: 260, gap: 115, max: 23, rain: 0.4,
+    ...base, id: 'probes', exit: '5', title: 'Five probes', kind: 'probes', mood: 'steel', road: 'loop', s: 5200, dir: 1, length: 0, shape: 'drill', life: { arc: ['cone', 'stovepipe', 'dusty', 'bowl', 'multi', 'trunk', 'landspout'], hold: 16, twins: 0.3 }, gap0: 260, gap: 115, max: 23, rain: 0.4,
     blurb: 'Drop a probe on the road, back away, and let the core run it over. Do it five times.', goal: 'Get 5 probes hit by the core', silver: 10000, gold: 15000, intro: ['m5_dana', 'm5_weed'],
   },
   {
-    ...base, id: 'convoy', exit: '6', title: 'Chaser convergence', kind: 'convoy', mood: 'steel', road: 'loop', s: 8300, dir: -1, length: 2200, shape: 'multi', life: { arc: ['bowl', 'stovepipe', 'wedge', 'trunk', 'cone', 'multi'], hold: 15, twins: 0.3 }, gap0: 260, gap: 120, max: 21, traffic: 5, oncoming: 4, parked: 7, rain: 0.25,
+    ...base, id: 'convoy', exit: '6', title: 'Chaser convergence', kind: 'convoy', mood: 'steel', road: 'loop', s: 8300, dir: -1, length: 2200, shape: 'multi', life: { arc: ['bowl', 'stovepipe', 'wedge', 'landspout', 'trunk', 'dusty', 'cone', 'multi'], hold: 15, twins: 0.3 }, gap0: 260, gap: 120, max: 21, traffic: 5, oncoming: 4, parked: 7, rain: 0.25,
     blurb: 'Every storm chaser in the state is on this road and none of them are backing up. Thread it.', goal: 'Back through the convoy', silver: 11000, gold: 18000, intro: ['m6_dana', 'm6_weed'],
   },
   {

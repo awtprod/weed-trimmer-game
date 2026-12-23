@@ -73,7 +73,7 @@ const SIDE_NOT: Partial<Record<Kind, SideId[]>> = {
 const CARS: { name: string; k: number; cars?: CarKind[] }[] = [
   { name: '', k: 1 }, { name: 'quiet roads', k: 0.55 }, { name: 'heavy traffic', k: 1.45 }, { name: 'press everywhere', k: 1.15, cars: ['news', 'tour', 'suv', 'sedan'] }, { name: 'farm traffic', k: 1, cars: ['pickup', 'tractor', 'semi', 'pickup'] },
 ];
-const THIN: ShapeId[] = ['cone', 'stovepipe', 'trunk', 'drill', 'rope', 'aloft'];
+const THIN: ShapeId[] = ['cone', 'stovepipe', 'trunk', 'drill', 'rope', 'needle', 'landspout', 'aloft'];
 
 export interface Want { route?: number; mood?: MoodId; events?: EventId[]; side?: SideId; seed?: number }
 
@@ -127,7 +127,7 @@ export function deal(m: Mission, save: Save, want: Want = {}): Deal {
     if (m.kind === 'reach' && m.id !== 'backup') out.goal = m.goal;
     // A storm with a different start, a different order of shapes, and its own habits.
     const arc = shuffle(m.life.arc);
-    const starts = m.kind === 'trailer' ? (['rope', 'trunk', 'drill'] as ShapeId[]) : m.kind === 'endless' ? (['cone', 'rope', 'trunk'] as ShapeId[]) : THIN;
+    const starts = m.kind === 'trailer' ? (['rope', 'trunk', 'drill', 'needle'] as ShapeId[]) : m.kind === 'endless' ? (['cone', 'rope', 'trunk', 'landspout'] as ShapeId[]) : THIN;
     out.shape = r.pick(starts);
     if (arc[0] === out.shape) arc.push(arc.shift()!);
     const nerve = r.range(-1, 1);

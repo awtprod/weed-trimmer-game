@@ -16,7 +16,7 @@ for (const [i, it] of list.split(',').entries()) {
     g.tornado.live(null); g.tornado.want = g.tornado.strength = 1; g.tornado.chase = null; g.wx.boltEvery = 0; g.tornado.split = () => {};
     const f = g.truck.forward(new V()), hold = () => { const d = gap + g.tornado.core; g.tornado.x = g.truck.p.x + f.x * d; g.tornado.z = g.truck.p.z + f.z * d; g.tornado.aim = { x: g.tornado.x, z: g.tornado.z, v: 0 }; g.tornado.speed = 0; };
     bu.input.poll = () => Object.assign(bu.input, { back: 0, steer: 0, brake: 1, boost: false });
-    g.tornado.morph(s); for (const k of ['r0', 'r1', 'h', 'rope', 'debris', 'dh', 'power', 'ground', 'sub', 'spin']) g.tornado.shape[k] = g.tornado.target[k];
+    g.tornado.morph(s); for (const k of ['r0', 'r1', 'h', 'tip', 'rope', 'debris', 'dh', 'power', 'ground', 'sub', 'spin']) g.tornado.shape[k] = g.tornado.target[k];
     for (let k = 0; k < 420; k++) { hold(); g.update(1 / 60); bu.U.uTime.value += 1 / 60; bu.world.debris.update(1 / 60); if (g.phase !== 'play') break; if (k > 400) bu.draw(1 / 60); }
   }, { s, m, gap: +gap });
   files.push(`tools/shots/${name}-${s}${i}.png`); await p.screenshot({ path: files.at(-1) });

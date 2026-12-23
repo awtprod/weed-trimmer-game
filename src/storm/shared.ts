@@ -17,6 +17,10 @@ export const U = {
   uTShape: { value: new THREE.Vector4(0, 0, 60, 70) },
   /** x accumulated spin, y profile power, z condensation reaching the ground 0..1, w sub-vortices */
   uTRot: { value: new THREE.Vector4(0, 1.6, 1, 0) },
+  /** x how much narrower the cloud is than the wind at the ground, y peak wind m/s, z inflow multiplier (below zero it blows outward) */
+  uTV: { value: new THREE.Vector4(1, 60, 1, 0) },
+  /** Suction vortices: xy offset from the middle, z radius of strongest wind, w strength 0..1. */
+  uSub: { value: Array.from({ length: 6 }, () => new THREE.Vector4(0, 0, 10, 0)) },
   /** The parent storm: x wall cloud radius, y base height, z base radius, w tail cloud length */
   uCell: { value: new THREE.Vector4(240, 400, 1000, 620) },
   /** Lightning inside the cloud: xz where, y how wide, w how bright. */
@@ -57,6 +61,8 @@ uniform vec2 uTTop;
 uniform vec4 uTR;
 uniform vec4 uTShape;
 uniform vec4 uTRot;
+uniform vec4 uTV;
+uniform vec4 uSub[6];
 uniform float uEye;
 uniform vec2 uWind;
 uniform vec2 uTMove;
@@ -65,13 +71,13 @@ vec2 funnelCenter(float h){
   float k = pow(t, 1.1);
   float w = sin(t * 3.14159) * uTShape.x;
   float q = -9.0 * t - uTShape.y * 2.3;
-  return uTPos.xz + uTTop * k + w * (vec2(sin(t * 5.0 + uTShape.y), cos(t * 4.2 + uTShape.y * 0.83)) + 0.17 * vec2(cos(q), sin(q)));
+  return uTPos.xz + uTTop * k + w * (vec2(sin(t * 3.3 + uTShape.y), cos(t * 2.8 + uTShape.y * 0.83)) + 0.17 * vec2(cos(q), sin(q)));
 }
 float funnelRadius(float h){
   float t = clamp(h / uTR.z, 0.0, 1.0);
   // Bulges climb the funnel.
   float b = 1.0 + 0.085 * sin(h * 0.031 - uTime * 2.6) + 0.055 * sin(h * 0.067 - uTime * 4.1 + 1.3);
-  return mix(uTR.x, uTR.y, pow(t, uTRot.y)) * b + uTR.y * 0.9 * pow(t, 9.0);
+  return mix(uTR.x * uTV.x, uTR.y, pow(t, uTRot.y)) * b + uTR.y * 0.9 * pow(t, 9.0);
 }
 // Horizontal wind in m/s at a ground position: ambient plus the vortex, counter-clockwise from above.
 vec2 stormWind(vec2 p){
@@ -81,15 +87,20 @@ vec2 stormWind(vec2 p){
   float v = r < rc ? r / rc : pow(rc / r, 0.67);
   vec2 dir = d / r;
   // Same profile as windAt in debris.ts, taken near the ground.
-  float s = min(95.0, 50.0 + rc * 0.22) * 0.85;
-  return uWind + (vec2(dir.y, -dir.x) * s - dir * s * 0.15 + uTMove) * v * uTR.w;
+  float s = uTV.y * 0.85;
+  vec2 w = (vec2(dir.y, -dir.x) * s - dir * s * 0.15 * uTV.z + uTMove) * v;
+  if (uTRot.w > 0.01 && r < rc * 1.6) for (int i = 0; i < 6; i++){
+    vec2 q = d - uSub[i].xy; float l = length(q) + 0.01, x = l / uSub[i].z;
+    if (x < 5.0) w += vec2(q.y, -q.x) / l * s * 0.42 * uSub[i].w * (x < 1.0 ? x / (0.25 + 0.75 * x) : exp(-(x - 1.0) * 0.5) / x);
+  }
+  return uWind + w * uTR.w;
 }
 `;
 
 /** Adds the storm uniforms to a built-in material's shader. */
 export function linkStorm(shader: { uniforms: Record<string, THREE.IUniform> }) {
   Object.assign(shader.uniforms, {
-    uTime: U.uTime, uTPos: U.uTPos, uTTop: U.uTTop, uTR: U.uTR, uTShape: U.uTShape, uTRot: U.uTRot, uEye: U.uEye, uWind: U.uWind, uTMove: U.uTMove, uWet: U.uWet,
+    uTime: U.uTime, uTPos: U.uTPos, uTTop: U.uTTop, uTR: U.uTR, uTShape: U.uTShape, uTRot: U.uTRot, uTV: U.uTV, uSub: U.uSub, uEye: U.uEye, uWind: U.uWind, uTMove: U.uTMove, uWet: U.uWet,
   });
 }
 

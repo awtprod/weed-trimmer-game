@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { clamp, damp, Rng, sat } from '../core/math';
 import { U } from '../storm/shared';
+import { luck, stance } from '../storm/survey';
 import { Extras } from '../chars/extras';
 import { FOLK, part } from '../core/assets';
 import { facing, reshade } from '../vehicle/wreck';
@@ -18,6 +19,8 @@ const _up = new THREE.Vector3(0, 1, 0);
 const _q = new THREE.Quaternion();
 const _q2 = new THREE.Quaternion();
 const _m = new THREE.Matrix4();
+/** Wind ten metres up for a given wind at a car's height: the surveys count speed the first way. */
+const TEN = 1.09;
 
 /** Free-flying body: cars and cows once the storm or the truck has had a word with them. */
 function tumble(o: { p: THREE.Vector3; v: THREE.Vector3; q: THREE.Quaternion; w: THREE.Vector3 }, world: World, dt: number, drag: number, r: number, friction: number, lift = 0) {
@@ -66,6 +69,9 @@ export interface Car {
   spin: number;
   passed: boolean;
   hitT: number;
+  /** The wind that shifts it and the wind that rolls it, m/s, and whether the wind is pushing it along on its wheels. */
+  odds: { slide: number; roll: number };
+  skid: boolean;
   /** Turned this far from the way the lane runs: a roadblock, or somebody's bad day. */
   yaw: number;
   /** Thrown by the storm at a marked spot: start, end, clock and flight time. */
@@ -120,7 +126,7 @@ export class Traffic {
     group.visible = false;
     this.group.add(group);
     return {
-      group, shell, panes, wheels, casters, shadow: true, model, kind, on: false, state: 'drive', road: null, s: 0, lane: 1, dir: 1, speed: 0, cruise: 20, heading: 0,
+      group, shell, panes, wheels, casters, shadow: true, model, kind, on: false, state: 'drive', odds: luck(1500), skid: false, road: null, s: 0, lane: 1, dir: 1, speed: 0, cruise: 20, heading: 0,
       p: new THREE.Vector3(), v: new THREE.Vector3(), q: new THREE.Quaternion(), w: new THREE.Vector3(), spin: 0, passed: false, hitT: 0, yaw: 0, fly: null,
     };
   }
@@ -164,12 +170,54 @@ export class Traffic {
     c.passed = false;
     c.hitT = 0;
     c.yaw = 0;
+    c.odds = luck(c.model.mass);
+    c.skid = false;
     c.fly = null;
     c.v.set(0, 0, 0);
     c.w.set(0, 0, 0);
     this.follow(c, 0);
     c.group.visible = true;
     return c;
+  }
+
+  /** Pushed along on its wheels: it skids once the wind beats its tyres, swings end on like a weathervane, where there is less than half as much of it to push, and rolls only if the wind gets to its limit. */
+  private slide(c: Car, dt: number) {
+    windAt(c.p.x, c.p.y + 1, c.p.z, _w);
+    const wx = _w.x, wz = _w.z, blow = Math.hypot(wx, wz) * TEN, off = Math.atan2(wx, wz) - c.heading;
+    if (blow > c.odds.roll * stance(off)) {
+      c.skid = false;
+      // Over it goes, away from the wind.
+      c.v.x += wx * 0.1;
+      c.v.z += wz * 0.1;
+      c.v.y += 3;
+      c.w.set(wz, 0, -wx).multiplyScalar(4 / Math.max(1, Math.hypot(wx, wz))).add(_v.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5));
+      if (c.panes) c.panes.visible = false;
+      return;
+    }
+    const rx = wx - c.v.x, rz = wz - c.v.z, rl = Math.hypot(rx, rz), grip = 0.7 * 9.8, push = ((grip * (rl * TEN) ** 2) / c.odds.slide ** 2) * (c.v.x || c.v.z ? 0.42 + 0.58 * Math.abs(Math.sin(off)) : 1);
+    const ax = (rx / (rl + 0.01)) * push, az = (rz / (rl + 0.01)) * push, sp = Math.hypot(c.v.x, c.v.z);
+    if (sp > 0.05 || push > grip) {
+      c.v.x += ax * dt;
+      c.v.z += az * dt;
+      // Tyres scrub off a fixed amount however fast it goes, and it stops dead when that is more than it has.
+      const n = Math.hypot(c.v.x, c.v.z), f = Math.max(0, n - (grip + 0.7 * n) * dt) / (n + 1e-6);
+      c.v.x *= f;
+      c.v.z *= f;
+      c.w.y += (Math.sin(2 * off) * 0.9 * Math.min(1.5, push / grip) - 1.6 * c.w.y) * dt;
+    } else {
+      c.v.set(0, 0, 0);
+      c.w.y *= Math.exp(-6 * dt);
+    }
+    c.p.x += c.v.x * dt;
+    c.p.z += c.v.z * dt;
+    c.heading += c.w.y * dt;
+    const L = this.world.land, sn = Math.sin(c.heading), cs = Math.cos(c.heading);
+    c.p.y = L.ground(c.p.x, c.p.z);
+    const nose = Math.atan2(L.ground(c.p.x + sn * 1.4, c.p.z + cs * 1.4) - L.ground(c.p.x - sn * 1.4, c.p.z - cs * 1.4), 2.8);
+    const side = Math.atan2(L.ground(c.p.x + cs * 0.8, c.p.z - sn * 0.8) - L.ground(c.p.x - cs * 0.8, c.p.z + sn * 0.8), 1.6);
+    // It leans on its springs, five degrees at most, rocking with the gusts.
+    const lean = Math.sin(off) * Math.min(0.087, 0.05 * (push / grip)) * (1 + 0.3 * Math.sin(c.p.x + c.hitT * 11));
+    c.q.setFromAxisAngle(_up, c.heading).multiply(_q.setFromAxisAngle(_v.set(1, 0, 0), -nose)).multiply(_q.setFromAxisAngle(_v.set(0, 0, 1), side - lean));
   }
 
   private curbT = 0;
@@ -248,12 +296,15 @@ export class Traffic {
         }
         this.follow(c, dt);
         windAt(c.p.x, c.p.y + 1, c.p.z, _w);
-        // Sedans went over at 51 to 67 m/s in the wind tunnel, taller and heavier ones later.
-        if (_w.length() > Math.min(64, 42 + c.model.mass * 0.006)) {
+        // Most cars a tornado hits are pushed along on their wheels. Few go over.
+        // Somebody at the wheel can hold it up to 47 m/s, which is what a chase pickup and a research car sat through without moving.
+        // For play, anything on your way out holds on until 75, or the road you need fills up with sliding cars.
+        const tp = U.uTPos.value, out = Math.hypot(c.p.x - tp.x, c.p.z - tp.z) > Math.hypot(truck.p.x - tp.x, truck.p.z - tp.z) - 12;
+        if (Math.hypot(_w.x, _w.z) * TEN > Math.max(c.odds.slide, out ? 75 : c.state === 'drive' ? 47 : 0)) {
           c.state = 'loose';
-          c.v.addScaledVector(_w, 0.1);
-          c.v.y += 3;
-          c.w.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(4);
+          c.skid = true;
+          c.w.set(0, 0, 0);
+          if (c.panes && Math.random() < 0.6) c.panes.visible = false;
         }
       } else if (c.fly) {
         // A fixed arc, so the mark on the road never lies.
@@ -271,7 +322,8 @@ export class Traffic {
           this.crumple(c, c.p.x + 1, c.p.z + 1, -0.7, -0.7, 1);
           this.onCrash(c);
         }
-      } else tumble(c, this.world, dt, clamp(5.5 / c.model.mass, 0.001, 0.005), 0.9, 2.2, 0.6);
+      } else if (c.skid) this.slide(c, dt);
+      else tumble(c, this.world, dt, clamp(5.5 / c.model.mass, 0.001, 0.005), 0.9, 2.2, 0.6);
 
       this.contact(c, truck, s, co);
       if (!c.passed && c.state !== 'parked' && d < 4.6 && Math.abs(truck.long) > 9 && c.hitT < -1) {
@@ -359,6 +411,7 @@ export class Traffic {
             c.state = 'loose';
             c.w.set(0, 0, 0);
           }
+          c.skid = false;
           c.v.x -= (o.nx * j) / m2;
           c.v.z -= (o.nz * j) / m2;
           // No hit is perfectly square, so the car glances off toward whichever side it is already on.

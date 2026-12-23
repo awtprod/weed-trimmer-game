@@ -8,20 +8,24 @@ What the game uses, what was measured in the real world, and where the two diffe
 |---|---|---|---|
 | Direction | Rotating updrafts turn cyclonically (counter-clockwise from above in the northern hemisphere) almost everywhere | Everything turns counter-clockwise: funnel, second funnel, debris, dust, scud, wall cloud, rain, wind. Streaks and inflow arms are wound to match: they climb to the right on the near side | [1] abstract |
 | Fall-off outside the core | Speed falls as r^-a. a = 0.5 to 0.7 (Dimmitt), 0.67 (Spencer), 0.5 to 0.6 (Mulhall) | r^-0.67. Inside the core, speed rises in step with distance | [2] read |
-| Peak speed | Median 55 to 60 m/s, middle half 50 to 85, highest 135 | 55 m/s for a rope, 59 for a cone, 72 for multi-vortex, 89 for the wedge | [3] read, [4] abstract |
+| Peak speed | Median 55 to 60 m/s, middle half 50 to 85, highest 135 | 55 m/s for a rope, 59 for a cone, 70 for multi-vortex, 84 for the wedge, rising and falling by a tenth | [3] read, [4] abstract |
 | Wide ones are stronger | More likely, not certain | Peak grows with width | [5] abstract |
-| Height of the strongest wind | About 5 m up. 15% stronger than at 10 m, 25% stronger than at 40 m | Same curve | [6] abstract |
-| Inflow | 1 to 7 m/s, mostly below 10 to 14 m | 15% of the swirl near the ground, 3% above about 20 m | [6] abstract |
-| Updraft | Rises in a ring near the strongest wind; a big tornado can have a sinking middle | Zero at the ground, strongest near the edge of the core; sinks in the middle of wide ones | [3] read, [7] abstract |
+| Height of the strongest wind | About 5 m up, possibly lower. 15% weaker by 10 m, about 20% weaker by 40 m | 12% weaker by 10 m, 19% by 40 m | [6] read |
+| Inflow | 1 to 7 m/s in a small tornado, nearly all of it below 10 to 14 m. Up to 23 m/s and deeper in a very large one | 7 to 10 m/s just outside the core at 3 m, 2 to 3 at 30 m; deeper in wide ones | [6], [7] read |
+| Up and down | Air sinks down the middle of a big tornado, spreads out along the ground, meets the inflow about two thirds of the way to the strongest wind and goes up there: 35 to 41 m/s aloft but only about 6 near the ground | The same pattern in wide ones: 21 m/s down the middle and 38 up round it, 100 m above the ground, building from nothing at the surface. Small ones rise throughout | [7] read |
 | Moving storm | A moving vortex's own travel adds to the wind on one side | Travel speed is added, so the right-hand side is stronger | textbook; no source checked |
-| Suction vortices | Several at once, about half the shear of the parent | Four, circling inside the core | [8] abstract |
+| Core widens with height | About 16 degrees off vertical | The same | [7] read |
+| Strength comes and goes | Over 2 to 3 minutes. It shrinks as it strengthens, after a surge of inflow. About a minute before it dies the air at the ground turns outward | The same order of events, squeezed into about 24 seconds | [6], [7] read |
+| Suction vortices | Several at once, bunched on one side; each about a fifth of the core across; just inside the strongest wind; travelling at 0.5 to 0.9 of it; gusts 1.2 to 1.5 times the average; half of each one's change of wind within 50 m of its middle; over 50 m/s of change in under a second when one hits; at least 40 s each; some merge; half as strong 500 m up | 4 to 5 at once, bunched; the same sizes and places; 0.7 of the peak; gusts 1.4 times the average; half the change within a quarter of the radius; 57 m/s inside a second; 16 to 40 s each; they merge; the same fall with height. The ones you see are the ones that hit you | [8] read |
+| Pressure | About 80 hPa lower in the middle at 80 m/s | What the probes report comes from the same formula: 48 hPa at 59 m/s, 88 at 80 | [7] read |
 
 ## Things the wind hits
 
 | What | Real world | In the game | Source |
 |---|---|---|---|
-| Parked cars going over | Sedan 51 to 67 m/s, minivan 58 to 80 in a wind tunnel. About 5% roll or lift in EF1 to EF2, 15% in EF3 to EF4 | A 1.5 t car goes at 51 m/s, heavier ones later | [9], [10] abstract |
-| Truck in a crosswind | A chase pickup took 47 m/s without trouble | 4.6 t; pushed with 42% of the real side force, so wind alone never slides it. At full force it would go at just under 90 m/s on dry road, 75 on wet | [9] abstract, plus drag arithmetic |
+| Parked cars, by the strongest wind that reached them: stayed / shifted / rolled, % | 959 vehicles. EF0 90/10/0, EF1 72/24/4, EF2 56/39/5, EF3 33/52/16, EF4 40/46/14, EF5 0/69/31 | Storms driven over 1,300 parked cars: EF0 95/5/0, EF1 82/12/5, EF2 58/33/9, EF3 40/46/14, EF4 23/63/15, EF5 6/75/19 | [10] read |
+| Which way it faces | Sedan goes over at 51 to 67 m/s, minivan at 58 to 80. Easiest at 45 degrees to the wind, about 20% harder side on, hardest end on. 291 vehicles beside damaged houses: 28% moved and 4% tipped in F1 and F2, 50% and 18% in F3 and F4 | The same angles and weights. It skids first, swings end on like a weathervane, and only then may roll. Every car has its own luck | [9] read |
+| Truck in a crosswind | A parked chase pickup took a 47 m/s gust and a research car 44 m/s without moving | 4.6 t; pushed with 42% of the real side force, so wind alone never slides it. At full force it would go at just under 90 m/s on dry road, 75 on wet. Other drivers hold their cars up to 47 | [9] read, plus drag arithmetic |
 | Barn roof panels, walls | 33 to 40 m/s, 43 | 31 to 34, 40 | [11] read |
 | House roof cover, roof, outer walls | 35, 55, 59 m/s | 34 to 36, 44, up to 62 | [11] read |
 | Mobile home roof, whole unit | 33 to 40, 44 to 49 | 36, 46 | [11] read |
@@ -54,12 +58,19 @@ What the game uses, what was measured in the real world, and where the two diffe
 - **Crosswind on the truck.** The side push is under half of what it should be. At full strength, the wind 500 ft from the widest tornado used up the grip the truck needed to get round a bend.
 - **Size and speed of the storm.** The median tornado has its strongest wind about 150 m from the centre [3]. Most of ours are smaller so they fit on a road, and they keep pace with you.
 - **Shape changes.** A typical tornado lasts about 10 minutes [3]. Ours goes through its life in about two.
+- **Cars on your way out** hold on until 75 m/s. With the survey's odds alone, the road behind you fills up with sliding cars and nobody gets through.
 - **Cloud base** is about 450 m up, lower than most, so the storm fits in view.
 - **Cows** feel about six times the wind a real 670 kg cow would. They are supposed to fly.
 - **Being picked up.** The core lifts the truck whenever it reaches you. A 4.6 tonne truck would often stay down in a weaker one.
 - **Boost** takes the engine past its limit.
 - **Everybody lives.** People dive clear and cows walk it off.
 - **The radar trailer.** Nobody backs a trailer up at 60 mph. Its tyres slip more with speed than real ones, so it swings slowly enough to steer, and a folded trailer straightens by itself because the gearbox cannot pull forward. These numbers were chosen for play, not measured. When the tornado takes the truck, the trailer and then its dish fly as loose boxes in the same wind field, with 75% of their weight carried like the truck's; when the hitch and the dish let go is set by a timer, not by a breaking strength.
+
+## What the tornadoes look like
+
+The twelve shapes follow footage of real ones, mainly "Every Type of Tornado Explained" by Pecos Hank (https://www.youtube.com/watch?v=z_WiMgPClW4). Nothing from the video is in the game; it was used to look at. What it changed: most funnels end in a point inside a wider ring of dust, their skin is soft and nearly smooth, a landspout is a tube of dust with little cloud in it, a dust column can hide everything under a pale collar, and a multi-vortex shows separate legs that come, go and merge.
+
+`node tools/wind.mjs 160` measures the wind and the parked cars again.
 
 ## Sources
 

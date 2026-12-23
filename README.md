@@ -54,6 +54,7 @@ These drive the real game in Chrome with a GPU. Start the dev server first.
     URL=http://… node tools/careless.mjs        # corrupt save, key mashing, resize, pause, fail, retry
     node tools/perf.mjs high,medium             # real-time frame rate
     node tools/human.mjs backup 60 full,off ok  # late, clumsy key presses: share of time on the road per steering help
+    node tools/wind.mjs 160                     # measures the wind and what it does to parked cars, against the papers
     node tools/speed.mjs                        # speed and storm distance for each pedal
     node tools/deals.mjs                       # starts every mission 12 times and says how alike the goes are
     node tools/vary.mjs trailer routes         # plays a mission on every road it can use; also: events, or a number of random goes
