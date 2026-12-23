@@ -17,11 +17,11 @@ const _q = new THREE.Quaternion();
 const _m = new THREE.Matrix4();
 
 /** Free-flying body: cars and cows once the storm or the truck has had a word with them. */
-function tumble(o: { p: THREE.Vector3; v: THREE.Vector3; q: THREE.Quaternion; w: THREE.Vector3 }, world: World, dt: number, drag: number, r: number, friction: number) {
+function tumble(o: { p: THREE.Vector3; v: THREE.Vector3; q: THREE.Quaternion; w: THREE.Vector3 }, world: World, dt: number, drag: number, r: number, friction: number, lift = 0) {
   windAt(o.p.x, o.p.y + 1, o.p.z, _w);
   const rel = _v.copy(_w).sub(o.v);
   o.v.addScaledVector(rel, Math.min(0.6 / dt, drag * rel.length()) * dt);
-  o.v.y -= 9.8 * dt;
+  o.v.y += lift * drag * (rel.x * rel.x + rel.z * rel.z) * dt - 9.8 * dt;
   o.p.addScaledVector(o.v, dt);
   const g = world.land.ground(o.p.x, o.p.z);
   const up = _v.set(0, 1, 0).applyQuaternion(o.q);
@@ -226,13 +226,14 @@ export class Traffic {
         }
         this.follow(c, dt);
         windAt(c.p.x, c.p.y + 1, c.p.z, _w);
-        if (_w.length() > 44 + c.model.mass * 0.004) {
+        // Sedans went over at 51 to 67 m/s in the wind tunnel, taller and heavier ones later.
+        if (_w.length() > Math.min(64, 42 + c.model.mass * 0.006)) {
           c.state = 'loose';
-          c.v.addScaledVector(_w, 0.2);
-          c.v.y += 5;
+          c.v.addScaledVector(_w, 0.1);
+          c.v.y += 3;
           c.w.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(4);
         }
-      } else tumble(c, this.world, dt, clamp(26 / c.model.mass, 0.004, 0.018), 0.9, 2.2);
+      } else tumble(c, this.world, dt, clamp(5.5 / c.model.mass, 0.001, 0.005), 0.9, 2.2, 0.6);
 
       this.contact(c, truck, s, co);
       if (!c.passed && c.state !== 'parked' && d < 4.6 && Math.abs(truck.long) > 9 && c.hitT < -1) {
@@ -336,30 +337,44 @@ export class Traffic {
   }
 }
 
-/** Instanced cattle whose legs swing in the vertex shader. */
+/** Where a cow's legs hinge, and how far they fold when it lies down. */
+const HIP = 0.78, TUCK = 1.32;
+
+/** Instanced cattle whose legs swing in the vertex shader. A swing below zero tucks them under, for lying down. */
 class Herd {
   readonly mesh: THREE.InstancedMesh;
   readonly anim: THREE.InstancedBufferAttribute;
+  /** Height of its underside when lying with its legs tucked in. */
+  readonly belly: number;
   constructor(n: number) {
     const { geo, mat: src } = part('cow', 'cow')!;
     const p = geo.getAttribute('position');
-    const limb = new Float32Array(p.count * 2);
-    // Everything below the belly line belongs to a leg, and legs swing in diagonal pairs.
+    const limb = new Float32Array(p.count * 3);
+    const low: number[] = [];
+    // Everything below the belly line at either end belongs to a leg. Legs hinge at HIP, fore or aft, and swing in diagonal pairs.
     for (let i = 0; i < p.count; i++) {
-      const y = p.getY(i), z = p.getZ(i);
-      const front = z > 0.1 && z < 0.85, back = z < -0.35 && z > -1.12;
-      if (y < 0.78 && (front || back)) limb.set([0.78, front === p.getX(i) > 0 ? 0 : Math.PI], i * 2);
+      const y = p.getY(i), z = p.getZ(i), front = z > 0.1 && z < 0.55, back = z < -1.02;
+      if (y < HIP && (front || back)) {
+        limb.set([front ? 1 : -1, front === p.getX(i) > 0 ? 0 : Math.PI, front ? 0.3 : -1.18], i * 3);
+        low.push(HIP + (y - HIP) * Math.cos(TUCK) + (z - limb[i * 3 + 2]) * Math.sin(front ? -TUCK : TUCK));
+      } else low.push(y);
     }
-    geo.setAttribute('aLimb', new THREE.BufferAttribute(limb, 2));
+    // The odd stray point may sink into the mattress; it is soft.
+    this.belly = low.sort((a, b) => a - b)[Math.floor(p.count * 0.03)];
+    geo.setAttribute('aLimb', new THREE.BufferAttribute(limb, 3));
     this.anim = new THREE.InstancedBufferAttribute(new Float32Array(n * 2), 2);
     geo.setAttribute('aAnim', this.anim);
     const mat = new THREE.MeshStandardMaterial({ map: src.map, roughness: 0.82 });
     mat.onBeforeCompile = (s) => {
       s.vertexShader = s.vertexShader
-        .replace('#include <common>', '#include <common>\nattribute vec2 aAnim; attribute vec2 aLimb; varying float vId;')
+        .replace('#include <common>', '#include <common>\nattribute vec2 aAnim; attribute vec3 aLimb; varying float vId;')
         .replace('#include <begin_vertex>', `#include <begin_vertex>
 vId = float(gl_InstanceID);
-if (aLimb.x > 0.0) { float a = sin(aAnim.x + aLimb.y) * aAnim.y; float d = aLimb.x - position.y; transformed.z += sin(a) * d; transformed.y += (1.0 - cos(a)) * d; }`);
+if (aLimb.x != 0.0) {
+  float a = aAnim.y < 0.0 ? -aLimb.x * (${TUCK} + 0.04 * sin(aAnim.x + aLimb.y)) : sin(aAnim.x + aLimb.y) * aAnim.y;
+  a *= smoothstep(0.0, 0.14, ${HIP} - position.y); vec2 q = vec2(position.y - ${HIP}, position.z - aLimb.z);
+  transformed.y = ${HIP} + q.x * cos(a) + q.y * sin(a); transformed.z = aLimb.z + q.y * cos(a) - q.x * sin(a);
+}`);
       // Some of the herd are red Holsteins.
       s.fragmentShader = s.fragmentShader
         .replace('#include <common>', '#include <common>\nvarying float vId;')
@@ -379,19 +394,22 @@ export interface Cow {
   p: THREE.Vector3; v: THREE.Vector3; q: THREE.Quaternion; w: THREE.Vector3; heading: number; speed: number; t: number; landed: number;
   /** Set when the cattle job throws this cow at a known landing spot. */
   target: THREE.Vector3 | null; slot: number;
+  /** Where it touched down on the truck, in the truck's own space. */
+  from: THREE.Vector3; fromQ: THREE.Quaternion;
 }
 
 export class Cattle {
   readonly cows: Cow[] = [];
   private herd = new Herd(34);
   readonly mesh = this.herd.mesh;
+  readonly belly = this.herd.belly;
   onMoo: (c: Cow, loud: boolean) => void = () => {};
   onLand: (c: Cow) => void = () => {};
   onBump: (c: Cow, speed: number) => void = () => {};
 
   constructor(private world: World) {
     for (let i = 0; i < 34; i++)
-      this.cows.push({ i, on: false, state: 'graze', p: new THREE.Vector3(), v: new THREE.Vector3(), q: new THREE.Quaternion(), w: new THREE.Vector3(), heading: 0, speed: 0, t: 0, landed: 0, target: null, slot: 0 });
+      this.cows.push({ i, on: false, state: 'graze', p: new THREE.Vector3(), v: new THREE.Vector3(), q: new THREE.Quaternion(), w: new THREE.Vector3(), heading: 0, speed: 0, t: 0, landed: 0, target: null, slot: 0, from: new THREE.Vector3(), fromQ: new THREE.Quaternion() });
   }
   clear() {
     for (const c of this.cows) this.remove(c);
@@ -460,6 +478,7 @@ export class Cattle {
             this.onLand(c);
           }
         } else {
+          // Six times the pull a real 670 kg cow would feel. They are supposed to fly.
           tumble(c, this.world, dt, 0.011, 0.55, 3.4);
           if (c.p.y < this.world.land.ground(c.p.x, c.p.z) + 0.6 && c.v.length() < 1.2) {
             c.landed += dt;
@@ -530,7 +549,11 @@ export class Cattle {
 
   pose(c: Cow, time: number) {
     this.mesh.setMatrixAt(c.i, _m.compose(c.p, c.q, _v.set(1, 1, 1)));
-    const air = c.state === 'air' || c.state === 'down' || c.state === 'roof';
+    const air = c.state === 'air' || c.state === 'down';
+    if (c.state === 'roof') {
+      this.herd.anim.setXY(c.i, time * 5 + c.i, -1);
+      return;
+    }
     this.herd.anim.setXY(c.i, air ? time * 15 + c.i : time * (3 + c.speed * 1.1) + c.i, air ? 0.75 : clamp(c.speed * 0.13, 0, 0.8));
   }
 

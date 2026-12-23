@@ -11,6 +11,7 @@ import { Game, Phase } from './game/game';
 import { View, ViewOpts } from './render/pipeline';
 import { Weather } from './storm/fx';
 import { Lighting, Mood } from './storm/moods';
+import { buildStormNoise } from './storm/noise';
 import { buildNoise3, U } from './storm/shared';
 import { Hud } from './ui/hud';
 import { Menu } from './ui/menu';
@@ -67,6 +68,7 @@ async function main() {
   // Road signs and decals are painted with this face, so it has to be ready first.
   await Promise.all(['500', '700', '800', '900'].map((w) => document.fonts.load(`${w} 40px "Overpass Variable"`))).catch(() => undefined);
   buildNoise3();
+  buildStormNoise(r);
   await boot('Loading the truck', 0.1);
   try {
     const got = [0, 0];

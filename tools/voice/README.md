@@ -9,7 +9,7 @@ Local CPU TTS, no real person's voice used anywhere.
   speaker-similarity (resemblyzer) to the reference, plus F0/rate/brightness metrics; best "excited but intelligible" take wins.
 - **dana / earl** (radio): Chatterbox (MIT) conditioned on synthetic Kokoro references. Unchanged; `finalize` leaves their mp3s alone.
 
-    export VOICE_BUILD=/path/to/work/voice-build
+    export VOICE_BUILD=/path/to/voice-build
     # weed (needs venv2: py3.11, qwen-tts pyworld praat-parselmouth resemblyzer faster-whisper pyloudnorm "setuptools<81"; torch CPU ok)
     $VOICE_BUILD/venv2/bin/python tools/voice/generate.py weed --seeds 2          # -> $VOICE_BUILD/cand_qwen/<id>.json + wavs
     $VOICE_BUILD/venv2/bin/python tools/voice/generate.py weed --seeds 4 --only id1,id2 --redo   # redo stubborn ids

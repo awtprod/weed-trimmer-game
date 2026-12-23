@@ -230,6 +230,8 @@ export class Tornado {
     const s = this.shape;
     const y = this.world.land.terrain(this.x, this.z);
     U.uTPos.value.set(this.x, y, this.z);
+    const go = Math.min(1, 30 / (Math.hypot(vx, vz) + 0.01));
+    U.uTMove.value.set(damp(U.uTMove.value.x, vx * go, 1.5, dt), damp(U.uTMove.value.y, vz * go, 1.5, dt));
     // Close to the truck the funnel leans back under its parent storm, so the wall cloud and base stand in view behind it instead of straight overhead.
     const eye = U.uEye.value;
     const dx = this.x - this.seen.x, dz = this.z - this.seen.z, d = Math.hypot(dx, dz);
@@ -248,7 +250,7 @@ export class Tornado {
     const w0 = 1 + calm * (0.1 * Math.sin(t * 0.61) + 0.06 * Math.sin(t * 1.43 + 2)), w1 = 1 + calm * (0.1 * Math.sin(t * 0.37 + 1) + 0.05 * Math.sin(t * 0.93));
     U.uTR.value.set(s.r0 * w0, s.r1 * w1, h, this.strength);
     U.uCell.value.set(wall * (1 + 0.07 * Math.sin(t * 0.19)), h + 165 + 16 * Math.sin(t * 0.11 + 2), 780 + wall, 620 + 130 * Math.sin(t * 0.15));
-    const lean = Math.max(60, wall + 620 - d) * clamp((d - 15) / 90, 0, 1) * (1 - eye);
+    const lean = Math.max(60, (wall + 620 - d) * 0.6) * clamp((d - 15) / 90, 0, 1) * (1 - eye);
     const tx = ax * lean + clamp(-vx * 1.5, -50, 50) + Math.sin(this.t * 0.31) * 46 + Math.sin(this.t * 0.77) * 14;
     const tz = az * lean + clamp(-vz * 1.5, -50, 50) + Math.cos(this.t * 0.27) * 46 + Math.cos(this.t * 0.69) * 14;
     U.uTTop.value.x = dt ? damp(U.uTTop.value.x, tx, 0.7, dt) : tx;

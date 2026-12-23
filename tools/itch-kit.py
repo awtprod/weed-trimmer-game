@@ -12,7 +12,8 @@ for ln in desc.split('\n'):
     if ln.strip(): out.append(f'<p>{ln}</p>')
 if inlist: out.append('</ul>')
 desc = '\n'.join(out)
-D = '/path/to/work/.serve/back-up-game/itch'
+env = dict(l.strip().replace('export ', '').split('=', 1) for l in open('tools/local.env') if '=' in l and not l.startswith('#'))
+D = env['PUBLISH_DIR'] + '/itch'
 os.makedirs(D, exist_ok=True)
 for f in ['cover.jpg', 'backup.jpg', 'trunk.jpg', 'bigcone.jpg', 'cows.jpg', 'night.jpg', 'truck.jpg', 'weed.jpg']: shutil.copy(f'release/itch/{f}', D)
 if ready: shutil.copy('release/back-up-web.zip', D)

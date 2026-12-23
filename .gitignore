@@ -5,3 +5,4 @@ tools/shots
 *.log
 __pycache__/
 release
+tools/local.env

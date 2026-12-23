@@ -7,7 +7,7 @@ import type { Structure } from '../world/parts';
 import type { World } from '../world/world';
 
 export interface TruckSpec { reverse: number; forward: number; power: number; grip: number; armor: number; mass: number }
-export const BASE_SPEC: TruckSpec = { reverse: 29, forward: 24, power: 7.4, grip: 1.12, armor: 1, mass: 4600 };
+export const BASE_SPEC: TruckSpec = { reverse: 29, forward: 24, power: 5.6, grip: 1, armor: 1, mass: 4600 };
 
 export interface Controls { throttle: number; steer: number; brake: number; boost: boolean; anchor: boolean }
 
@@ -48,6 +48,8 @@ export class Truck {
   anchored = 0;
   boosting = false;
   drag = 1;
+  /** Friction under the wheels right now, averaged. */
+  grip = 1;
   onHit: (h: HitInfo) => void = () => {};
   private hitCool = new Map<Structure, number>();
   private clock = 0;
@@ -106,7 +108,7 @@ export class Truck {
 
     const F = new THREE.Vector3(0, -9.81 * m, 0);
     const T = new THREE.Vector3();
-    let grounded = 0;
+    let grounded = 0, hold = 0;
     const top = vl < 0 ? this.spec.reverse * (c.boost ? 1.34 : 1) : this.spec.forward * (c.boost ? 1.2 : 1);
 
     for (const wh of this.wheels) {
@@ -132,7 +134,9 @@ export class Truck {
       const pv = this.v.clone().add(_c.crossVectors(this.w, arm));
       const road = land.roads.nearest(at.x, at.z, 9);
       wh.surface = road && road.dist < road.road.half + 0.6 ? (road.road.kind === 'dirt' ? 'dirt' : 'road') : 'grass';
-      const mu = this.spec.grip * (wh.surface === 'road' ? 1 - U.uWet.value * 0.12 : wh.surface === 'dirt' ? 0.82 : 0.66);
+      // Dry asphalt about 1, wet about 0.7, gravel 0.6, grass 0.45 and less when wet.
+      const mu = this.spec.grip * (wh.surface === 'road' ? 1 - U.uWet.value * 0.3 : wh.surface === 'dirt' ? 0.62 : 0.47 - U.uWet.value * 0.14);
+      hold += mu / 4;
       land.normal(at.x, at.z, _n);
       const spring = 74000 * clamp(comp, 0, 0.6) + (comp > 0.4 ? (comp - 0.4) * 260000 : 0);
       const N = Math.max(0, spring - 10800 * pv.dot(_n));
@@ -147,7 +151,7 @@ export class Truck {
       const ws = _c.crossVectors(_n, wf).normalize().clone();
       const vf = pv.dot(wf);
       const vs = pv.dot(ws);
-      const lat = clamp(-vs * m * 0.25 * 11, -mu * N * 1.15, mu * N * 1.15);
+      const lat = clamp(-vs * m * 0.25 * 11, -mu * N, mu * N);
       let lon = 0;
       if (!this.lofted && this.anchored < 0.5) {
         // Strong off the line, then a long climb, so there is always more speed to ask for. A half-pressed trigger holds about half speed.
@@ -159,8 +163,10 @@ export class Truck {
       const rr = wh.surface === 'grass' ? 0.9 : wh.surface === 'dirt' ? 0.35 : 0.16;
       lon -= clamp(vf * 4, -1, 1) * (rr + (c.throttle === 0 ? 2.3 + 0.045 * Math.abs(vl) : 0)) * m * 0.25;
       lon -= clamp(vf * 3, -1, 1) * c.brake * mu * N;
+      // Traction control and anti-lock brakes: cornering has first call on the grip, drive and braking get what is left.
+      const cap = mu * N;
+      lon = Math.sign(lon) * Math.min(Math.abs(lon), Math.max(cap * 0.3, Math.sqrt(Math.max(0, cap * cap - lat * lat))));
       const mag = Math.hypot(lat, lon);
-      const cap = mu * N * 1.25;
       const k = mag > cap ? cap / mag : 1;
       wh.slip = sat((Math.abs(vs) - 2.2) / 6) + (c.brake > 0.5 && Math.abs(vf) > 5 ? 0.6 : 0);
       wh.spin += (vf / RADIUS) * dt;
@@ -170,10 +176,11 @@ export class Truck {
       T.add(_c.crossVectors(arm.addScaledVector(up, 0.42), tf));
     }
 
+    if (grounded) this.grip = (hold * 4) / grounded;
     // Reversing with front steering is unstable at speed. Nudge the yaw toward what the wheel asks for.
     if (grounded >= 2 && !this.lofted) {
       const want = clamp((vl * Math.tan(this.steer)) / 3.34, -1.5, 1.5);
-      const limit = (this.spec.grip * 10.5) / Math.max(6, Math.abs(vl));
+      const limit = (this.grip * 9.81) / Math.max(6, Math.abs(vl));
       const err = clamp(want, -limit, limit) - this.w.dot(up);
       T.addScaledVector(up, err * m * 13);
       // Keep it on its wheels over kerbs and ditches.
@@ -184,9 +191,17 @@ export class Truck {
     // Wind load. Close in, the updraft beats the weight.
     windAt(this.p.x, this.p.y + 0.5, this.p.z, _w);
     const rel = _w.clone().sub(this.v);
-    const hold = 1 - this.anchored * 0.985;
+    const spiked = (1 - this.anchored * 0.985) * this.drag;
     const wl = rel.length();
-    F.addScaledVector(rel, wl * (this.lofted ? 26 : 1.7) * hold * this.drag);
+    if (this.lofted) F.addScaledVector(rel, wl * 26 * spiked);
+    else {
+      // Half the air density times drag coefficient times area: 2 square metres end on, 10 from below. Side on it should be 9.5, but that much
+      // crosswind beside a big tornado leaves no grip to steer with, so the side gets 4.
+      const wind = _c.copy(fwd).multiplyScalar(rel.dot(fwd) * 1.2).addScaledVector(right, rel.dot(right) * 2.4).addScaledVector(up, rel.dot(up) * 6).multiplyScalar(wl * spiked).clone();
+      F.add(wind);
+      // It pushes on the middle of the body, a little above the centre of mass.
+      T.add(_c.crossVectors(_b.copy(up).multiplyScalar(0.35), wind));
+    }
     if (this.lofted) {
       F.y += m * 9.81 * 0.75;
       T.add(_c.set(Math.sin(this.clock * 1.7), Math.sin(this.clock * 0.9), Math.cos(this.clock * 1.3)).multiplyScalar(m * 9));
@@ -400,8 +415,8 @@ export class Truck {
     this.p.x += o.nx * out;
     this.p.z += o.nz * out;
     if (energy <= 0) return;
-    // Steel folds. Almost nothing comes back as bounce.
-    this.impulse(o, energy * 1.03);
+    // Steel folds. Crash tests give back a third of the speed at a crawl and 15% in a real hit.
+    this.impulse(o, energy * (1.15 + 0.18 * Math.exp(-energy / 2)));
     const tx = -o.nz;
     const tz = o.nx;
     const vt = this.v.x * tx + this.v.z * tz;

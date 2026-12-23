@@ -29,6 +29,9 @@ const _v = new THREE.Vector3();
 const _u = new THREE.Vector3();
 const _s = new THREE.Vector3();
 const _q1 = new THREE.Quaternion();
+const _e = new THREE.Euler();
+/** Top of the mattress on the roof. */
+const PAD_TOP = 1.95;
 
 interface Pickup { on: boolean; kind: 'drink' | 'wrench'; x: number; y: number; z: number; mesh: THREE.Group }
 interface Probe { x: number; z: number; min: number; done: boolean; mesh: THREE.Object3D }
@@ -591,6 +594,8 @@ export class Game {
       this.holdT = lock ? this.holdT + dt : 0;
       steer = clamp((this.trailer.angle - this.hitch) * 4.2 + this.hitch * 0.9, -1, 1);
     }
+    throttle *= this.ease;
+    brake = Math.max(brake, this.slow);
     const c: Controls = { throttle, steer, brake, boost, anchor: wantAnchor };
     const sub = Math.max(1, Math.ceil(dt * 120));
     for (let i = 0; i < sub; i++) {
@@ -635,7 +640,7 @@ export class Game {
     }
     this.tornado.update(dt, { x: tr.p.x, z: tr.p.z, v: tr.speed, s: near && near.road === m0 && near.dist < 24 ? near.s : null });
     this.traffic.update(dt, tr);
-    this.roofCows();
+    this.roofCows(dt);
     this.cattle.update(dt, tr, this.time);
     this.cattle.flush();
     this.crowd.update(dt, tr, this.time);
@@ -799,6 +804,9 @@ export class Game {
         d.cow.state = 'roof';
         d.cow.target = null;
         d.cow.slot = this.roof.length;
+        d.cow.landed = 0;
+        d.cow.from.copy(p);
+        d.cow.fromQ.copy(this.hero.root.quaternion).invert().multiply(d.cow.q);
         this.roof.push(d.cow);
         this.world.scene.remove(d.ring);
         this.score += 900;
@@ -828,12 +836,18 @@ export class Game {
     this.voice.say('missed', 6, 3);
     this.snd.moo(true);
   }
-  private roofCows() {
+  private roofCows(dt: number) {
     this.hero.root.updateMatrixWorld(true);
+    // Lying down across the mattress: three side by side, two more in the dips between them.
     this.roof.forEach((c, i) => {
-      const o = [[0, 1.95, -0.6], [-0.55, 2.0, -1.4], [0.5, 2.0, 0.1], [0.0, 2.95, -0.5], [0.1, 3.0, -1.5]][i % 5];
-      c.p.set(o[0], o[1] - 0.95 + 0.05 * Math.sin(this.time * 9 + i), o[2]).applyMatrix4(this.hero.root.matrixWorld);
-      c.q.copy(this.truck.q).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 1.2 + i * 1.7, 0.05 * Math.sin(this.time * 7 + i * 2))));
+      const top = i > 2, z = top ? -1.27 + (i - 3) * 0.84 : -0.85 + [0, -0.84, 0.84][i];
+      c.landed = Math.min(1, c.landed + dt * 2.6);
+      const k = c.landed, e = k * k * (3 - 2 * k), drop = Math.sin(Math.min(1, k) * Math.PI) * -0.07 * (1 - k * 0.5);
+      const j = this.time * 7 + i * 2, bump = Math.min(1, this.truck.speed / 20);
+      _v.set((i % 2 ? 0.1 : -0.1) + (top ? 0.05 : 0), PAD_TOP - this.cattle.belly + (top ? 0.6 : 0) + drop + 0.012 * bump * Math.sin(j * 1.7), z);
+      c.p.copy(c.from).lerp(_v, e).applyMatrix4(this.hero.root.matrixWorld);
+      _q1.setFromEuler(_e.set(0.015 * bump * Math.sin(j), (i % 2 ? 1 : -1) * Math.PI * 0.5 + (i - 2) * 0.05, 0.02 * bump * Math.sin(j * 0.8)));
+      c.q.copy(c.fromQ).slerp(_q1, e).premultiply(this.truck.q);
       this.cattle.pose(c, this.time);
     });
   }
@@ -1219,6 +1233,8 @@ export class Game {
   private assist(dt: number, want: number) {
     const tr = this.truck, set = this.save.help;
     const raw = this.steerIn;
+    this.ease = 1;
+    this.slow = 0;
     if (set === 'off' || this.trailer.on || tr.lofted) return raw;
     const free = this.mission.kind === 'free';
     const n = this.world.land.roads.nearest(tr.p.x, tr.p.z, 24, free ? undefined : this.road);
@@ -1249,6 +1265,15 @@ export class Game {
         aim = clamp((this.hold - lat) * 1.15 / Math.max(v, 7), -0.3, 0.3);
       }
       const bend = this.world.land.roads.curvature(n.road, n.s + run * v * 0.32) * run;
+      // Ease off for bends the way a careful driver would: no more than the grip under the wheels allows, looking far enough ahead to slow down.
+      let most = 99;
+      for (let d = 0; d < 100; d += 10) {
+        const c = Math.abs(this.world.land.roads.curvature(n.road, n.s + run * d));
+        most = Math.min(most, Math.sqrt((0.42 * tr.grip * 9.81) / Math.max(c, 1e-4) + 2 * 2.2 * d));
+      }
+      // Lifting off is not always enough on a wet road, so it touches the brakes too.
+      this.slow = sat((Math.abs(tr.long) - most - 0.8) / 5) * 0.55 * k;
+      this.ease = lerp(1, sat((most - Math.abs(tr.long)) / 2 + 1), k);
       // Bicycle model backwards: what wheel angle turns the truck this fast? Right of travel is a negative turn about the vertical.
       const rate = v * bend + (aim - off) * 3.4;
       const lock = 0.62 / (1 + Math.abs(tr.long) * 0.066);
@@ -1258,6 +1283,10 @@ export class Game {
     return lerp(raw, auto, this.help);
   }
   private edgeT = 0;
+  /** How much of the throttle the bend ahead allows. */
+  private ease = 1;
+  /** How much brake it wants. */
+  private slow = 0;
 
   /** If the truck truly cannot move, the winch puts it back on the road for a small price. */
   private rescue(dt: number, throttle: number) {

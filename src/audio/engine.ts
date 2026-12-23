@@ -291,7 +291,8 @@ export class Sound {
   }
   thunder(dist: number) {
     if (!this.ctx) return;
-    const at = Math.min(6, dist / 620);
+    // Sound covers 343 metres a second, so count the seconds.
+    const at = dist / 343;
     const v = clamp(1.1 - dist / 3200, 0.18, 1);
     if (dist < 900) this.burst('highpass', 1800, 300, 0.25, 0.5 * v, at);
     this.burst('lowpass', 900, 70, 1.4, 1.0 * v, at, this.brown);

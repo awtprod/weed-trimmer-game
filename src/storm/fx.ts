@@ -10,7 +10,7 @@ float sceneZ(){ float d = texture2D(uDepthTex, gl_FragCoord.xy / uRes).r; return
 `;
 const PROJ = /* glsl */ `uniform mat4 projectionMatrix; float projZ(float d){ return -projectionMatrix[3][2] / (d * 2.0 - 1.0 + projectionMatrix[2][2]); }`;
 
-const stormU = () => ({ uTime: U.uTime, uTPos: U.uTPos, uTTop: U.uTTop, uTR: U.uTR, uTShape: U.uTShape, uTRot: U.uTRot, uWind: U.uWind, uCell: U.uCell });
+const stormU = () => ({ uTime: U.uTime, uTPos: U.uTPos, uTTop: U.uTTop, uTR: U.uTR, uTShape: U.uTShape, uTRot: U.uTRot, uWind: U.uWind, uTMove: U.uTMove, uCell: U.uCell });
 const litU = () => ({ uHorizon: U.uHorizon, uCloudLight: U.uCloudLight, uFlash: U.uFlash, uDust: U.uDust, uCloudDark: U.uCloudDark, uGlow: U.uGlow });
 
 function quads(n: number, seed: number) {
@@ -49,6 +49,7 @@ export class Weather {
   private bolt: THREE.Mesh;
   private boltT = 0;
   private boltSeq = 0;
+  private strokes = [0];
   private nextBolt = 5;
   /** Mean seconds between strikes; 0 for none. */
   boltEvery = 0;
@@ -70,14 +71,14 @@ export class Weather {
     this.rain = mk(quads(Math.round(7000 * density), 1), `
 uniform float uRainAmt; uniform vec3 uVel; varying float vZ; varying vec2 vQ; varying float vA;
 void main(){
-  vec3 S = vec3(34.0, 22.0, 34.0); float sp = 15.0 + aRnd.w * 5.0;
+  vec3 S = vec3(34.0, 22.0, 34.0); float sp = 7.6 + aRnd.w * 1.6; // drops of 3 to 6 mm
   vec2 w = stormWind(cameraPosition.xz); w *= min(1.0, 34.0 / (length(w) + 0.01));
   vec3 fall = vec3(w.x, -sp, w.y);
   vec3 p = aRnd.xyz * S + fall * uTime;
   p = cameraPosition + mod(p - cameraPosition + S * 0.5, S) - S * 0.5;
   vec3 rel = fall - uVel; vec3 dir = normalize(rel);
   vec3 toC = normalize(cameraPosition - p); vec3 side = normalize(cross(dir, toC));
-  float len = 0.013 * length(rel);
+  float len = 0.02 * length(rel);
   vec3 q = p + side * position.x * 0.0042 * clamp(length(p - cameraPosition) / 6.0, 0.3, 1.0) + dir * position.y * len * 0.5;
   vec4 mv = viewMatrix * vec4(q, 1.0); vZ = mv.z; vQ = position.xy;
   vA = step(aRnd.w * 0.999, uRainAmt) * smoothstep(17.0, 9.0, length(p - cameraPosition)) * smoothstep(0.6, 2.0, -mv.z);
@@ -87,9 +88,9 @@ void main(){
     this.hail = mk(quads(Math.round(1100 * density), 2), `
 uniform float uHailAmt; varying float vZ; varying vec2 vQ; varying float vA;
 void main(){
-  vec3 S = vec3(46.0, 26.0, 46.0); vec3 fall = vec3(uWind.x * 1.2, -24.0 - aRnd.w * 6.0, uWind.y * 1.2);
+  vec3 S = vec3(46.0, 26.0, 46.0); float cm = 3.0 + 4.0 * aRnd.w * aRnd.w; vec3 fall = vec3(uWind.x * 1.2, -8.39 * pow(cm, 0.67), uWind.y * 1.2);
   vec3 p = cameraPosition + mod(aRnd.xyz * S + fall * uTime - cameraPosition + S * 0.5, S) - S * 0.5;
-  vec4 mv = viewMatrix * vec4(p, 1.0); float r = 0.035 + aRnd.w * 0.05;
+  vec4 mv = viewMatrix * vec4(p, 1.0); float r = cm * 0.006;
   vec4 mv2 = viewMatrix * vec4(p + fall * 0.012, 1.0);
   mv.xy += position.xy * r; mv.xy += (mv2.xy - mv.xy) * (position.y * 0.5 + 0.5) * 0.35; vZ = mv.z; vQ = position.xy;
   vA = step(aRnd.w * 0.999, uHailAmt) * smoothstep(23.0, 16.0, length(p - cameraPosition));
@@ -123,7 +124,7 @@ void main(){
   float R = funnelRadius(h) * (1.05 + aRnd.z * 0.6) + uTShape.z * 0.75 * aRnd.w * (1.0 - life);
   float ang = aRnd.y * 6.283 + uTime * (62.0 / (R + 16.0)) + aRnd.z * 30.0;
   vec2 c = funnelCenter(h);
-  vec3 p = vec3(c.x + cos(ang) * R, uTPos.y + h + 1.0, c.y + sin(ang) * R);
+  vec3 p = vec3(c.x + cos(ang) * R, uTPos.y + h + 1.0, c.y - sin(ang) * R);
   float a = uTime * (5.0 + aRnd.w * 9.0) + aRnd.x * 60.0;
   vec3 ax = normalize(vec3(cos(a), sin(a * 0.8), sin(a * 0.6))); vec3 ay = normalize(cross(ax, vec3(0.2, 0.9, 0.4)));
   float s = mix(0.35, 2.6, aRnd.w * aRnd.w * aRnd.w) ;
@@ -148,7 +149,7 @@ void main(){
   // The nearer in, the faster around.
   float ang = aRnd.w * 6.283 + floor(aRnd.x + uTime * (0.045 + 0.03 * aRnd.y)) * 2.4 + life * (1.4 + 1.5 * aRnd.y) + k * k * 1.1;
   float y = mix(uTR.z * (0.62 + 0.3 * aRnd.w), uCell.y + 25.0, k * k);
-  vec3 p = vec3(c.x + cos(ang) * R, uTPos.y + y, c.y + sin(ang) * R);
+  vec3 p = vec3(c.x + cos(ang) * R, uTPos.y + y, c.y - sin(ang) * R);
   float d = length(p - cameraPosition), s = mix(20.0, 56.0, aRnd.z) * (0.6 + 0.9 * sin(life * 3.1416));
   vec2 f = normalize(c - cameraPosition.xz), o = p.xz - c;
   float behind = smoothstep(-0.1, 0.35, dot(o, f) / R) * smoothstep(1.25, 0.85, abs(o.x * f.y - o.y * f.x) / uCell.x);
@@ -168,8 +169,8 @@ void main(){
   float life = fract(aRnd.x + uTime * (0.16 + 0.12 * aRnd.y)), k = 1.0 - pow(1.0 - life, 0.75);
   float R0 = uTShape.z * (1.8 + 2.4 * aRnd.z) + 60.0, R1 = uTR.x + uTShape.z * 0.45, R = mix(R0, R1, k);
   float ang = aRnd.w * 6.283 + floor(aRnd.x + uTime * (0.16 + 0.12 * aRnd.y)) * 2.4 + log(R0 / R) * 1.5;
-  vec2 u = vec2(cos(ang), sin(ang)); vec3 p = vec3(uTPos.x + u.x * R, uTPos.y + 1.0 + 2.5 * aRnd.y + life * life * 4.0, uTPos.z + u.y * R);
-  vec3 dir = normalize(vec3(-u.x - u.y * 1.5, 0.12, -u.y + u.x * 1.5));
+  vec2 u = vec2(cos(ang), -sin(ang)); vec3 p = vec3(uTPos.x + u.x * R, uTPos.y + 1.0 + 2.5 * aRnd.y + life * life * 4.0, uTPos.z + u.y * R);
+  vec3 dir = normalize(vec3(-u.x + u.y * 1.5, 0.12, -u.y - u.x * 1.5));
   vec4 mv = viewMatrix * vec4(p, 1.0); vec2 sd = (viewMatrix * vec4(dir, 0.0)).xy; float sl = length(sd); sd = sl > 0.05 ? sd / sl : vec2(1.0, 0.0);
   float s = mix(3.0, 8.0, aRnd.y) * (0.6 + life);
   mv.xy += sd * position.x * s * (1.0 + 3.2 * sl) + vec2(-sd.y, sd.x) * position.y * s * 0.62; vZ = mv.z; vQ = position.xy; vD = length(p - cameraPosition); vS = vec4(aRnd.xzw * 40.0, uTime * 1.6);
@@ -295,6 +296,9 @@ void main(){ if (vZ < sceneZ()) discard; float d = length(vec2(vP.x, vP.y - clam
     this.bolt.geometry = geo;
     this.boltT = 0.001;
     this.boltSeq = Math.random();
+    // Three to five strokes, about 60 ms apart.
+    this.strokes = [0];
+    for (let i = 2 + Math.floor(Math.random() * 3); i > 0; i--) this.strokes.push(this.strokes[this.strokes.length - 1] + 0.06 * Math.exp((Math.random() + Math.random() - 1) * 1.1));
     U.uFlashDir.value.set(Math.sin(bearing), 0.35, Math.cos(bearing)).normalize();
     this.onThunder(dist);
   }
@@ -319,8 +323,9 @@ void main(){ if (vZ < sceneZ()) discard; float d = length(vec2(vP.x, vP.y - clam
     if (this.boltT > 0) {
       this.boltT += dt;
       const t = this.boltT;
-      // A few return strokes, then a fade.
-      const f = Math.max(Math.exp(-t * 16), t > 0.09 ? Math.exp(-(t - 0.09) * 13) * 0.8 : 0, t > 0.2 && this.boltSeq > 0.4 ? Math.exp(-(t - 0.2) * 7) : 0);
+      // Return strokes down the same channel, the last one often glowing on.
+      let f = 0;
+      this.strokes.forEach((at, i) => { if (t >= at) f = Math.max(f, Math.exp(-(t - at) * (i === this.strokes.length - 1 && this.boltSeq > 0.7 ? 7 : 20)) * (i ? 0.75 : 1)); });
       U.uFlash.value = f;
       this.bolt.visible = f > 0.12;
       (this.bolt.material as THREE.ShaderMaterial).uniforms.uK.value = f;
@@ -342,8 +347,8 @@ void main(){ if (vZ < sceneZ()) discard; float d = length(vec2(vP.x, vP.y - clam
       const dx = p.x - tw.x, dz = p.z - tw.z;
       const r = Math.hypot(dx, dz) + 1;
       const sw = (U.uTR.value.w * 1100 * p.wind) / (r + 30);
-      p.vx = p.vx * k + ((-dz / r) * sw - (dx / r) * sw * 0.7 + U.uWind.value.x * p.wind * 0.5) * dt;
-      p.vz = p.vz * k + ((dx / r) * sw - (dz / r) * sw * 0.7 + U.uWind.value.y * p.wind * 0.5) * dt;
+      p.vx = p.vx * k + ((dz / r) * sw - (dx / r) * sw * 0.7 + U.uWind.value.x * p.wind * 0.5) * dt;
+      p.vz = p.vz * k + ((-dx / r) * sw - (dz / r) * sw * 0.7 + U.uWind.value.y * p.wind * 0.5) * dt;
       p.vy = p.vy * k - p.g * dt;
       p.x += p.vx * dt;
       p.y += p.vy * dt;

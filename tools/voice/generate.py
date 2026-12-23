@@ -26,7 +26,7 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 PROJECT = HERE.parent.parent
 OUT = PROJECT / "public" / "audio" / "vo"
-BUILD = Path(os.environ.get("VOICE_BUILD", "/path/to/work/voice-build"))
+BUILD = Path(os.environ.get("VOICE_BUILD", "voice-build"))
 REFS, CAND, WCAND = BUILD / "refs", BUILD / "cand", BUILD / "cand_qwen"
 SR = 44100
 MAX_TRIES = 4

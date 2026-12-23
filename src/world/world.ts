@@ -705,7 +705,8 @@ void main(){ vec4 a = viewMatrix * vec4(aA, 1.0), b = viewMatrix * vec4(aB, 1.0)
       if (!t.alive) return;
       windAt(t.x, t.y + 5, t.z, _w);
       const v = Math.hypot(_w.x, _w.z);
-      if (v > 50 && Math.random() < (v - 50) * 0.05 * dt) {
+      // Uprooted from about 40 m/s, snapped by 47.
+      if (v > 40 && Math.random() < (v - 40) * 0.05 * dt) {
         this.forest.set(t, false);
         this.debris.spawnTree(t);
         this.onBreak({ kind: 'tree', x: t.x, y: t.y, z: t.z, by: 'storm' });

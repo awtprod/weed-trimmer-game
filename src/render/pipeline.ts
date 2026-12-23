@@ -51,7 +51,7 @@ void main(){
     float k = (bw + 1e-3) / (1e-3 + abs(sd - ld) / ld);
     sum += texture(uAtmos, uv) * k; w += k;
   }
-  vec4 at = sum / w;
+  vec4 at = sum / w; float seen = max(at.a, 0.0);
   vec3 sky = at.rgb;
   if (cov < 0.995 || d >= 1.0){
     // Wide tent filter hides the ray-march dither in open sky.
@@ -61,7 +61,10 @@ void main(){
       float k = (1.6 - 0.75 * abs(float(x))) * (1.6 - 0.75 * abs(float(y))) * step(0.99999, texture(uDepth, uv).r);
       q += texture(uAtmos, uv) * k; qw += k;
     }
-    if (qw > 0.0) sky = (q / qw).rgb;
+    if (qw > 0.0){
+      // The funnel has real edges and grooves to keep, so there it gets a narrow filter and a little sharpening instead.
+      vec3 wide = q.rgb / qw; float solid = clamp(q.a / qw * -1000.0, 0.0, 1.0); sky = mix(wide, max(at.rgb + (at.rgb - wide) * 0.5, 0.0), solid * 0.85);
+    }
   }
   if (d < 1.0){
     vec4 p = uInvViewProj * vec4(vUv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
@@ -79,7 +82,7 @@ void main(){
     }
     float fog = 1.0 - exp(-pow(t * uFog * (1.0 + uRain * 1.4), 1.25));
     c = mix(c, haze(vec3(rd.x, 0.02, rd.z)), clamp(fog, 0.0, 1.0));
-    c = c * at.a + at.rgb;
+    c = c * seen + at.rgb;
   }
   c = mix(sky, c, cov);
   outColor = vec4(c, 1.0);
@@ -118,7 +121,8 @@ void main(){
   m1 /= w; vec3 sd = sqrt(max(m2 / w - m1 * m1, 0.0)) * 1.6 + 0.004;
   vec2 u = q.xy / q.w * 0.5 + 0.5; vec3 c = m1;
   if (q.w > 0.0 && u.x > 0.0 && u.y > 0.0 && u.x < 1.0 && u.y < 1.0){ vec4 o = texture(uOld, u); if (o.a < 0.002) c = mix(n.rgb, clamp(o.rgb, m1 - sd, m1 + sd), uKeep * (1.0 - 0.42 * n.a)); }
-  outColor = vec4(c, 0.0);
+  // Below zero marks open sky; how far below, how much of it is funnel.
+  outColor = vec4(c, -0.001 * n.a);
 }`;
 
 const DOWN = /* glsl */ `
@@ -277,7 +281,7 @@ export class View {
 
   constructor(private r: THREE.WebGLRenderer, public opts: ViewOpts) {
     this.pAtmos = new Pass(ATMOS_FRAG, {
-      ...haze(), uTime: U.uTime, uNoise3: U.uNoise3, uTPos: U.uTPos, uTTop: U.uTTop, uTR: U.uTR, uTShape: U.uTShape, uTRot: U.uTRot, uEye: U.uEye, uWind: U.uWind, uDust: U.uDust, uCell: U.uCell, uGlow: U.uGlow, uTwin: U.uTwin,
+      ...haze(), uTime: U.uTime, uNoise3: U.uNoise3, uStormN: U.uStormN, uTPos: U.uTPos, uTTop: U.uTTop, uTR: U.uTR, uTShape: U.uTShape, uTRot: U.uTRot, uEye: U.uEye, uWind: U.uWind, uTMove: U.uTMove, uDust: U.uDust, uCell: U.uCell, uGlow: U.uGlow, uTwin: U.uTwin,
       uDepth: { value: null }, uInvViewProj: { value: this.inv }, uCam: { value: this.pos }, uFrame: { value: 0 }, uSkySteps: { value: 16 }, uFunnelSteps: { value: 40 },
     });
     this.pComp = new Pass(COMP, {

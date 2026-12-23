@@ -67,7 +67,7 @@ export const MISSIONS: Mission[] = [
     blurb: 'Rain-wrapped, after dark. You only see it when the lightning lets you.', goal: 'Back up to the edge of the storm', silver: 15000, gold: 23000, intro: ['m7_dana', 'm7_weed'],
   },
   {
-    ...base, id: 'finale', exit: '8', title: 'The Denominator', kind: 'finale', mood: 'green', road: 'hwy9', s: 1180, dir: 1, length: 2380, shape: 'bowl', life: { arc: ['wedge', 'multi', 'wedge', 'wedge'], hold: 16, twins: 0.35 }, gap0: 330, gap: 170, max: 24, lunge: 17, hail: 0.4, rain: 0.5, bolts: 4,
+    ...base, id: 'finale', exit: '8', title: 'The Denominator', kind: 'finale', mood: 'green', road: 'hwy9', s: 1180, dir: 1, length: 2380, shape: 'bowl', life: { arc: ['wedge', 'multi', 'wedge', 'wedge'], hold: 16, twins: 0.35 }, gap0: 330, gap: 180, max: 22.5, lunge: 14.5, hail: 0.4, rain: 0.5, bolts: 4,
     blurb: 'A mile-wide wedge is headed for town. Back through Mulch, drop the spikes, and let it go over you.', goal: 'Back through Mulch, then drop anchor', silver: 15000, gold: 22000, intro: ['m8_dana', 'm8_weed'],
   },
 ];

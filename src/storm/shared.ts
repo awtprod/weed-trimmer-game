@@ -5,6 +5,8 @@ import { clamp, lerp } from '../core/math';
 export const U = {
   uTime: { value: 0 },
   uNoise3: { value: null as THREE.Data3DTexture | null },
+  /** The tornado's finer noise, see noise.ts. */
+  uStormN: { value: null as THREE.Texture | null },
   /** Ground contact point. */
   uTPos: { value: new THREE.Vector3(0, 0, -900) },
   /** Horizontal offset of the funnel top from its base. */
@@ -24,6 +26,8 @@ export const U = {
   /** 0..1, hollows out the funnel for the finale. */
   uEye: { value: 0 },
   uWind: { value: new THREE.Vector2(3, 1) },
+  /** The tornado's own travel, m/s. */
+  uTMove: { value: new THREE.Vector2() },
   uFlash: { value: 0 },
   uFlashDir: { value: new THREE.Vector3(0, 0.3, -1) },
   uSunDir: { value: new THREE.Vector3(0.5, 0.25, 0.4).normalize() },
@@ -51,12 +55,13 @@ uniform vec4 uTShape;
 uniform vec4 uTRot;
 uniform float uEye;
 uniform vec2 uWind;
+uniform vec2 uTMove;
 vec2 funnelCenter(float h){
   float t = clamp(h / uTR.z, 0.0, 1.0);
   float k = pow(t, 1.1);
   float w = sin(t * 3.14159) * uTShape.x;
   float q = 9.0 * t - uTShape.y * 2.3;
-  return uTPos.xz + uTTop * k + w * (vec2(sin(t * 5.0 + uTShape.y), cos(t * 4.2 + uTShape.y * 0.83)) + 0.17 * vec2(sin(q), cos(q)));
+  return uTPos.xz + uTTop * k + w * (vec2(sin(t * 5.0 + uTShape.y), cos(t * 4.2 + uTShape.y * 0.83)) + 0.17 * vec2(cos(q), sin(q)));
 }
 float funnelRadius(float h){
   float t = clamp(h / uTR.z, 0.0, 1.0);
@@ -64,21 +69,23 @@ float funnelRadius(float h){
   float b = 1.0 + 0.085 * sin(h * 0.031 - uTime * 2.6) + 0.055 * sin(h * 0.067 - uTime * 4.1 + 1.3);
   return mix(uTR.x, uTR.y, pow(t, uTRot.y)) * b + uTR.y * 0.9 * pow(t, 9.0);
 }
-// Horizontal wind in m/s at a ground position: ambient plus the vortex.
+// Horizontal wind in m/s at a ground position: ambient plus the vortex, counter-clockwise from above.
 vec2 stormWind(vec2 p){
   vec2 d = p - uTPos.xz;
   float r = length(d) + 0.01;
   float rc = uTR.x * 1.4 + 12.0;
-  float v = r < rc ? r / rc : pow(rc / r, 0.75);
+  float v = r < rc ? r / rc : pow(rc / r, 0.67);
   vec2 dir = d / r;
-  return uWind + (vec2(-dir.y, dir.x) * 70.0 - dir * 28.0) * v * uTR.w;
+  // Same profile as windAt in debris.ts, taken near the ground.
+  float s = min(95.0, 50.0 + rc * 0.22) * 0.85;
+  return uWind + (vec2(dir.y, -dir.x) * s - dir * s * 0.15 + uTMove) * v * uTR.w;
 }
 `;
 
 /** Adds the storm uniforms to a built-in material's shader. */
 export function linkStorm(shader: { uniforms: Record<string, THREE.IUniform> }) {
   Object.assign(shader.uniforms, {
-    uTime: U.uTime, uTPos: U.uTPos, uTTop: U.uTTop, uTR: U.uTR, uTShape: U.uTShape, uTRot: U.uTRot, uEye: U.uEye, uWind: U.uWind, uWet: U.uWet,
+    uTime: U.uTime, uTPos: U.uTPos, uTTop: U.uTTop, uTR: U.uTR, uTShape: U.uTShape, uTRot: U.uTRot, uEye: U.uEye, uWind: U.uWind, uTMove: U.uTMove, uWet: U.uWet,
   });
 }
 

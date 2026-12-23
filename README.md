@@ -1,15 +1,19 @@
 # Back up!
 
+![Reversing down a highway with a cone tornado close behind](docs/bigcone.jpg)
+
 A browser game about reversing away from tornadoes while storm chaser Weed Trimmer screams "back up!" at you. three.js, TypeScript, Vite. The county, storm, damage, music and effects are generated in code. Vehicles, people and cows are models in `public/models/`; voice lines are files in `public/audio/vo/`.
 
-Play: https://example.com/ (tailnet only)
+| | |
+|---|---|
+| ![A wedge tornado under a dark green storm](docs/wedge.jpg) | ![Five cows on a mattress on the roof of the truck](docs/cows.jpg) |
 
 ## Run it
 
     npm ci
     npm run dev        # http://127.0.0.1:5199
     npm run build      # static site in dist/, works from any folder or host
-    tools/publish.sh   # build and update the tailnet copy
+    tools/publish.sh   # build and copy it to a web folder; copy tools/local.env.example to tools/local.env first
 
 Needs WebGL 2. If it runs slowly it lowers its own resolution; Settings has four graphics levels.
 
@@ -31,6 +35,10 @@ Needs WebGL 2. If it runs slowly it lowers its own resolution; Settings has four
 
 To rename the chaser, change `Weed` in `src/ui/menu.ts`, `src/game/missions.ts` and `tools/voice/lines.json`, then regenerate the lines that say it.
 
+## Physics
+
+Winds, damage, hail, rain, lightning and tyre grip were checked against published research. [docs/physics.md](docs/physics.md) lists each number beside the measured one, with its source, and says where the game differs on purpose.
+
 ## Voices
 
 Synthetic. Weed is an original voice designed from a text prompt with Qwen3-TTS (Apache-2.0); the radio voices were made with Chatterbox (MIT) from stock Kokoro voices. No recording of a real person was used. See `tools/voice/README.md`.
@@ -49,5 +57,11 @@ These drive the real game in Chrome with a GPU. Start the dev server first.
     node tools/sky.mjs sky backup:300:low       # stills of the storm at a set distance
     node tools/film.mjs storm backup 8          # films the storm and measures how much it moves; --every 6 for a time lapse of its life
     node tools/road.mjs road backup cone,multi  # each tornado shape from the driver's view
+    node tools/cows.mjs                         # cows on the roof from four sides
+    node tools/spin.mjs                         # which way the tornado and the cloud above it turn; they must match
     node tools/talk.mjs 4 backup                # how soon anything Weed says repeats, over several runs
     node tools/listen.mjs backup 20 out.webm    # records the sound
+
+## Licences
+
+Vehicles and cows are CC BY 4.0, by the people listed in `src/ui/credits.ts`. People and ground textures are CC0. The tree generator is EZ-Tree (MIT). The game's own code has no licence yet, so ask before reusing it.

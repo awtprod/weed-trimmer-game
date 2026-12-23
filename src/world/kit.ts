@@ -106,7 +106,7 @@ export function ranch(f: PartField, r: Rng, x: number, y: number, z: number, rot
     for (let i = 0; i < n; i++)
       b.box(-(w + 1) / 2 + ((i + 0.5) / n) * (w + 1), 3 + rise / 2, s * (d / 4 + 0.2), (w + 1) / n, 0.12, Math.hypot(d / 2, rise) + 0.5, Tex.Shingle, roof, { rx: s * a, hold: 36 });
   b.add('prism', 0, 3 + rise / 2, 0, d - 0.05, rise, w, Tex.Clapboard, col, { ry: Math.PI / 2, hold: 46 });
-  b.box(-w * 0.32, 1.3, d / 2 + 0.12, 4.2, 2.3, 0.09, Tex.GarageDoor, '#efece2', { hold: 34 });
+  b.box(-w * 0.32, 1.3, d / 2 + 0.12, 4.2, 2.3, 0.09, Tex.GarageDoor, '#efece2', { hold: 43 });
   b.box(w * 0.05, 1.3, d / 2 + 0.12, 1, 2.15, 0.09, Tex.Door, r.pick(AWN), { hold: 40 });
   win(b, w * 0.2, 1.75, d / 2 + 0.11, 1.8, 1.4, 'z', r.chance(0.6));
   win(b, w * 0.38, 1.75, d / 2 + 0.11, 1.1, 1.3, 'z', r.chance(0.6));
@@ -192,13 +192,13 @@ export function mobileHome(f: PartField, r: Rng, x: number, y: number, z: number
   const b = new Builder(f, 'trailer', x, y, z, rot, 8);
   const c = r.pick(['#e4ded0', '#c7d6d4', '#e2cfae', '#d5dcc6']);
   const s = r.pick(['#4f7e7a', '#9b5438', '#667a45', '#5b6d8c']);
-  b.box(0, 0.35, 0, 14, 0.6, 3.6, Tex.Corrugated, '#8d8a82', { hold: 40 });
+  b.box(0, 0.35, 0, 14, 0.6, 3.6, Tex.Corrugated, '#8d8a82', { hold: 46 });
   wall(b, -7, -1.9, 7, -1.9, 0.6, 2.5, Tex.Corrugated, c, 3.4);
   wall(b, -7, 1.9, 7, 1.9, 0.6, 2.5, Tex.Corrugated, c, 3.4);
   wall(b, -7, -1.9, -7, 1.9, 0.6, 2.5, Tex.Corrugated, c, 4);
   wall(b, 7, -1.9, 7, 1.9, 0.6, 2.5, Tex.Corrugated, c, 4);
   for (const q of [-1, 1]) b.box(0, 1.15, q * 2, 14.05, 0.3, 0.05, Tex.Plain, s, { hold: 30 });
-  for (let i = 0; i < 4; i++) b.box(-5.4 + i * 3.6, 3.2, 0, 3.6, 0.14, 4.2, Tex.Corrugated, '#cfd2cc', { hold: 27 });
+  for (let i = 0; i < 4; i++) b.box(-5.4 + i * 3.6, 3.2, 0, 3.6, 0.14, 4.2, Tex.Corrugated, '#cfd2cc', { hold: 36 });
   for (const q of [-5, -2, 4.6]) win(b, q, 2.05, 2.01, 1.2, 0.95, 'z', r.chance(0.7));
   b.box(1.2, 1.7, 2, 0.95, 2.05, 0.08, Tex.Door, s, { hold: 30 });
   b.box(1.2, 0.35, 2.9, 1.7, 0.5, 1.5, Tex.BarnWood, '#8f7d68', { hold: 32 });
@@ -289,7 +289,7 @@ export function gasStation(f: PartField, x: number, y: number, z: number, rot: n
   // Canopy
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) b.add('cyl', sx * 6, 2.6, 5 + sz * 2.5, 0.42, 5.2, 0.42, Tex.Plain, '#e9e6de', { hold: 58 });
   for (let i = 0; i < 4; i++) {
-    b.box(-6.75 + i * 4.5, 5.4, 5, 4.5, 0.5, 9.6, Tex.Corrugated, '#e9e6de', { hold: 34 });
+    b.box(-6.75 + i * 4.5, 5.4, 5, 4.5, 0.5, 9.6, Tex.Corrugated, '#e9e6de', { hold: 41 });
     for (const s of [-1, 1]) b.box(-6.75 + i * 4.5, 5.45, 5 + s * 4.85, 4.5, 0.85, 0.12, Tex.Plain, i % 2 ? '#e0a92e' : '#b3372b', { hold: 32, emis: 0.35 });
     b.box(-6.75 + i * 4.5, 5.12, 5, 1.5, 0.06, 0.6, Tex.Plain, '#fff6df', { hold: 33, emis: 2 });
   }
@@ -363,8 +363,8 @@ export function waterTower(f: PartField, x: number, y: number, z: number): Struc
 
 export function pole(f: PartField, x: number, y: number, z: number, rot: number, transformer: boolean): Structure {
   const b = new Builder(f, 'pole', x, y, z, rot, 1.4);
-  b.add('cyl', 0, 4.6, 0, 0.32, 9.6, 0.32, Tex.Bark, '#8a7560', { hold: 47 });
-  b.box(0, 8.6, 0, 2.6, 0.16, 0.16, Tex.BarnWood, '#8a7560', { hold: 40 });
+  b.add('cyl', 0, 4.6, 0, 0.32, 9.6, 0.32, Tex.Bark, '#8a7560', { hold: 53 });
+  b.box(0, 8.6, 0, 2.6, 0.16, 0.16, Tex.BarnWood, '#8a7560', { hold: 44 });
   for (const q of [-1.15, 0.4, 1.15]) b.add('cyl', q, 8.8, 0, 0.1, 0.24, 0.1, Tex.Plain, '#5a8f86', { hold: 40 });
   if (transformer) b.add('cyl', 0.42, 7.4, 0, 0.6, 1.1, 0.6, Tex.Plain, '#9fa6a3', { hold: 42 });
   b.collide(0, 0, 0.22, 0, 9, 700);

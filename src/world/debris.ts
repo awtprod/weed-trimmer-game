@@ -10,7 +10,11 @@ const _q = new THREE.Quaternion();
 const _m = new THREE.Matrix4();
 const _w = new THREE.Vector3();
 
-/** Full 3-D storm wind at a point: ambient, swirl, inflow and updraft. */
+/**
+ * Full 3-D storm wind at a point, from published measurements: see docs/physics.md for each number and its source.
+ * Counter-clockwise swirl that falls off outside the core as r^-0.67, strongest five metres up; shallow inflow; an updraft that starts from
+ * nothing at the ground; and the storm's own travel added on, which makes its right side the strong one.
+ */
 export function windAt(x: number, y: number, z: number, out: THREE.Vector3) {
   const p = U.uTPos.value;
   const R = U.uTR.value;
@@ -22,11 +26,15 @@ export function windAt(x: number, y: number, z: number, out: THREE.Vector3) {
   const dz = z - p.z - U.uTTop.value.y * k;
   const r = Math.hypot(dx, dz) + 0.01;
   const rc = R.x * 1.4 + 12;
-  const v = (r < rc ? r / rc : Math.pow(rc / r, 0.75)) * R.w;
-  const s = 70 + rc * 0.35;
-  out.x += (-dz / r) * s * v - (dx / r) * 30 * v;
-  out.z += (dx / r) * s * v - (dz / r) * 30 * v;
-  out.y += r < rc * 2.4 ? 46 * R.w * (1 - (r / (rc * 2.4)) ** 2) : 0;
+  const v = (r < rc ? r / rc : Math.pow(rc / r, 0.67)) * R.w;
+  const peak = Math.min(95, 50 + rc * 0.22);
+  const s = peak * (h < 5 ? Math.pow(Math.max(h, 0.3) / 5, 1 / 7) : 0.8 + 0.2 * Math.exp((5 - h) / 4.8));
+  const inn = s * (0.03 + 0.12 * Math.exp(-Math.max(0, h - 8) / 6));
+  out.x += (dz / r) * s * v - (dx / r) * inn * v + U.uTMove.value.x * v;
+  out.z += (-dx / r) * s * v - (dz / r) * inn * v + U.uTMove.value.y * v;
+  // Air rises in a ring near the strongest wind. Wide tornadoes have a sinking middle.
+  const q = r / rc, ring = Math.exp(-(((q - 0.85) / 0.6) ** 2)), sink = clamp((rc - 80) / 60, 0, 1) * Math.exp(-((q / 0.4) ** 2));
+  out.y += peak * R.w * (1 - Math.exp(-h / 12)) * (0.65 * ring * (1 - sink) - 0.35 * sink);
   return out;
 }
 
@@ -36,7 +44,7 @@ export interface Piece {
   slot: number;
   p: THREE.Vector3; v: THREE.Vector3; q: THREE.Quaternion; w: THREE.Vector3; s: THREE.Vector3;
   r: number;
-  /** Drag factor: big light sheets fly, posts drop. */
+  /** Pull of the wind for its weight, 0.6 x drag coefficient x area / mass: big light sheets fly, posts drop. */
   drag: number;
   mass: number;
   age: number;
@@ -109,7 +117,7 @@ export class Debris {
     d.r = Math.max(0.12, dims[0] * 0.5 + dims[1] * 0.12);
     const vol = Math.max(0.004, dims[0] * dims[1] * dims[2]);
     d.mass = clamp(vol * 320, 1.5, 4000);
-    d.drag = clamp((dims[1] * dims[2]) / (d.mass * 0.07 + 2.2), 0.08, 1.7);
+    d.drag = clamp((0.72 * dims[1] * dims[2]) / d.mass, 0.0015, 0.06);
     pool.surf.setXY(d.slot, p.tex, p.emis * 0.3);
     pool.surf.needsUpdate = true;
     pool.mesh.setColorAt(d.slot, p.color);
@@ -130,7 +138,7 @@ export class Debris {
     d.w.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(2.6);
     d.r = 0.9;
     d.mass = 900;
-    d.drag = 0.55;
+    d.drag = 0.006;
     return d;
   }
 
@@ -167,8 +175,11 @@ export class Debris {
       const rel = _v.copy(_w).sub(d.v);
       const sp = rel.length();
       // Quadratic drag, clamped so a step can never overshoot the wind itself.
-      const k = Math.min(0.9 / dt, d.drag * 0.045 * sp);
+      const k = Math.min(0.9 / dt, d.drag * sp);
+      // A tumbling sheet lifts as well as drags, now up, now down, and up more than down off the ground.
+      const lift = k * Math.hypot(rel.x, rel.z) * (0.25 + 0.45 * Math.sin(d.age * (2 + (d.slot % 5)) + d.slot));
       d.v.addScaledVector(rel, k * dt);
+      d.v.y += lift * dt;
       d.v.y -= 9.8 * dt;
       d.p.addScaledVector(d.v, dt);
       const g = this.land.terrain(d.p.x, d.p.z) + d.r;
