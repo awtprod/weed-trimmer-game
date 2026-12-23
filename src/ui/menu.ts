@@ -235,7 +235,7 @@ ${[['resume', 'Keep going'], ...(open ? [['cash', m.kind === 'free' ? 'End the c
     const good = r.won || m.kind === 'endless';
     const i = MISSIONS.indexOf(m);
     const nx = r.won && i >= 0 ? MISSIONS[i + 1] ?? ENDLESS : null;
-    const head = m.kind === 'free' ? 'Payday' : m.kind === 'endless' ? `${fmt(r.feet)} ft` : r.won ? (m.kind === 'finale' ? 'It went over you' : 'You backed up') : r.reason.startsWith('The tornado') ? 'Wrong way' : 'Road closed';
+    const head = m.kind === 'free' ? 'Payday' : m.kind === 'endless' ? `${fmt(r.feet)} ft` : r.won ? (m.kind === 'finale' ? 'It went over you' : 'You backed up') : 'You lost';
     const say = m.kind === 'endless' ? 'All of it in reverse.' : r.won ? (m.kind === 'free' ? 'The sponsors saw enough.' : `${m.title}: done.`) : r.reason;
     const rows: [string, string][] = [
       ...(m.kind === 'free' ? [] : [['Score', `${fmt(r.score)}${r.best && r.won ? ', a new best' : ''}`] as [string, string]]), ['Backed up', `${fmt(r.feet)} ft`], ['Time', `${Math.floor(r.seconds / 60)}:${String(Math.floor(r.seconds % 60)).padStart(2, '0')}`], ['Top speed in reverse', `${Math.round(r.topMph)} mph`], ['Near misses', String(r.near)], ...r.extra, ['Earned', `$${fmt(r.cash)}`],

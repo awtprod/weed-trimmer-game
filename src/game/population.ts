@@ -371,7 +371,7 @@ class Herd {
         .replace('#include <begin_vertex>', `#include <begin_vertex>
 vId = float(gl_InstanceID);
 if (aLimb.x != 0.0) {
-  float a = aAnim.y < 0.0 ? -aLimb.x * (${TUCK} + 0.04 * sin(aAnim.x + aLimb.y)) : sin(aAnim.x + aLimb.y) * aAnim.y;
+  float a = aAnim.y < 0.0 ? -aLimb.x * (${TUCK} + 0.015 * sin(aAnim.x + aLimb.y)) : sin(aAnim.x + aLimb.y) * aAnim.y;
   a *= smoothstep(0.0, 0.14, ${HIP} - position.y); vec2 q = vec2(position.y - ${HIP}, position.z - aLimb.z);
   transformed.y = ${HIP} + q.x * cos(a) + q.y * sin(a); transformed.z = aLimb.z + q.y * cos(a) - q.x * sin(a);
 }`);
@@ -551,7 +551,7 @@ export class Cattle {
     this.mesh.setMatrixAt(c.i, _m.compose(c.p, c.q, _v.set(1, 1, 1)));
     const air = c.state === 'air' || c.state === 'down';
     if (c.state === 'roof') {
-      this.herd.anim.setXY(c.i, time * 5 + c.i, -1);
+      this.herd.anim.setXY(c.i, time * 0.7 + c.i, -1);
       return;
     }
     this.herd.anim.setXY(c.i, air ? time * 15 + c.i : time * (3 + c.speed * 1.1) + c.i, air ? 0.75 : clamp(c.speed * 0.13, 0, 0.8));

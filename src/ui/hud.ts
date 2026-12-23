@@ -18,6 +18,8 @@ export interface HudState {
   gapFt: number; stormName: string; danger: number; hideStorm: boolean;
   viewers: number; steer: number; behind: number;
   turn: 'left' | 'right' | null; turnFt: number;
+  /** Takes the place of the bend sign. */
+  cue: { side: 'left' | 'right' | null; text: string } | null;
   balance: number | null;
 }
 
@@ -65,17 +67,19 @@ export class Hud {
   /** Letterbox on or off. Speech stays, everything else fades. */
   cine(on: boolean) {
     this.root.classList.toggle('cine', on);
-    // The title belongs to the opening shot only, not to the crash or the win.
+    // The opening title goes with the opening shot. The ending brings its own.
     if (!on) this.cardT = window.setTimeout(() => ((this.root.querySelector('#card') as HTMLElement).hidden = true), 400);
   }
-  /** Opening title, or nothing. */
-  card(m: { exit: string; title: string } | null) {
+  /** Opening title, how it ended, or nothing. */
+  card(m: { tag: string; title: string; end?: boolean } | null) {
     const c = this.root.querySelector('#card') as HTMLElement;
     clearTimeout(this.cardT);
     c.hidden = true;
     if (!m) return;
-    c.querySelector('span')!.textContent = `Exit ${m.exit}`;
+    c.querySelector('span')!.textContent = m.tag;
     c.querySelector('b')!.textContent = m.title;
+    c.classList.toggle('end', !!m.end);
+    c.classList.toggle('bad', m.tag === 'You lost');
     void c.offsetWidth;
     c.hidden = false;
   }
@@ -139,8 +143,11 @@ export class Hud {
     n.gap.className = s.hideStorm ? '' : s.gapFt < 200 ? 'crit' : s.gapFt < 420 ? 'hot' : '';
     this.text(n.view, `${s.viewers >= 1e6 ? (s.viewers / 1e6).toFixed(2) + 'M' : s.viewers >= 1e4 ? Math.round(s.viewers / 1000) + 'K' : fmt(s.viewers)} watching`);
     n.edge.style.opacity = String(sat(s.danger) * (0.55 + 0.25 * Math.sin(performance.now() / 90)));
-    n.turn.hidden = !s.turn;
-    if (s.turn) {
+    n.turn.hidden = !s.turn && !s.cue;
+    if (s.cue) {
+      n.turn.className = `cue ${s.cue.side === 'right' ? 'r' : s.cue.side ? '' : 'ok'}`;
+      this.text(n.turnN, s.cue.text);
+    } else if (s.turn) {
       n.turn.className = s.turn === 'right' ? 'r' : '';
       this.text(n.turnN, `${s.turn === 'right' ? 'Right' : 'Left'} bend ${Math.max(0, Math.round(s.turnFt / 50) * 50)} ft`);
     }

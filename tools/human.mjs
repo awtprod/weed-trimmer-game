@@ -20,7 +20,7 @@ for (const help of helps.split(',')) for (const seed of [1, 2, 3]) {
       const t = g.truck, n = R.nearest(t.p.x, t.p.z, 60, g.road); if (!n) return;
       const f = t.forward(V), look = 8 + t.speed * 0.8, a = R.at(g.road, g.s + g.mission.dir * look);
       // How far the road ahead sits to one side of where the tail points.
-      const dx = a.x - a.tz * g.mission.dir * 2.3 - t.p.x, dz = a.z + a.tx * g.mission.dir * 2.3 - t.p.z, err = Math.atan2(dx * f.z - dz * f.x, -(dx * f.x + dz * f.z));
+      const L = g.drops[0] ? g.drops[0].lat : g.mission.dir * 2.3, dx = a.x - a.tz * L - t.p.x, dz = a.z + a.tx * L - t.p.z, err = Math.atan2(dx * f.z - dz * f.x, -(dx * f.x + dz * f.z));
       past.push(err); const seen = past[Math.max(0, past.length - (skill === 'poor' ? 30 : 20))];
       if (g.t > next) { next = g.t + 0.12 + rnd() * (skill === 'poor' ? 0.35 : 0.2); const dead = skill === 'poor' ? 0.09 : 0.06, e = seen + (rnd() - 0.5) * 0.06; const k = Math.abs(e) > dead ? -Math.sign(e) : 0; if (k !== key) flips++; key = k; }
       i.steer = skill === 'hands-off' ? 0 : key;
@@ -30,7 +30,7 @@ for (const help of helps.split(',')) for (const seed of [1, 2, 3]) {
       const t = g.truck, n = R.nearest(t.p.x, t.p.z, 80, g.road); all++; const d = n ? n.dist : 80; if (d < g.road.half) on++; far = Math.max(far, d); if (g.t > 5) { vs.push(-t.long * 2.237); gaps.push(g.tornado.gapTo(t.p.x, t.p.z) * 3.28); }
     }
     vs.sort((a, b) => a - b); gaps.sort((a, b) => a - b); const at = (l, k) => Math.round(l[Math.floor(l.length * k)] ?? 0);
-    return `on road ${Math.round((on / all) * 100)}%  furthest off ${far.toFixed(1)} m  mph ${at(vs, 0.05)}-${at(vs, 0.95)}  gap ft ${at(gaps, 0.05)}-${at(gaps, 0.95)}  big hits ${window.hits}  hp ${g.truck.health.toFixed(0)}  key changes ${flips}  ${g.phase} ${g.prog.toFixed(0)} m in ${g.t.toFixed(0)} s`;
+    return `on road ${Math.round((on / all) * 100)}%  furthest off ${far.toFixed(1)} m  mph ${at(vs, 0.05)}-${at(vs, 0.95)}  gap ft ${at(gaps, 0.05)}-${at(gaps, 0.95)}  big hits ${window.hits}  hp ${g.truck.health.toFixed(0)}  ${id === 'cows' ? `cows ${g.roof.length} missed ${g.missed}  score ${Math.round(g.score)}  ` : ''}key changes ${flips}  ${g.phase} ${g.prog.toFixed(0)} m in ${g.t.toFixed(0)} s`;
   }, { id, secs: +secs, help, skill, seed });
   console.log(`${id} ${skill} help=${help} #${seed}: ${r}`);
 }

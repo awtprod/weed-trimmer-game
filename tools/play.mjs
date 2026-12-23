@@ -61,12 +61,7 @@ await p.evaluate(({ id, bot, mode, tk }) => {
     let tx = a.x - a.tz * lat, tz = a.z + a.tx * lat;
     if (m.kind === 'cows' && g.drops[0]) {
       const d = g.drops[0];
-      tx = d.x; tz = d.z;
-      const dd = Math.hypot(tx - tr.p.x, tz - tr.p.z);
-      const left = d.T - d.t - 0.5;
-      const want = dd / Math.max(0.25, left);
-      i.back = tr.speed < want ? 1 : 0; i.brake = tr.speed > want + 1.5 ? 1 : 0;
-      if ((tx - tr.p.x) * -f.x + (tz - tr.p.z) * -f.z < 2) { tx = a.x; tz = a.z; }
+      tx = a.x - a.tz * d.lat; tz = a.z + a.tx * d.lat;
     }
     const dx = tx - tr.p.x, dz = tz - tr.p.z;
     const lx = dx * f.z - dz * f.x, d2 = dx * dx + dz * dz;

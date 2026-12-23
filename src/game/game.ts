@@ -29,13 +29,16 @@ const _v = new THREE.Vector3();
 const _u = new THREE.Vector3();
 const _s = new THREE.Vector3();
 const _q1 = new THREE.Quaternion();
+const _q2 = new THREE.Quaternion();
 const _e = new THREE.Euler();
 /** Top of the mattress on the roof. */
 const PAD_TOP = 1.95;
+/** Cows that may hit the ground before the job is lost. */
+const COWS_LOST = 8;
 
 interface Pickup { on: boolean; kind: 'drink' | 'wrench'; x: number; y: number; z: number; mesh: THREE.Group }
 interface Probe { x: number; z: number; min: number; done: boolean; mesh: THREE.Object3D }
-interface Drop { cow: Cow; x0: number; z0: number; x: number; y: number; z: number; t: number; T: number; ring: THREE.Mesh }
+interface Drop { cow: Cow; lat: number; x0: number; z0: number; x: number; y: number; z: number; t: number; T: number; ring: THREE.Mesh }
 
 /** Fallback camera spots for tight places: turn round the truck, height above it. */
 const NOOKS: [number, number][] = [[0, 2], [0, 1.8], [0, 1.6], [0, 2.8], [0.6, 2], [-0.6, 2], [1.3, 2], [-1.3, 2], [0.6, 1.6], [-0.6, 1.6], [1.3, 1.6], [-1.3, 1.6], [2.2, 2], [-2.2, 2], [Math.PI, 2]];
@@ -106,6 +109,10 @@ export class Game {
   private drops: Drop[] = [];
   private roof: Cow[] = [];
   private missed = 0;
+  /** Which way to go to get under the cow that is falling now. */
+  private cue: { side: 'left' | 'right' | null; text: string } | null = null;
+  /** How far the pile leans, and how fast: across, then along the truck. */
+  private sway = { x: 0, z: 0, vx: 0, vz: 0, lx: 0, lz: 0 };
   private dropT = 5;
   private endless = 0;
   private stage = 0;
@@ -128,7 +135,7 @@ export class Game {
   private zone: THREE.Mesh;
   private readonly ringGeo = new THREE.RingGeometry(1.7, 2.3, 40).rotateX(-Math.PI / 2);
   private hud: HudState = {
-    goal: '', big: '', progress: 0, hint: '', mph: 0, gear: 'R', scream: 1, health: 100, gapFt: 0, stormName: '', danger: 0, hideStorm: false, viewers: 4, steer: 0, behind: 999, turn: null, turnFt: 0, balance: null,
+    goal: '', big: '', progress: 0, hint: '', mph: 0, gear: 'R', scream: 1, health: 100, gapFt: 0, stormName: '', danger: 0, hideStorm: false, viewers: 4, steer: 0, behind: 999, turn: null, turnFt: 0, cue: null, balance: null,
   };
 
   constructor(
@@ -157,7 +164,7 @@ export class Game {
       this.snd.crash(sp / 12, 'car');
       this.shake(0.4);
       if (this.trailer.jack > 0.7) this.voice.say('trailer_01', 4, 6);
-      if (this.trailer.health <= 0) this.lose("Dana's radar is in several pieces.");
+      if (this.trailer.health <= 0) this.lose("Dana's radar took too much damage.");
     };
     this.cattle.onMoo = (c, loud) => {
       const d = c.p.distanceTo(this.truck.p);
@@ -176,8 +183,11 @@ export class Game {
       this.drops = this.drops.filter((d) => {
         if (d.cow !== c) return true;
         world.scene.remove(d.ring);
+        if (this.phase !== 'play') return false;
         this.missed++;
-        this.ui.pop('Missed her. She walked it off.', '#ffb3a6');
+        c.v.copy(this.truck.v).multiplyScalar(0.55);
+        const left = COWS_LOST - this.missed;
+        this.ui.pop(left > 3 ? 'Missed her. She walked it off.' : left > 1 ? `Missed. ${left} more and you lose` : left === 1 ? 'Missed. One more and you lose' : 'Missed', '#ffb3a6');
         this.snd.moo(false, 0.7);
         return false;
       });
@@ -319,7 +329,7 @@ export class Game {
     this.ui.reset();
     this.openT = this.save.shake ? 0 : 9;
     this.slowT = this.slowAt = 0;
-    this.ui.card(this.save.shake ? m : null);
+    this.ui.card(this.save.shake ? { tag: `Exit ${m.exit}`, title: m.title } : null);
     for (let i = 0; i < 3; i++) this.chat('idle');
   }
 
@@ -344,7 +354,7 @@ export class Game {
     }
     Object.assign(this, {
       t: 0, prog: 0, feet: 0, score: 0, mult: 1, near: 0, top: 0, scream: 1, viewers: 4, peak: 4, caughtT: 0, endT: 0, reason: '', stillT: 0, pinT: 0, camK: 1, fwdT: 0, hold: 0, help: 0, edgeT: 0, chatT: 2, spawnT: 0, drops: [], probes: [], probeHits: 0, probeStock: 9,
-      roof: [], missed: 0, dropT: 5, endless: 0, stage: 0, strain: 0, strainV: 0, insideT: 0, rocket: null, freeT: 0, filmed: 0, crack: 0, trauma: 0, hitAt: -9, hitch: 0, holdT: 0,
+      roof: [], missed: 0, cue: null, sway: { x: 0, z: 0, vx: 0, vz: 0, lx: 0, lz: 0 }, dropT: 5, endless: 0, stage: 0, strain: 0, strainV: 0, insideT: 0, rocket: null, freeT: 0, filmed: 0, crack: 0, trauma: 0, hitAt: -9, hitch: 0, holdT: 0,
     });
     this.hud.balance = null;
     U.uEye.value = 0;
@@ -455,7 +465,7 @@ export class Game {
     if (this.truck.health < 40 && this.truck.health + v >= 40) this.voice.say('dana_dmg', 4, 40);
     if (this.truck.health <= 0) {
       this.truck.health = 0;
-      this.lose('The Denominator is totalled.');
+      this.lose('The truck took too much damage.');
     }
   }
 
@@ -475,6 +485,7 @@ export class Game {
     if (this.phase !== 'play' && this.phase !== 'caught') return;
     if (this.phase === 'play') this.voice.say('lose', 8, 0);
     this.reason = reason;
+    this.ui.card({ tag: 'You lost', title: reason, end: true });
     this.phase = 'lost';
     this.endT = 0;
     this.chat('lose');
@@ -483,6 +494,7 @@ export class Game {
   private win() {
     if (this.phase !== 'play') return;
     this.phase = 'won';
+    this.ui.card({ tag: 'Job done', title: this.mission.title, end: true });
     this.endT = 0;
     this.score += Math.round(this.truck.health * 25);
     this.voice.sequence([this.voice.pick('win'), this.voice.pick('dana_win')]);
@@ -510,7 +522,7 @@ export class Game {
     const medal = won || endless ? (score >= m.gold ? 3 : score >= m.silver ? 2 : won || score > 4000 ? 1 : 0) : 0;
     const cash = Math.round(m.kind === 'free' ? this.filmed : score * (won || endless ? 0.35 : 0.08));
     const extra: [string, string][] = [];
-    if (m.kind === 'cows') extra.push(['Cows on the roof', String(this.roof.length)]);
+    if (m.kind === 'cows') extra.push(['Cows on the roof', `${this.roof.length} of 5`], ['Cows missed', `${this.missed}, you lose at ${COWS_LOST}`]);
     if (m.kind === 'probes') extra.push(['Probes hit', `${this.probeHits} of 5`]);
     if (m.kind === 'film' || m.kind === 'free') extra.push(['Peak viewers', fmt(this.peak)]);
     if (m.kind === 'trailer') extra.push(['Radar condition', `${Math.round(this.trailer.health)}%`]);
@@ -603,6 +615,9 @@ export class Game {
       this.trailer.step(dt / sub, tr);
     }
 
+    // Anything riding on the truck is placed against the model, so the model has to be where the truck is now, not a frame ago.
+    this.hero.root.position.copy(tr.p);
+    this.hero.root.quaternion.copy(tr.q);
     this.world.settle(dt);
     Object.assign(this.world.debris.body, { x: tr.p.x, y: tr.p.y, z: tr.p.z, s: Math.sin(tr.heading), c: Math.cos(tr.heading), vx: tr.v.x, vz: tr.v.z });
     if (live) this.rescue(dt, throttle);
@@ -655,7 +670,8 @@ export class Game {
         tr.lofted = true;
         tr.v.y += 9;
         this.voice.sequence([Math.random() < 0.2 ? 'close_06' : this.voice.pick('lose')]);
-        this.reason = 'The tornado drove for a while.';
+        this.reason = 'The tornado caught up with you.';
+        this.ui.card({ tag: 'You lost', title: this.reason, end: true });
         this.chat('lose');
         this.chat('lose');
         this.snd.crash(1, 'car');
@@ -759,14 +775,14 @@ export class Game {
     const tr = this.truck;
     h.big = `${this.roof.length} of 5`;
     h.progress = this.roof.length / 5;
-    h.hint = this.missed ? `${this.missed} missed. Earl allows 7.` : 'Get the truck under the yellow ring.';
+    h.hint = this.missed ? `Missed ${this.missed}. You lose at ${COWS_LOST}.` : `Get the truck over the yellow ring. Miss ${COWS_LOST} and you lose.`;
     this.dropT -= dt;
     if (this.dropT < 0 && near && this.drops.length < 2) {
       this.dropT = 6.2;
       const T = 3.5;
-      const s = this.s + this.mission.dir * (Math.max(8, tr.speed) * T + 2);
-      const a = this.world.land.roads.at(this.road, s);
-      const lat = (Math.random() - 0.5) * 6.4;
+      const a = this.world.land.roads.at(this.road, this.s);
+      const wide = Math.min(3.2, this.road.half - 1);
+      const lat = (Math.random() - 0.5) * 2 * wide;
       const x = a.x - a.tz * lat;
       const z = a.z + a.tx * lat;
       const y = this.world.land.ground(x, z);
@@ -781,24 +797,39 @@ export class Game {
         ring.position.set(x, y + 0.25, z);
         ring.renderOrder = 20;
         this.world.scene.add(ring);
-        this.drops.push({ cow, x0: this.tornado.x, z0: this.tornado.z, x, y, z, t: 0, T, ring });
+        this.drops.push({ cow, lat, x0: this.tornado.x, z0: this.tornado.z, x, y, z, t: 0, T, ring });
         this.snd.moo(true, 0.8);
         this.voice.say('haz_cow_air', 3, 7);
       }
     }
+    this.hero.root.updateMatrixWorld(true);
     const inv = this.hero.root.matrixWorld.clone().invert();
+    this.cue = null;
     this.drops = this.drops.filter((d) => {
       d.t += dt;
       const k = 1 - d.t / d.T;
-      d.ring.scale.setScalar(1 + k * 2.4);
-      // Flung hard, then falling almost straight down, so the ring is an honest target.
+      d.ring.scale.setScalar(1 + Math.max(0, k) * 1.1);
+      // The ring keeps pace along the road, in plain sight, so catching is all about being on the right side of it.
       if (k > 0) {
-        const e = k * k;
+        const e = k * k, t = Math.min(d.t, d.T);
+        if (near && near.road === this.road) {
+          const a = this.world.land.roads.at(this.road, this.s + this.mission.dir * 0.7);
+          d.x = a.x - a.tz * d.lat;
+          d.z = a.z + a.tx * d.lat;
+          d.y = this.world.land.ground(d.x, d.z);
+          d.ring.position.set(d.x, d.y + 0.25, d.z);
+        }
+        d.cow.p.y = d.y + 135 + ((-135 + 0.5 * 9.8 * d.T * d.T) / d.T) * t - 4.9 * t * t;
         d.cow.v.x = (-2 * k * (d.x0 - d.x)) / d.T;
         d.cow.v.z = (-2 * k * (d.z0 - d.z)) / d.T;
         d.cow.p.x = d.x + (d.x0 - d.x) * e;
         d.cow.p.z = d.z + (d.z0 - d.z) * e;
       }
+      const f = tr.forward(_s), off = (d.z - tr.p.z) * f.x - (d.x - tr.p.x) * f.z;
+      const lined = Math.abs(off) < 1.5;
+      (d.ring.material as THREE.MeshBasicMaterial).color.setRGB(lined ? 0.1 : 1.5, lined ? 1.3 : 1, lined ? 0.4 : 0.08);
+      const side = lined ? null : (off > 0) === (this.mode !== 'road') ? 'right' : 'left';
+      this.cue = { side, text: side ? `Cow! Go ${side}` : 'Cow! Hold it there' };
       const p = _u.copy(d.cow.p).applyMatrix4(inv);
       if (p.y < 2.3 && p.y > 0.2 && d.cow.v.y < 0 && Math.abs(p.x) < 2.2 && p.z > -4.2 && p.z < 2.8) {
         d.cow.state = 'roof';
@@ -817,12 +848,16 @@ export class Game {
         this.ui.pop('Cow secured +900', '#f0b51c');
         this.voice.say('caught', 5, 3);
         this.chat('cow');
-        if (this.roof.length >= 5) this.win();
+        if (this.roof.length >= 5) {
+          // A clean, quick job has to pay better than a long, clumsy one.
+          this.score += Math.max(0, COWS_LOST - this.missed) * 2000;
+          this.win();
+        }
         return false;
       }
       return true;
     });
-    if (this.missed > 7) this.lose('Earl is counting his cows. He is not happy.');
+    if (this.missed >= COWS_LOST) this.lose(`You let ${this.missed} cows hit the ground.`);
   }
 
   private shedCow() {
@@ -833,20 +868,40 @@ export class Game {
     c.v.copy(this.truck.v).multiplyScalar(0.5);
     c.v.y = 5;
     c.w.set(3, 1, 2);
+    this.ui.pop('Hard hit. A cow fell off', '#ffb3a6');
     this.voice.say('missed', 6, 3);
     this.snd.moo(true);
   }
   private roofCows(dt: number) {
+    if (!this.roof.length) return;
     this.hero.root.updateMatrixWorld(true);
+    // They are heavy and lying down. All they do is lean a little when the truck brakes, pulls away or corners, then settle.
+    const w = this.sway, f = this.truck.forward(_u), step = Math.min(dt, 1 / 30);
+    const across = this.truck.v.x * f.z - this.truck.v.z * f.x, along = this.truck.v.x * f.x + this.truck.v.z * f.z;
+    const push = (now: number, was: number) => clamp(((now - was) / Math.max(dt, 1e-3)) * 0.006, -0.05, 0.05);
+    // Turning throws them outward: speed times how fast the truck is turning.
+    const ax = push(across, w.lx) + clamp(along * this.truck.w.y * 0.006, -0.05, 0.05), az = push(along, w.lz);
+    w.lx = across;
+    w.lz = along;
+    w.vx += (60 * (ax - w.x) - 10 * w.vx) * step;
+    w.vz += (60 * (-az - w.z) - 10 * w.vz) * step;
+    w.x += w.vx * step;
+    w.z += w.vz * step;
+    _q2.setFromEuler(_e.set(w.z, 0, w.x));
     // Lying down across the mattress: three side by side, two more in the dips between them.
     this.roof.forEach((c, i) => {
       const top = i > 2, z = top ? -1.27 + (i - 3) * 0.84 : -0.85 + [0, -0.84, 0.84][i];
-      c.landed = Math.min(1, c.landed + dt * 2.6);
-      const k = c.landed, e = k * k * (3 - 2 * k), drop = Math.sin(Math.min(1, k) * Math.PI) * -0.07 * (1 - k * 0.5);
-      const j = this.time * 7 + i * 2, bump = Math.min(1, this.truck.speed / 20);
-      _v.set((i % 2 ? 0.1 : -0.1) + (top ? 0.05 : 0), PAD_TOP - this.cattle.belly + (top ? 0.6 : 0) + drop + 0.012 * bump * Math.sin(j * 1.7), z);
-      c.p.copy(c.from).lerp(_v, e).applyMatrix4(this.hero.root.matrixWorld);
-      _q1.setFromEuler(_e.set(0.015 * bump * Math.sin(j), (i % 2 ? 1 : -1) * Math.PI * 0.5 + (i - 2) * 0.05, 0.02 * bump * Math.sin(j * 0.8)));
+      c.landed = Math.min(1, c.landed + dt * 1.9);
+      const k = c.landed, e = k * k * (3 - 2 * k), dip = Math.sin(k * Math.PI);
+      // Caught on the edge or the bonnet, she scrambles up and over instead of through the truck.
+      const hop = dip * Math.max(0, PAD_TOP + 0.5 - c.from.y) * 0.8;
+      _v.set((i % 2 ? 0.1 : -0.1) + (top ? 0.05 : 0), top ? 0.6 : 0, 0).applyQuaternion(_q2);
+      _v.z += z;
+      _v.y += PAD_TOP - this.cattle.belly - dip * 0.05;
+      c.p.copy(c.from).lerp(_v, e);
+      c.p.y += hop;
+      c.p.applyMatrix4(this.hero.root.matrixWorld);
+      _q1.setFromEuler(_e.set(0, (i % 2 ? 1 : -1) * Math.PI * 0.5 + (i - 2) * 0.05, 0)).premultiply(_q2);
       c.q.copy(c.fromQ).slerp(_q1, e).premultiply(this.truck.q);
       this.cattle.pose(c, this.time);
     });
@@ -903,7 +958,7 @@ export class Game {
         this.voice.say('missit', 4, 4);
       }
     }
-    if (this.probeStock <= 0 && this.probeHits < 5 && this.probes.every((p) => p.done)) this.lose('Out of probes. Dana has questions about the budget.');
+    if (this.probeStock <= 0 && this.probeHits < 5 && this.probes.every((p) => p.done)) this.lose('You ran out of probes before five of them were hit.');
   }
 
   private finaleRules(dt: number, gap: number) {
@@ -1066,6 +1121,7 @@ export class Game {
     // Road ahead of the tailgate: bends first, then things to hit.
     const h = this.hud;
     h.turn = null;
+    h.cue = this.mission.kind === 'cows' ? this.cue : null;
     h.behind = 999;
     if (near && near.road.kind !== 'street') {
       const travel = -vl > 2 ? Math.sign(-(tr.forward(_v).x * near.tx + _v.z * near.tz)) || m.dir : 0;

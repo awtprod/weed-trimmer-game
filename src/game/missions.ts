@@ -48,7 +48,7 @@ export const MISSIONS: Mission[] = [
   },
   {
     ...base, id: 'cows', exit: '3', title: 'Cow-lateral damage', kind: 'cows', mood: 'green', road: 'cr140', s: 900, dir: 1, length: 0, shape: 'cone', life: { arc: ['bowl', 'stovepipe', 'multi', 'trunk', 'cone'], hold: 15, twins: 0.3 }, gap0: 220, gap: 125, max: 21, hail: 0.25, rain: 0.35, traffic: 1, oncoming: 0, parked: 0,
-    blurb: "Earl's herd is airborne. There is a mattress on the roof. Get under the shadow before the cow does.", goal: 'Catch 5 cows on the roof', silver: 13000, gold: 20000, intro: ['m3_earl', 'm3_weed'],
+    blurb: "Earl's herd is airborne. There is a mattress on the roof. Get under the shadow before the cow does.", goal: 'Catch 5 cows on the roof', silver: 18000, gold: 25000, intro: ['m3_earl', 'm3_weed'],
   },
   {
     ...base, id: 'trailer', exit: '4', title: 'Trailer trouble', kind: 'trailer', mood: 'supercell', road: 'stump', s: 120, dir: 1, length: 960, shape: 'rope', life: { arc: ['trunk', 'drill', 'aloft', 'rope'], hold: 19, twins: 0.35 }, gap0: 190, gap: 85, min: 2.5, max: 6.2, lunge: 0, traffic: 0, oncoming: 0, parked: 0,
