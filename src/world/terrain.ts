@@ -100,7 +100,8 @@ vec3 fieldCol(int t, vec2 p, float dir, float n, float n2, float fine, float dis
   if (t == 2) return mix(vec3(0.105, 0.145, 0.04), vec3(0.17, 0.20, 0.06), n) * (0.6 + 0.6 * fine) * (0.72 + 0.38 * smoothstep(0.2, 0.5, abs(fract(row / 1.6) - 0.5)) );
   if (t == 3) { float f = abs(fract(row / 1.1) - 0.5) * 2.0; return mix(vec3(0.15, 0.072, 0.042), vec3(0.27, 0.135, 0.078), mix(0.5, f, 0.35 + 0.65 * near)) * (0.65 + 0.55 * fine); }
   if (t == 4) return mix(vec3(0.33, 0.29, 0.12), vec3(0.42, 0.35, 0.165), n) * (0.7 + 0.5 * fine) * (0.86 + 0.2 * step(0.5, fract(row / 7.0)));
-  return mix(vec3(0.12, 0.165, 0.05), vec3(0.19, 0.205, 0.075), n) * (0.75 + 0.45 * fine);
+  // Mown once, then left: dead thatch showing through the green.
+  return mix(mix(vec3(0.12, 0.155, 0.05), vec3(0.19, 0.20, 0.075), n), vec3(0.31, 0.255, 0.13), 0.7 * smoothstep(0.42, 0.72, fine * 0.65 + n * 0.45)) * (0.72 + 0.5 * fine);
 }`)
         .replace('#include <map_fragment>', `
 float dist = length(vViewPosition);
@@ -108,11 +109,14 @@ vec2 p = vW.xz;
 float n = texture(uNoise3, vec3(p * 0.0061, 0.1)).r;
 float n2 = texture(uNoise3, vec3(p * 0.00093, 0.6)).r;
 float fine = texture(uNoise3, vec3(p * 0.13, 0.3)).r;
+float vfine = 0.5;
 if (dist < 60.0) {
-  float vfine = texture(uNoise3, vec3(p * 0.71, 0.8)).g;
+  vfine = texture(uNoise3, vec3(p * 0.71, 0.8)).g;
   fine = mix(fine, vfine, 0.4 * (1.0 - dist / 60.0));
 }
 vec2 wob = (vec2(n, texture(uNoise3, vec3(p * 0.031, 0.45)).r) - 0.5) * 11.0;
+// Fields meet in a ragged fringe, not along a line.
+wob += (vec2(vfine, texture(uNoise3, vec3(p * 0.37, 0.05)).r) - 0.5) * 4.6 * clamp(1.4 - dist / 160.0, 0.0, 1.0);
 vec4 ld = landAt(p + wob);
 int ty = int(ld.r * 255.0 + 0.5);
 vec3 col = fieldCol(ty, p, ld.a, n, n2, mix(0.5, fine, 0.35), dist);
@@ -137,7 +141,7 @@ col = mix(col, vec3(0.25, 0.215, 0.175) * gc, sh); pn = mix(pn, gn, sh);
 float scour = (1.0 - smoothstep(0.5, 1.25, length(p - uTPos.xz) / (uTR.x * 1.5 + 14.0) + (n - 0.5))) * uTR.w;
 col = mix(col, dirtC * 0.7, scour * 0.85); pn = mix(pn, dn, scour);
 float low = smoothstep(0.62, 0.3, n) ;
-col = mix(vec3(dot(col, vec3(0.3, 0.6, 0.1))), col, 0.86);
+col = mix(vec3(dot(col, vec3(0.3, 0.6, 0.1))), col, ty == 5 ? 0.7 : 0.84);
 float tuft = texture(uNoise3, vec3(p * 0.024, 0.52)).r, clump = texture(uNoise3, vec3(p * 0.09, 0.13)).r;
 col *= 0.62 + 0.42 * smoothstep(0.3, 0.68, tuft) + 0.36 * smoothstep(0.3, 0.7, clump) * (1.0 - 0.6 * sh);
 col = mix(col, col * vec3(1.22, 1.06, 0.78), smoothstep(0.45, 0.7, texture(uNoise3, vec3(p * 0.0031, 0.9)).r) * 0.7);
@@ -167,21 +171,45 @@ vec3 normal = normalize((viewMatrix * vec4(wn, 0.0)).xyz); vec3 nonPerturbedNorm
   }
 }
 
+/** Where the wheel tracks of a dirt road wander to, metres off its middle, and how the surface is worn: ruts, a loose crown and banks of gravel at the sides. */
+export const trackAt = (s: number) => 0.26 * Math.sin(s * 0.047) + 0.13 * Math.sin(s * 0.131 + 1.7);
+export function wornAt(x: number, s: number) {
+  const q = Math.abs(x - trackAt(s)), g = (v: number) => Math.exp(-v * v);
+  return -0.055 * g((q - 0.95) * 2.7) + 0.05 * g(q * 1.9) + 0.035 * g((q - 2.0) * 1.9) + 0.095 * g((Math.abs(x) - 3.25) * 2.1);
+}
+const GLSL_WORN = /* glsl */ `
+float sq(float v){ return v * v; }
+float trackAt(float s){ return 0.26 * sin(s * 0.047) + 0.13 * sin(s * 0.131 + 1.7); }
+vec2 h2r(vec2 p){ return fract(sin(vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)))) * 43758.5); }
+// Fine relief on top of the shaped ribbon, metres: washboard and tread prints in the tracks, potholes, pebbles heaped up between. bare is how packed the ground is here.
+float relief(vec2 q, float bad, out float bare, out float hole){
+  float x = q.x, s = q.y, t = abs(x - trackAt(s)), rut = exp(-sq((t - 0.95) * 2.7)); bare = rut;
+  float h = 0.013 * sin(s * 8.6 + 0.8 * sin(x * 1.7)) * rut * bad; // washboard, about 70 cm apart
+  // Tread blocks where tyres went last.
+  float in1 = smoothstep(0.17, 0.12, abs(t - 0.95 - 0.05 * sin(s * 0.21))), c = abs(fract(s * 5.2 + abs(t - 0.95) * 4.0) - 0.5); in1 *= 0.25 + 0.75 * smoothstep(-0.5, 0.5, sin(s * 0.037 + sign(x - trackAt(s)) * 0.8) + 0.6 * sin(s * 0.013)); h -= in1 * (0.006 + 0.010 * smoothstep(0.18, 0.3, c));
+  hole = 0.0; vec2 g = vec2(x * 0.42, s * 0.30), i = floor(g);
+  for (int a = -1; a <= 1; a++) for (int b = -1; b <= 1; b++){ vec2 o = i + vec2(a, b), r = h2r(o); if (r.x > 0.30 + 0.25 * bad) continue; vec2 d = (o + 0.25 + 0.5 * h2r(o + 7.0) - g) / vec2(0.42, 0.30); float R = 0.16 + 0.42 * r.y * r.y, e = length(d * vec2(1.0, 0.8)) / R; e *= 1.0 + 0.13 * sin(2.0 * atan(d.y, d.x + 1e-4) + r.x * 40.0) + 0.07 * sin(5.0 * atan(d.y, d.x + 1e-4) + r.y * 40.0); hole = max(hole, smoothstep(1.0, 0.5, e)); h += 0.016 * exp(-sq((e - 1.1) * 6.0)); }
+  return h - 0.06 * hole;
+}
+`;
+
 /** Road ribbons with painted lines, cracks, patches, tyre polish and puddles in the shader. */
 export function buildRoads(land: Land, surf: Surfaces) {
   const group = new THREE.Group();
   const mat = new THREE.MeshStandardMaterial({ roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
   mat.onBeforeCompile = (s) => {
     linkStorm(s);
+    s.uniforms.uSunDir = U.uSunDir;
     s.uniforms.uNoise3 = U.uNoise3;
     s.uniforms.uSurf = { value: surf.col };
     s.uniforms.uSurfN = { value: surf.nrm };
     s.vertexShader = s.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec4 aRoad; varying vec4 vRoad; varying vec3 vW;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRoad = aRoad; vW = position;');
+      .replace('#include <common>', '#include <common>\nattribute vec4 aRoad; attribute vec2 aTan; varying vec4 vRoad; varying vec3 vW; varying vec2 vTan;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRoad = aRoad; vW = position; vTan = aTan;');
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', `#include <common>\nprecision highp sampler3D; uniform sampler3D uNoise3; uniform float uWet; varying vec4 vRoad; varying vec3 vW; float gR; float gPud; vec2 gNx;
+      .replace('#include <common>', `#include <common>\nprecision highp sampler3D; uniform sampler3D uNoise3; uniform float uWet; varying vec4 vRoad; varying vec3 vW; varying vec2 vTan; float gR; float gPud; vec2 gNx; uniform vec3 uSunDir;
 ${GLSL_SURF}
+${GLSL_WORN}
 float crk(vec2 p, float w){ // edges of warped cells
   vec2 i = floor(p), f = fract(p); float a = 9.0, b = 9.0;
   for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++){ vec2 g = vec2(x, y); vec2 o = fract(sin(vec2(dot(i + g, vec2(127.1, 311.7)), dot(i + g, vec2(269.5, 183.3)))) * 43758.5); float d = length(g + o - f); if (d < a){ b = a; a = d; } else b = min(b, d); }
@@ -192,19 +220,42 @@ float x = vRoad.x, s = vRoad.y; int kind = int(floor(vRoad.z + 0.5)); float cr =
 float hw = kind == 0 ? 4.6 : 3.6;
 vec2 p = vW.xz;
 float m = texture(uNoise3, vec3(p * 0.16, 0.9)).r;
-float edge = smoothstep(hw + 0.55, hw - 0.12, abs(x) + (m - 0.5) * 0.8);
+float edge = smoothstep(hw + 0.55, hw - 0.12, abs(x) + (m - 0.5) * (kind == 1 ? 1.5 : 0.8) + (kind == 1 ? (texture(uNoise3, vec3(p * 0.7, 0.3)).r - 0.5) * 0.7 : 0.0));
 if (edge < 0.5) discard;
 float rdist = length(vViewPosition);
 float n = texture(uNoise3, vec3(p * 0.021, 0.2)).r, g = texture(uNoise3, vec3(p * 1.9, 0.6)).g;
 vec3 col; float L0 = kind == 1 ? ${Tex.Dirt}.0 : ${Tex.Asphalt}.0; float ts = kind == 1 ? 2.9 : 2.3;
 vec2 q2 = mat2(0.79, 0.61, -0.61, 0.79) * p / (ts * 1.41); float tw = smoothstep(0.4, 0.6, m);
 vec3 tc = mix(sCol(p / ts, L0), sCol(q2, L0), tw); vec4 tn = mix(sNrm(p / ts, L0), sNrm(q2, L0), tw); gNx = tn.xy * (kind == 1 ? 1.0 : 0.7);
+float low = 0.0;
 if (kind == 1) {
-  float rut = exp(-pow((abs(x) - 0.95) * 2.4, 2.0));
-  col = mix(vec3(0.33, 0.185, 0.115), vec3(0.42, 0.27, 0.18), m) * tc;
-  vec3 gv = sCol(p / 2.2, ${Tex.Gravel}.0); col = mix(col, vec3(0.27, 0.22, 0.18) * gv, (1.0 - rut) * smoothstep(0.35, 0.65, n) * 0.55);
-  col = mix(col, vec3(0.25, 0.135, 0.085), rut * 0.55);
-  col = mix(col, vec3(0.17, 0.18, 0.07) * (0.6 + g), aaL(x, 0.32) * smoothstep(0.45, 0.6, m) * 0.7);
+  float big = texture(uNoise3, vec3(p * 0.0083, 0.37)).r, mid = texture(uNoise3, vec3(p * 0.055, 0.66)).r, bad = smoothstep(0.42, 0.6, big + (mid - 0.5) * 0.4), bare, hole, b2, b3, t2 = abs(x - trackAt(s));
+  float crown = exp(-sq(t2 * 1.9)), bank = exp(-sq((abs(x) - 3.25) * 1.7));
+  // How loose it is: thick in the middle and at the sides, scattered elsewhere, swept clean by tyres.
+  float close = clamp(1.25 - rdist / 60.0, 0.0, 1.0), h0 = 0.0; bare = exp(-sq((t2 - 0.95) * 2.7)); hole = 0.0;
+  vec2 slope = vec2(0.0);
+  if (rdist < 90.0){
+    h0 = relief(vec2(x, s), bad, bare, hole); float e = 0.03 + rdist * 0.0012, f2, f3;
+    vec2 dh = vec2(relief(vec2(x + e, s), bad, b2, f2), relief(vec2(x, s + e), bad, b3, f3)) - h0; dh /= e; slope = dh;
+    vec2 tn2 = normalize(vTan), sd = vec2(-tn2.y, tn2.x); gNx += -(sd * dh.x + tn2 * dh.y) * 1.5 * close;
+  }
+  float grit = clamp(0.75 * crown + 1.05 * bank + 0.5 * exp(-sq((t2 - 2.0) * 1.5)) + (mid - 0.5) * 1.3 + (n - 0.5) * 0.8 - bare * 0.75, 0.0, 1.0);
+  // Red clay, darker where it stays damp, paler and smoother where it is packed.
+  vec3 clay = mix(vec3(0.27, 0.142, 0.085), vec3(0.40, 0.255, 0.165), clamp(big * 0.9 + mid * 0.5 - 0.2, 0.0, 1.0));
+  col = clay * mix(tc, vec3(dot(tc, vec3(0.33))), 0.3) * mix(1.0, 1.22, bare * smoothstep(0.3, 0.6, mid));
+  vec2 gp = p / 1.55, gq = mat2(0.6, 0.8, -0.8, 0.6) * p / 0.83; vec3 gv = sCol(gp, ${Tex.Gravel}.0); vec4 gn = sNrm(gp, ${Tex.Gravel}.0);
+  if (rdist < 45.0){ float k = 0.5 * smoothstep(45.0, 20.0, rdist); vec4 g2 = sNrm(gq, ${Tex.Gravel}.0); gv = mix(gv, sCol(gq, ${Tex.Gravel}.0), k); gn = mix(gn, g2, k); }
+  // Stones sit proud of the dirt, so they show first where they are tallest.
+  float st = smoothstep(0.0, 0.22, grit * 1.15 - (1.0 - gn.w) * 0.95); 
+  col = mix(col, mix(vec3(0.33, 0.27, 0.22), clay * 1.2, 0.35) * gv, st * 0.9); gNx = mix(gNx, gn.xy * 1.7 + gNx * 0.6, st);
+  // Hollows gather shade and fine dark silt; the lips of ruts and holes are dusty.
+  col *= 1.0 - 0.42 * hole - 0.16 * bare * (1.0 - smoothstep(0.35, 0.65, mid)) - 0.22 * exp(-sq((t2 - 0.62) * 7.0)) * close - 0.18 * exp(-sq((t2 - 1.3) * 7.0)) * close;
+  col *= 0.86 + 0.28 * smoothstep(0.35, 0.65, texture(uNoise3, vec3(p * 0.33, 0.12)).r);
+  // Even flat grey light has a side it comes from.
+  { vec2 tn3 = normalize(vTan); float sl = dot(-(vec2(-tn3.y, tn3.x) * slope.x + tn3 * slope.y), normalize(uSunDir.xz)); col *= clamp(1.0 + 1.7 * sl, 0.55, 1.5); }
+  // Straw and dead weeds caught on the crown and along the banks.
+  float weed = (crown * smoothstep(0.50, 0.66, mid + (g - 0.5) * 0.5) + 0.8 * smoothstep(3.0, 3.9, abs(x) + (m - 0.5) * 1.4)) * (0.5 + 0.5 * g); col = mix(col, mix(vec3(0.155, 0.15, 0.062), vec3(0.30, 0.245, 0.125), g) * (0.55 + 0.7 * tn.w), clamp(weed * 0.8, 0.0, 0.8));
+  low = 0.55 * bare + 1.1 * hole - 0.5 * crown - 0.5 * bank;
   gR = 0.97;
 } else {
   float worn = exp(-pow((abs(abs(x) - 2.1) - 0.85) * 2.2, 2.0));
@@ -235,7 +286,7 @@ if (kind == 1) {
   gR = 0.72 + 0.25 * tn.z;
 }
 float dip = uWet > 0.01 ? texture(uNoise3, vec3(p * 0.035, 0.75)).r : 0.5;
-gPud = uWet * smoothstep(0.50, 0.40, dip) * (kind == 1 ? 1.0 : 0.85);
+gPud = uWet * smoothstep(0.50, 0.40, dip - (kind == 1 ? low * 0.16 : 0.0)) * (kind == 1 ? 1.0 : 0.85);
 col *= 1.0 - uWet * 0.42 - gPud * 0.25;
 gR = mix(mix(gR, 0.42, uWet * 0.8), 0.045, gPud);
 diffuseColor.rgb = col;`)
@@ -248,22 +299,26 @@ diffuseColor.rgb = col;`)
   };
   const kindId = { highway: 0, dirt: 1, street: 2 } as const;
   const CHUNK = 60;
-  const across = [-1.14, -0.72, -0.3, 0, 0.3, 0.72, 1.14];
+  const plain = [-1.14, -0.72, -0.3, 0, 0.3, 0.72, 1.14];
+  // Dirt roads get enough strips across to carry their ruts and banks.
+  const rough = [-4.15, -3.7, -3.25, -2.8, -2.3, -1.75, -1.4, -1.15, -0.95, -0.75, -0.5, -0.25, 0, 0.25, 0.5, 0.75, 0.95, 1.15, 1.4, 1.75, 2.3, 2.8, 3.25, 3.7, 4.15];
   for (const road of land.roads.roads) {
-    const ss = road.samples;
+    const ss = road.samples, dirt = road.kind === 'dirt', across = dirt ? rough.map((v) => v / 3.6) : plain;
     for (let c = 0; c < ss.length - 1; c += CHUNK) {
       const end = Math.min(ss.length - 1, c + CHUNK);
-      const pos: number[] = [], nor: number[] = [], att: number[] = [], idx: number[] = [];
+      const pos: number[] = [], nor: number[] = [], att: number[] = [], tan: number[] = [], idx: number[] = [];
       for (let i = c; i <= end; i++) {
         const q: RoadSample = ss[i];
         const prev = ss[Math.max(0, i - 1)];
         const next = ss[Math.min(ss.length - 1, i + 1)];
         const slope = (next.y - prev.y) / Math.max(1, next.s - prev.s);
         for (const a of across) {
-          const off = a * road.half;
-          pos.push(q.x - q.tz * off, q.y + 0.1 + road.order * 0.004 * (road.kind === 'street' ? 0 : 1) - Math.abs(a) ** 2 * 0.05, q.z + q.tx * off);
+          const wob = dirt && Math.abs(a) < 0.6 ? trackAt(q.s) : 0, off = a * road.half + wob, fade = dirt ? 1 - q.cross : 0;
+          const up = fade * wornAt(off, q.s), tilt = fade * (wornAt(off + 0.1, q.s) - wornAt(off - 0.1, q.s)) * 5;
+          pos.push(q.x - q.tz * off, q.y + 0.1 + up + road.order * 0.004 * (road.kind === 'street' ? 0 : 1) - Math.abs(a) ** 2 * 0.05, q.z + q.tx * off);
           const nl = Math.hypot(slope, 1);
-          nor.push((-q.tx * slope) / nl - q.tz * a * 0.03, 1 / nl, (-q.tz * slope) / nl + q.tx * a * 0.03);
+          nor.push((-q.tx * slope) / nl - q.tz * (a * 0.03 - tilt), 1 / nl, (-q.tz * slope) / nl + q.tx * (a * 0.03 - tilt));
+          tan.push(q.tx, q.tz);
           att.push(off, q.s, kindId[road.kind], q.cross);
         }
         if (i < end) {
@@ -275,6 +330,7 @@ diffuseColor.rgb = col;`)
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
       g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+      g.setAttribute('aTan', new THREE.Float32BufferAttribute(tan, 2));
       g.setAttribute('aRoad', new THREE.Float32BufferAttribute(att, 4));
       g.setIndex(idx);
       const m = new THREE.Mesh(g, mat);

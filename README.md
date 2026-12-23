@@ -30,6 +30,8 @@ Needs WebGL 2. If it runs slowly it lowers its own resolution; Settings has four
 | `tools/art/` | Scripts that build every file in `public/models/` and `public/tex/` |
 | `tools/shoot.sh`, `tools/round.sh` | Stills and gameplay frames, tiled into one sheet for judging the art |
 | `tools/cost.mjs` | What each part of a frame costs |
+| `tools/view.mjs` | Points a free camera at the storm, a road or flying debris, several views on one sheet |
+| `tools/pieces.mjs` | One of every broken shape, close up |
 | `src/ui/credits.ts` | Model authors and licences. Must stay reachable by players (CC BY 4.0) |
 | `tools/voice/` | The script (`lines.json`) and the generator for the voice files |
 

@@ -9,6 +9,8 @@ import { BUILDINGS, Panel, panelsOf } from './panels';
 import { Builder, Collider, Part, PartField, partMaterial, Structure } from './parts';
 import { HALF, Road } from './roads';
 import { BILLBOARDS, SHOPS, Sign, Signs } from './signs';
+import { Orbit } from './orbit';
+import { Verge } from './verge';
 import { buildRiver, buildRoads, TerrainMesh } from './terrain';
 import { bakeSurfaces, Tex } from './textures';
 
@@ -38,6 +40,8 @@ export class World {
   private field: PartField;
   private terrain: TerrainMesh;
   private grass: Grass;
+  private verge: Verge;
+  private orbit: Orbit;
   private near = new SpatialHash<Structure>(64);
   private treeHash = new SpatialHash<Tree>(48);
   private buildings = new SpatialHash<Structure>(24);
@@ -73,8 +77,10 @@ export class World {
     this.buildWires();
     this.terrain = new TerrainMesh(this.land, surf);
     this.grass = new Grass(this.land, grassDensity);
+    this.verge = new Verge(this.land, Math.min(1.4, grassDensity));
+    this.orbit = new Orbit(surf, detail);
     this.debris = new Debris(this.land, mat, this.forest.farGeo, this.forest.mats);
-    this.scene.add(this.terrain.group, buildRoads(this.land, surf), buildRiver(this.land), this.field.group, this.forest.group, this.signs.mesh, this.grass.group, this.debris.group, this.wires);
+    this.scene.add(this.terrain.group, buildRoads(this.land, surf), buildRiver(this.land), this.field.group, this.forest.group, this.signs.mesh, this.grass.group, this.verge.group, this.orbit.group, this.debris.group, this.wires);
   }
 
   get partCount() {
@@ -761,6 +767,8 @@ void main(){ vec4 a = viewMatrix * vec4(aA, 1.0), b = viewMatrix * vec4(aB, 1.0)
     this.debris.update(dt);
     this.terrain.update(cam);
     this.grass.update(cam, dir, frustum);
+    this.verge.update(cam);
+    this.orbit.update();
     this.field.cull(cam, viewDist);
     this.forest.update(cam, viewDist);
   }

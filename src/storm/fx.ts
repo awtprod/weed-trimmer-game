@@ -127,9 +127,12 @@ void main(){
   vA = sOn * smoothstep(30.0, 20.0, dp) * smoothstep(0.5, 1.5, -mv.z) * (0.55 + leaf);
   if (vA < 0.02) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   gl_Position = projectionMatrix * mv;
-}`, `void main(){ if (vA < 0.02 || vZ < sceneZ()) discard; vec3 c = vA > 0.9 ? vec3(0.13, 0.15, 0.05) : vec3(0.42, 0.33, 0.16); gl_FragColor = vec4(c * (0.06 + uCloudLight * 2.4), min(vA, 1.0) * 0.9); }`, { uVel: this.uVel });
+}`, `void main(){ if (vA < 0.02 || vZ < sceneZ()) discard; vec3 c = vec3(0.42, 0.33, 0.16); if (vA > 0.9){
+  // A leaf: pointed at both ends, a pale rib down the middle, one half in shade.
+  float w = (1.0 - vQ.x * vQ.x) * (0.75 + 0.25 * vQ.x), y = abs(vQ.y); if (y > w) discard; c = mix(vec3(0.10, 0.125, 0.045), vec3(0.24, 0.15, 0.06), fract(vA * 37.0)) * (vQ.y > 0.0 ? 1.0 : 0.68) * (0.85 + 0.3 * sin(vQ.x * 22.0 + y * 9.0)); c = mix(c, vec3(0.3, 0.3, 0.15), 1.0 - smoothstep(0.04, 0.12, y));
+ } gl_FragColor = vec4(c * (0.06 + uCloudLight * 2.4), min(vA, 1.0) * 0.9); }`, { uVel: this.uVel });
 
-    // Boards and sheet metal circling the core, entirely on the GPU.
+    // The small stuff: thousands of scraps too far off or too little to have a shape. The big things are real objects, see world/orbit.ts.
     this.orbit = mk(quads(Math.round(1500 * density), 4), `
 varying vec4 vS; varying float vZ; varying vec2 vQ; varying float vA;
 void main(){
@@ -144,7 +147,9 @@ void main(){
   if (vA < 0.05) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   float a = uTime * (5.0 + aRnd.w * 9.0) + aRnd.x * 60.0;
   vec3 ax = normalize(vec3(cos(a), sin(a * 0.8), sin(a * 0.6))); vec3 ay = normalize(cross(ax, vec3(0.2, 0.9, 0.4)));
-  float s = max(mix(0.2, 1.5, aRnd.w * aRnd.w * aRnd.w * aRnd.w), d * 0.0007);
+  float s = max(mix(0.06, 0.34, aRnd.w * aRnd.w * aRnd.w), d * mix(0.00035, 0.0008, aRnd.x));
+  // Out of sight behind the funnel.
+  { vec2 v = p.xz - cameraPosition.xz, f = c - cameraPosition.xz; float k = dot(f, v) / max(dot(v, v), 1.0); if (k < 1.0 && k > 0.0) vA *= smoothstep(0.7, 1.0, length(f - v * k) / funnelRadius(h)); }
   vec3 q = p + ax * position.x * s + ay * position.y * s * (0.25 + aRnd.z * 0.6);
   vec4 mv = viewMatrix * vec4(q, 1.0); vZ = mv.z; vQ = vec2(aRnd.z, abs(ax.y)); vS = vec4(position.xy, aRnd.xw);
   gl_Position = projectionMatrix * mv;
@@ -177,7 +182,7 @@ void main(){
   float r = length(vQ); if (vA < 0.01 || r > 1.0 || vZ < sceneZ()) discard;
   vec2 q = vQ * vec2(2.6, 1.5) + vS.xy; float n = vn2(q + vec2(vS.w, -vS.w * 2.0)) * 0.55 + vn2(q * 2.7 - vS.w * 1.6) * 0.3 + vn2(q * 6.1 + vS.w) * 0.15;
   float a = smoothstep(0.34, 1.0, n + 0.5 - r * 0.95); if (a < 0.01) discard;
-  vec3 c = mix(uCloudDark * 0.75, uCloudLight * 0.46, clamp(n * 1.2 + vQ.y * 0.3 - 0.2, 0.0, 1.0)); c = mix(c, uHorizon * 0.45, 1.0 - exp(-vD * 0.00022));
+  vec3 c = mix(uCloudDark * 0.75, uCloudLight * 0.32, clamp(n * 1.2 + vQ.y * 0.3 - 0.2, 0.0, 1.0)); c = mix(c, uHorizon * 0.45, 1.0 - exp(-vD * 0.00022));
   gl_FragColor = vec4(c + vec3(0.5, 0.55, 0.8) * (uFlash + uGlow.w * 0.5) * 0.14, a * vA * 0.8); }`, { uCell: U.uCell });
     // Dust streaming in over the ground toward the foot of the funnel.
     this.inflow = mk(quads(Math.round(130 * Math.min(1, density)), 7), `
@@ -357,6 +362,9 @@ void main(){ if (vZ < sceneZ()) discard; float d = length(vec2(vP.x, vP.y - clam
         U.uFlash.value = 0;
         this.bolt.visible = false;
       }
+    } else if (U.uFlash.value > 0) {
+      // Flashes from snapping power lines fade by themselves.
+      U.uFlash.value = U.uFlash.value < 0.01 ? 0 : U.uFlash.value * Math.exp(-9 * dt);
     }
     const tw = U.uTPos.value;
     let high = 0;

@@ -34,7 +34,7 @@ export class Grass {
   constructor(land: Land, density: number) {
     this.land = land;
     if (density <= 0) return;
-    this.layer(land, Math.round(46000 * density), 74, 6, 1, 5);
+    this.layer(land, Math.round(46000 * density), 74, density < 0.5 ? 6 : 8, 1, 5);
     this.layer(land, Math.round(44000 * density), 200, 5, 1.9, 5);
   }
 
@@ -44,13 +44,13 @@ export class Grass {
     const segs = wide > 1 ? 1 : 2;
     for (let b = 0; b < blades; b++) {
       const a = r.range(0, 6.28);
-      const ox = r.range(-0.17, 0.17) * wide;
-      const oz = r.range(-0.17, 0.17) * wide;
+      const ox = r.range(-0.2, 0.2) * wide;
+      const oz = r.range(-0.2, 0.2) * wide;
       const h = r.range(0.7, 1);
-      const lean = r.range(0.05, 0.3);
+      const lean = r.range(0.05, wide > 1 ? 0.3 : 0.5);
       const base = pos.length / 3;
       const ca = Math.cos(a), sa = Math.sin(a);
-      const wScale = wide > 1 ? 0.024 * wide : 0.021 * wide;
+      const wScale = wide > 1 ? 0.022 * wide : blades < 7 ? 0.02 : 0.0145;
       for (let k = 0; k < segs; k++) {
         const t = k / segs;
         const w = (1 - t * t * 0.92) * wScale;

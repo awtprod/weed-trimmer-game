@@ -39,14 +39,14 @@ export function partMaterial(tex: Surfaces) {
     s.uniforms.uNightLights = NIGHT;
     s.vertexShader = s.vertexShader
       .replace('#include <common>', `#include <common>
-attribute vec2 iSurf; flat varying float vLayer; flat varying float vEmis; varying vec2 vSuv; flat varying vec3 vPane; varying vec3 vWp; varying float vUpN; uniform float uScaleL[16];`)
+attribute vec2 iSurf; attribute vec3 aFace; flat varying float vLayer; flat varying float vEmis; varying vec2 vSuv; flat varying vec3 vPane; varying vec3 vWp; varying float vUpN; uniform float uScaleL[16];`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
 vec3 psc = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
-vec3 pm = position * psc; vec3 an = abs(normal);
+vec3 pm = position * psc; vec3 fn = dot(aFace, aFace) > 0.5 ? aFace : normal, an = abs(fn);
 vLayer = iSurf.x; vEmis = iSurf.y; vWp = (instanceMatrix * vec4(position, 1.0)).xyz; vUpN = normalize(mat3(instanceMatrix) * (normal / (psc * psc))).y;
 vPane = vec3(an.z > 0.5 ? psc.x : psc.z, psc.y, fract(sin(dot(instanceMatrix[3].xyz, vec3(12.9, 4.1, 78.2))) * 43758.5));
 int li = int(iSurf.x + 0.5);
-if (li >= 12) vSuv = an.z > 0.5 ? position.xy * vec2(sign(normal.z), 1.0) + 0.5 : an.x > 0.5 ? vec2(-position.z * sign(normal.x), position.y) + 0.5 : vec2(0.02);
+if (li >= 12) vSuv = an.z > 0.5 ? position.xy * vec2(sign(fn.z), 1.0) + 0.5 : an.x > 0.5 ? vec2(-position.z * sign(fn.x), position.y) + 0.5 : vec2(0.02);
 else { vec2 q = an.y > 0.72 ? pm.xz : an.x > an.z ? pm.zy : pm.xy; vSuv = q / uScaleL[li] + fract(vec2(instanceMatrix[3].x, instanceMatrix[3].z) * 0.37); }`);
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>

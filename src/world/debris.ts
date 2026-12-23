@@ -2,13 +2,16 @@ import * as THREE from 'three';
 import { clamp } from '../core/math';
 import { U } from '../storm/shared';
 import { Land } from './land';
-import { GEO, Part, Prim, PRIMS } from './parts';
+import { BROKEN, Broken } from './broken';
+import { GEO, Part, Prim } from './parts';
 import type { Tree } from './flora';
 
 const _v = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 const _m = new THREE.Matrix4();
 const _w = new THREE.Vector3();
+const _t = new THREE.Quaternion();
+const _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3();
 
 /**
  * Full 3-D storm wind at a point, from published measurements: see docs/physics.md for each number and its source.
@@ -52,13 +55,18 @@ export interface Piece {
   hitCar: number;
 }
 
-const CAP: Record<Prim, number> = { box: 1700, cyl: 320, prism: 90, ball: 60, cone: 60 };
+/** What a loose piece is drawn as. A box that comes off a building is never still a box: it is a snapped board, a bent sheet, a slab of wall or rubble. */
+type Form = Broken | 'prism';
+const FORMS: Record<Form, { n: number; kinds: number }> = { board: { n: 340, kinds: 3 }, sheet: { n: 240, kinds: 3 }, slab: { n: 200, kinds: 2 }, chunk: { n: 170, kinds: 2 }, pole: { n: 160, kinds: 2 }, prism: { n: 90, kinds: 1 }, ball: { n: 60, kinds: 1 }, cone: { n: 60, kinds: 1 } };
+interface Pool { mesh: THREE.InstancedMesh; list: Piece[]; next: number; used: number; surf: THREE.InstancedBufferAttribute }
+const AX = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)];
 
 /** Pieces that have come loose. Integrated on the CPU, drawn instanced, recycled oldest first. */
 export class Debris {
   readonly group = new THREE.Group();
   readonly pieces: Piece[] = [];
-  private pools = {} as Record<Prim, { mesh: THREE.InstancedMesh; list: Piece[]; next: number; used: number; surf: THREE.InstancedBufferAttribute }>;
+  private pools = {} as Record<Form, Pool[]>;
+  private turnOf = 0;
   private trees: { mesh: THREE.InstancedMesh; list: Piece[]; next: number; used: number }[] = [];
   private activeCount = 0;
 
@@ -71,9 +79,9 @@ export class Debris {
       r: 1, drag: 1, mass: 1, age: 0, rest: 0, hitCar: 0,
     });
     const zero = new THREE.Matrix4().makeScale(0, 0, 0);
-    for (const prim of PRIMS) {
-      const n = CAP[prim];
-      const geo = GEO[prim].clone();
+    for (const form of Object.keys(FORMS) as Form[]) for (let kind = 0; kind < FORMS[form].kinds; kind++) {
+      const { n } = FORMS[form], prim: Prim = form === 'pole' ? 'cyl' : form in GEO ? (form as Prim) : 'box';
+      const geo = form in BROKEN ? BROKEN[form as Broken](kind + 1) : GEO[prim].clone();
       const surf = new THREE.InstancedBufferAttribute(new Float32Array(n * 2), 2);
       geo.setAttribute('iSurf', surf);
       const mesh = new THREE.InstancedMesh(geo, mat, n);
@@ -90,7 +98,7 @@ export class Debris {
         mesh.setColorAt(i, new THREE.Color(1, 1, 1));
       }
       this.pieces.push(...list);
-      this.pools[prim] = { mesh, list, next: 0, used: 0, surf };
+      (this.pools[form] ??= []).push({ mesh, list, next: 0, used: 0, surf });
       this.group.add(mesh);
     }
     treeGeo.forEach((g, k) => {
@@ -110,7 +118,18 @@ export class Debris {
   }
 
   spawn(p: Part, vel: THREE.Vector3, spin = 4) {
-    const pool = this.pools[p.prim];
+    const size = [p.size.x, p.size.y, p.size.z], by = [0, 1, 2].sort((a, b) => size[b] - size[a]);
+    let form: Form = p.prim === 'cyl' ? 'pole' : (p.prim as Form);
+    _t.identity();
+    if (p.prim === 'box') {
+      const [l, m, t] = by.map((i) => size[i]);
+      form = m > t * 3.2 ? (t < 0.09 && m > 0.35 ? 'sheet' : l > m * 3.4 ? 'board' : 'slab') : l > m * 2.6 ? 'board' : 'chunk';
+      // Turned so the grain runs the long way and the thickness is where the shape expects it. Windows and doors stay upright.
+      if (p.tex >= 12 && by[2] !== 1) by[0] = 2 - by[2], by[1] = 1;
+      _m.makeBasis(_x.copy(AX[by[0]]), _y.copy(AX[by[1]]), _z.crossVectors(AX[by[0]], AX[by[1]]));
+      _t.setFromRotationMatrix(_m);
+    } else by.splice(0, 3, 0, 1, 2);
+    const kinds = this.pools[form], pool = kinds[this.turnOf++ % kinds.length];
     const d = pool.list[pool.next];
     pool.next = (pool.next + 1) % pool.list.length;
     if (!d.on) this.activeCount++;
@@ -118,8 +137,8 @@ export class Debris {
     d.on = true;
     d.age = d.rest = d.hitCar = 0;
     d.p.copy(p.pos);
-    d.q.copy(p.quat);
-    d.s.copy(p.size);
+    d.q.copy(p.quat).multiply(_t);
+    d.s.set(size[by[0]], size[by[1]], size[by[2]]);
     d.v.copy(vel);
     d.w.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(spin * 2);
     const dims = [p.size.x, p.size.y, p.size.z].sort((a, b) => a - b);
@@ -156,8 +175,7 @@ export class Debris {
   clear() {
     this.activeCount = 0;
     for (const d of this.pieces) d.on = false;
-    for (const k of PRIMS) {
-      const pool = this.pools[k];
+    for (const pool of Object.values(this.pools).flat()) {
       pool.next = pool.used = 0;
       pool.mesh.count = 0;
       pool.mesh.visible = false;
@@ -266,10 +284,7 @@ export class Debris {
         mesh.instanceMatrix.needsUpdate = true;
       }
     };
-    for (const k of PRIMS) {
-      const pool = this.pools[k];
-      write(pool.mesh, pool.list, pool.used, true);
-    }
+    for (const pool of Object.values(this.pools).flat()) write(pool.mesh, pool.list, pool.used, true);
     for (const t of this.trees) write(t.mesh, t.list, t.used, false);
   }
 }

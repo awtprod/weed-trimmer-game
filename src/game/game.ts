@@ -257,7 +257,8 @@ export class Game {
       if (d > 520) return;
       if (e.kind === 'pole') {
         this.wx.burst('blue', 34, e.x, e.y + 8, e.z, 7, 5);
-        U.uFlash.value = Math.max(U.uFlash.value, 0.35);
+        // A snapped line lights what is near it, not the whole storm.
+        U.uFlash.value = Math.max(U.uFlash.value, 0.3 * clamp(1 - d / 220, 0, 1));
         this.snd.zap();
         if (e.by === 'storm') this.voice.say('flash', 3, 14);
       } else if (['house', 'barn', 'shop', 'gas', 'church', 'trailer', 'elevator', 'tower', 'silo'].includes(e.kind)) {

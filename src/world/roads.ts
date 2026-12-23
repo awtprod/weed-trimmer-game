@@ -225,6 +225,11 @@ export class RoadNet {
     }
   }
 
+  /** Every road sample within `reach` metres. */
+  around(x: number, z: number, reach: number, f: (s: RoadSample) => void) {
+    this.hash.query(x, z, reach, (s) => (s.x - x) ** 2 + (s.z - z) ** 2 < reach * reach && f(s));
+  }
+
   /** Closest road within `reach` metres. */
   nearest(x: number, z: number, reach = 24, only?: Road): RoadHit | null {
     let best: RoadSample | null = null;
