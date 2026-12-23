@@ -51,7 +51,7 @@ export const MISSIONS: Mission[] = [
     blurb: "Earl's herd is airborne. There is a mattress on the roof. Get under the shadow before the cow does.", goal: 'Catch 5 cows on the roof', silver: 18000, gold: 25000, intro: ['m3_earl', 'm3_weed'],
   },
   {
-    ...base, id: 'trailer', exit: '4', title: 'Trailer trouble', kind: 'trailer', mood: 'supercell', road: 'stump', s: 120, dir: 1, length: 1700, shape: 'rope', life: { arc: ['trunk', 'drill', 'aloft', 'rope'], hold: 19, twins: 0.35 }, gap0: 190, gap: 90, min: 4, max: 11.5, lunge: 24, traffic: 0, oncoming: 0, parked: 0,
+    ...base, id: 'trailer', exit: '4', title: 'Trailer trouble', kind: 'trailer', mood: 'supercell', road: 'stump', s: 120, dir: 1, length: 1700, shape: 'rope', life: { arc: ['trunk', 'drill', 'aloft', 'rope'], hold: 19, twins: 0.35 }, gap0: 190, gap: 90, min: 4, max: 17.5, lunge: 24, traffic: 0, oncoming: 0, parked: 0,
     blurb: "Back Dana's radar trailer down a dirt road and keep it in one piece. Lift off for the bends. The storm will not.", goal: 'Deliver the radar in one piece', silver: 11000, gold: 15000, intro: ['m4_dana', 'm4_weed'],
   },
   {

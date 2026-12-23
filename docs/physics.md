@@ -59,7 +59,7 @@ What the game uses, what was measured in the real world, and where the two diffe
 - **Being picked up.** The core lifts the truck whenever it reaches you. A 4.6 tonne truck would often stay down in a weaker one.
 - **Boost** takes the engine past its limit.
 - **Everybody lives.** People dive clear and cows walk it off.
-- **The radar trailer.** Nobody backs a trailer up at 40 mph. Its tyres slip more with speed than real ones, so it swings slowly enough to steer, and a folded trailer straightens by itself because the gearbox cannot pull forward. These numbers were chosen for play, not measured.
+- **The radar trailer.** Nobody backs a trailer up at 60 mph. Its tyres slip more with speed than real ones, so it swings slowly enough to steer, and a folded trailer straightens by itself because the gearbox cannot pull forward. These numbers were chosen for play, not measured. When the tornado takes the truck, the trailer and then its dish fly as loose boxes in the same wind field, with 75% of their weight carried like the truck's; when the hitch and the dish let go is set by a timer, not by a breaking strength.
 
 ## Sources
 

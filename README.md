@@ -52,13 +52,15 @@ These drive the real game in Chrome with a GPU. Start the dev server first.
     URL=http://… node tools/careless.mjs        # corrupt save, key mashing, resize, pause, fail, retry
     node tools/perf.mjs high,medium             # real-time frame rate
     node tools/human.mjs backup 60 full,off ok  # late, clumsy key presses: share of time on the road per steering help
-    node tools/speed.mjs                        # speed and storm distance for each pedal
+    node tools/topspeed.mjs                     # speed and storm distance for each pedal
     node tools/mirror.mjs out.png               # flicker in the mirror over a long drive
     node tools/sky.mjs sky backup:300:low       # stills of the storm at a set distance
     node tools/film.mjs storm backup 8          # films the storm and measures how much it moves; --every 6 for a time lapse of its life
     node tools/road.mjs road backup cone,multi  # each tornado shape from the driver's view
     node tools/cows.mjs                         # cows on the roof from four sides
     node tools/cowride.mjs                      # how far roof cows slide at an uneven frame rate, the catch ring, and every loss message
+    node tools/topspeed.mjs                     # top speed in every mission, holding S and nothing else
+    node tools/loft.mjs                         # the tornado taking the truck and the radar trailer, in pictures
     node tools/tow.mjs full,some,off            # radar trailer: straight line, speed, folding, and whether clumsy drivers get it there
     node tools/spin.mjs                         # which way the tornado and the cloud above it turn; they must match
     node tools/talk.mjs 4 backup                # how soon anything Weed says repeats, over several runs

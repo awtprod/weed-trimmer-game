@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clamp } from '../core/math';
+import { windAt } from '../world/debris';
 import type { World } from '../world/world';
 import { Mesher } from './mesher';
 import type { Truck } from './physics';
@@ -10,6 +11,69 @@ const LEN = 5.2;
 const TAIL = 1.36;
 /** Seconds between turning the wheel and the truck swinging. */
 const LAG = 0.17;
+
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _n = new THREE.Vector3(), _w = new THREE.Vector3(), _q = new THREE.Quaternion();
+
+/** Something the tornado has picked up: a box that tumbles in the wind and bounces off its corners. */
+class Loose {
+  readonly v = new THREE.Vector3();
+  readonly w = new THREE.Vector3();
+  /** `mid` is the middle of the object in its own frame, `drag` the pull of the wind for its weight. */
+  constructor(readonly o: THREE.Object3D, private mid: THREE.Vector3, private half: THREE.Vector3, private drag: number, private world: World) {}
+
+  /** Middle of the object in the world. */
+  at(out: THREE.Vector3) {
+    return out.copy(this.mid).applyQuaternion(this.o.quaternion).add(this.o.position);
+  }
+  /** Changes the speed of the point `arm` from the middle by about `dv` along the unit vector `n`. */
+  private kick(arm: THREE.Vector3, n: THREE.Vector3, dv: number) {
+    const turn = _w.crossVectors(arm, n), k2 = this.half.lengthSq() / 3, j = dv / (1 + turn.lengthSq() / k2);
+    this.v.addScaledVector(n, j);
+    this.w.addScaledVector(turn, j / k2);
+  }
+  /** Drags the point `local` to where the truck is holding it. Returns how hard it had to pull. */
+  hold(local: THREE.Vector3, to: THREE.Vector3, tv: THREE.Vector3, dt: number) {
+    const arm = local.clone().sub(this.mid).applyQuaternion(this.o.quaternion), at = this.at(_a).add(arm);
+    const pull = to.clone().sub(at), off = pull.length();
+    pull.multiplyScalar(Math.min(12, 0.3 / dt)).add(tv).sub(this.v).sub(_b.crossVectors(this.w, arm));
+    const f = pull.length();
+    if (f > 1e-4) this.kick(arm, _n.copy(pull).divideScalar(f), f);
+    return off;
+  }
+  step(dt: number) {
+    const o = this.o, mid = this.at(new THREE.Vector3());
+    windAt(mid.x, mid.y, mid.z, _w);
+    const rel = _w.sub(this.v);
+    // The same rule that carries the truck: wind squared, and most of the weight already taken by the air under it.
+    this.v.addScaledVector(rel, Math.min(0.5, this.drag * rel.length() * dt));
+    this.v.y -= 9.81 * 0.25 * dt;
+    this.w.multiplyScalar(Math.exp(-0.25 * dt));
+    const spin = this.w.length();
+    if (spin > 7) this.w.multiplyScalar(7 / spin);
+    mid.addScaledVector(this.v, dt);
+    if (spin > 1e-4) o.quaternion.premultiply(_q.setFromAxisAngle(_a.copy(this.w).normalize(), Math.min(spin, 7) * dt)).normalize();
+    o.position.copy(mid).sub(_a.copy(this.mid).applyQuaternion(o.quaternion));
+    const reach = this.half.length();
+    if (mid.y - this.world.land.ground(mid.x, mid.z) > reach) return 0;
+    let deep = 0, hard = 0;
+    for (let i = 0; i < 8; i++) {
+      const arm = new THREE.Vector3(i & 1 ? this.half.x : -this.half.x, i & 2 ? this.half.y : -this.half.y, i & 4 ? this.half.z : -this.half.z).applyQuaternion(o.quaternion);
+      const d = this.world.land.ground(mid.x + arm.x, mid.z + arm.z) - mid.y - arm.y;
+      if (d <= 0) continue;
+      deep = Math.max(deep, d);
+      const pv = _b.crossVectors(this.w, arm).add(this.v);
+      const down = -pv.y, sx = pv.x, sz = pv.z, slide = Math.hypot(sx, sz);
+      if (down <= 0) continue;
+      hard = Math.max(hard, down);
+      this.kick(arm, _n.set(0, 1, 0), down * 1.25);
+      if (slide > 0.1) this.kick(arm, _n.set(-sx / slide, 0, -sz / slide), Math.min(slide, down * 0.6));
+    }
+    o.position.y += deep;
+    return hard;
+  }
+}
+
+const BALL = new THREE.Vector3(0, 0.66, LEN);
 
 /** Dana's mobile radar on a single axle. When you back up, it goes first and it does not want to. */
 export class Trailer {
@@ -25,6 +89,14 @@ export class Trailer {
   onHit: (speed: number) => void = () => {};
   private cool = 0;
   private th = 0;
+  /** Set while the tornado has it. The hitch holds for a moment, then it goes its own way, and the dish goes after that. */
+  private fly: Loose | null = null;
+  private torn: Loose | null = null;
+  private air = 0;
+  /** Seconds in the air before the hitch lets go, and before the dish does. */
+  private snaps = [1, 1.7];
+  /** It broke something: the hitch, the dish, or it hit the ground this hard. */
+  onBreak: (what: 'hitch' | 'dish' | 'ground', speed: number, at: THREE.Vector3) => void = () => {};
 
   constructor(private world: World) {
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.5, metalness: 0.3 });
@@ -63,7 +135,21 @@ export class Trailer {
     this.group.visible = false;
   }
 
+  /** Still fixed to the truck. */
+  get hitched() {
+    return this.on && (!this.fly || this.air < this.snaps[0]);
+  }
+  /** Puts it back together on the ground. */
+  private mend() {
+    this.fly = this.torn = null;
+    this.air = 0;
+    this.group.add(this.dish);
+    this.dish.position.set(0, 2.4, -0.7);
+    this.dish.quaternion.identity();
+  }
+
   attach(t: Truck) {
+    this.mend();
     const h = t.heading;
     this.on = true;
     this.group.visible = true;
@@ -75,12 +161,14 @@ export class Trailer {
     this.place(t, 0);
   }
   detach() {
+    this.mend();
     this.on = false;
     this.group.visible = false;
   }
 
   step(dt: number, t: Truck) {
     if (!this.on) return;
+    if (t.lofted) return this.soar(dt, t);
     this.cool -= dt;
     const h = t.heading;
     const hx = t.p.x - Math.sin(h) * HITCH;
@@ -155,6 +243,46 @@ export class Trailer {
       });
     }
     this.place(t, dt);
+  }
+
+  /** In the tornado. */
+  private soar(dt: number, t: Truck) {
+    this.cool -= dt;
+    this.jack = 0;
+    if (!this.fly) {
+      this.group.quaternion.normalize();
+      this.fly = new Loose(this.group, new THREE.Vector3(0, 1.25, 0.2), new THREE.Vector3(1.1, 1.15, 2.7), 0.0085, this.world);
+      this.fly.v.copy(t.v).multiplyScalar(0.8);
+      // The wind gets under the back first, so it stands up on the hitch.
+      this.fly.v.y += 4;
+      this.fly.w.set(-Math.cos(this.th), 0, Math.sin(this.th)).multiplyScalar(-1.1).y = Math.random() - 0.5;
+      this.snaps = [0.75 + Math.random() * 0.3, 1.35 + Math.random() * 0.4];
+    }
+    const was = this.air;
+    this.air += dt;
+    if (this.air < this.snaps[0]) {
+      const at = _a.set(0, -0.35, -HITCH).applyQuaternion(t.q);
+      this.fly.hold(BALL, at.clone().add(t.p), new THREE.Vector3().crossVectors(t.w, at).add(t.v), dt);
+    } else if (was < this.snaps[0]) this.onBreak('hitch', this.fly.v.length(), this.group.position);
+    this.thud(this.fly.step(dt), this.group.position);
+    this.group.updateMatrixWorld(true);
+    if (this.air > this.snaps[1] && !this.torn && this.group.parent) {
+      const spin = this.fly.w;
+      this.group.parent.attach(this.dish);
+      this.torn = new Loose(this.dish, new THREE.Vector3(0, 0.6, 0), new THREE.Vector3(1.15, 0.6, 1.15), 0.02, this.world);
+      this.torn.v.copy(this.fly.v).add(_a.crossVectors(spin, _b.copy(this.dish.position).sub(this.group.position))).addScaledVector(_a.set(0, 1, 0).applyQuaternion(this.group.quaternion), 5);
+      this.torn.w.copy(spin).multiplyScalar(1.5);
+      this.onBreak('dish', this.torn.v.length(), this.dish.position);
+    }
+    if (this.torn) {
+      this.thud(this.torn.step(dt), this.dish.position);
+      this.dish.updateMatrixWorld(true);
+    }
+  }
+  private thud(speed: number, at: THREE.Vector3) {
+    if (speed < 5 || this.cool > 0) return;
+    this.cool = 0.4;
+    this.onBreak('ground', speed, at);
   }
 
   /** How long the trailer acts at this speed. */

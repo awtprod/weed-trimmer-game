@@ -165,6 +165,13 @@ export class Game {
       if (this.trailer.jack > 0.7) this.voice.say('trailer_01', 4, 6);
       if (this.trailer.health <= 0) this.lose("Dana's radar took too much damage.");
     };
+    this.trailer.onBreak = (what, speed, at) => {
+      const far = at.distanceTo(this.cam.position);
+      if (what === 'hitch') this.snd.clunk();
+      this.snd.crash(clamp((what === 'ground' ? speed / 14 : 0.9) * (1 - far / 160), 0, 1), what === 'ground' ? 'ground' : 'car');
+      if (what === 'ground') this.wx.burst('dust', 18, at.x, this.world.land.ground(at.x, at.z) + 0.4, at.z, 6, 4, 0, 0, 2.2);
+      else this.wx.burst('spark', 40, at.x, at.y + 1, at.z, 8, 5, this.truck.v.x * 0.5, this.truck.v.z * 0.5);
+    };
     this.cattle.onMoo = (c, loud) => {
       const d = c.p.distanceTo(this.truck.p);
       if (d < 260) this.snd.moo(loud, 1 - d / 300);
@@ -298,7 +305,7 @@ export class Game {
       const over = this.road.closed ? 0 : ts < 0 ? ts : Math.max(0, ts - this.road.length);
       Object.assign(this.tornado.seen, { x: this.truck.p.x, z: this.truck.p.z });
       this.tornado.place(q.x + q.tx * over, q.z + q.tz * over, m.shape, 1);
-      this.tornado.follow({ road: this.road, dir: m.dir, gap: m.gap, min: m.min, max: m.max, lunge: m.lunge, sway: m.kind === 'probes' ? 34 : m.kind === 'trailer' ? 9 : 18 }, ts);
+      this.tornado.follow({ road: this.road, dir: m.dir, gap: m.gap, min: m.min, max: m.kind === 'trailer' && this.save.help === 'off' ? 11.5 : m.max, lunge: m.lunge, sway: m.kind === 'probes' ? 34 : m.kind === 'trailer' ? 9 : 18 }, ts);
       this.tornado.live(m.life, 9);
     }
     this.wx.rainAmount = m.rain;
@@ -307,7 +314,6 @@ export class Game {
     this.hero.pad.visible = m.kind === 'cows';
     if (m.kind === 'trailer') {
       this.trailer.attach(this.truck);
-      this.truck.spec.reverse *= 0.62;
     } else this.trailer.detach();
     if (m.length > 0) {
       const e = this.world.land.roads.at(this.road, this.endS());
@@ -1309,7 +1315,9 @@ export class Game {
       const push = Math.abs(want) > 0.05;
       // A trailer is slow to answer, so the wheel moves the spot it is heading for and it never gets sent off the edge.
       if (push) this.hold = tow ? lat + side * 2 : lat;
-      this.hold = clamp(this.hold, -half + 1.35, half - 1.35);
+      // At speed the trailer runs wide in bends, so it keeps further from the edge.
+      const room = half - 1.35 - (tow ? sat((v - 14) / 12) * 0.9 : 0);
+      this.hold = clamp(this.hold, -room, room);
       let aim: number;
       if (push && !tow) {
         const out = sat((lat * Math.sign(side) - (half - 2.1)) / 1.6);
@@ -1326,7 +1334,7 @@ export class Game {
       let most = 99;
       for (let d = 0; d < 100; d += 10) {
         const c = Math.abs(this.world.land.roads.curvature(n.road, n.s + run * d));
-        most = Math.min(most, Math.sqrt(((tow ? 0.32 : 0.42) * tr.grip * 9.81) / Math.max(c, 1e-4) + 2 * 2.2 * d));
+        most = Math.min(most, Math.sqrt(((tow ? 0.33 : 0.42) * tr.grip * 9.81) / Math.max(c, 1e-4) + 2 * 2.2 * d));
       }
       // Lifting off is not always enough on a wet road, so it touches the brakes too.
       this.slow = sat((Math.abs(tr.long) - most - 0.8) / 5) * 0.55 * k;
@@ -1443,11 +1451,12 @@ export class Game {
     cam.up.set(0, 1, 0);
 
     if (this.phase === 'caught' || (this.phase === 'lost' && tr.lofted)) {
-      const a = this.camYaw + Math.PI + this.endT * 0.25;
-      this.camPos.lerp(_v.set(tr.p.x + Math.sin(a) * 17, tr.p.y * 0.45 + 5, tr.p.z + Math.cos(a) * 17), 1 - Math.exp(-2.2 * dt));
+      // With the radar on the back there are two things to watch, so stand further off and to the side, and look between them.
+      const two = this.trailer.on, a = this.camYaw + Math.PI + this.endT * 0.25 + (two ? 0.75 : 0), far = two ? 23 + Math.min(34, Math.max(0, tr.p.distanceTo(this.trailer.pos) - 8) * 1.5) : 17;
+      this.camPos.lerp(_v.set(tr.p.x + Math.sin(a) * far, tr.p.y * 0.45 + 5, tr.p.z + Math.cos(a) * far), 1 - Math.exp(-(two ? 3 : 2.2) * dt));
       this.camPos.y = Math.max(this.camPos.y, this.world.land.ground(this.camPos.x, this.camPos.z) + 1.2);
       cam.position.copy(this.camPos);
-      cam.lookAt(tr.p);
+      cam.lookAt(two ? _v.copy(tr.p).lerp(this.trailer.pos, 0.48 * sat(this.endT / 0.8) * sat((70 - tr.p.distanceTo(this.trailer.pos)) / 30)) : tr.p);
       fov = 58;
     } else if (this.phase === 'won' || this.phase === 'lost') {
       const a = h + 0.7 + this.endT * 0.24;
