@@ -37,6 +37,7 @@ export class Weather {
   private orbit: THREE.Mesh;
   private scud: THREE.Mesh;
   private inflow: THREE.Mesh;
+  private pm: THREE.Mesh;
   private uRainAmt = { value: 0 };
   private uHailAmt = { value: 0 };
   private uVel = { value: new THREE.Vector3() };
@@ -71,29 +72,36 @@ export class Weather {
     this.rain = mk(quads(Math.round(7000 * density), 1), `
 uniform float uRainAmt; uniform vec3 uVel; varying float vZ; varying vec2 vQ; varying float vA;
 void main(){
+  if (aRnd.w * 0.999 > uRainAmt) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   vec3 S = vec3(34.0, 22.0, 34.0); float sp = 7.6 + aRnd.w * 1.6; // drops of 3 to 6 mm
   vec2 w = stormWind(cameraPosition.xz); w *= min(1.0, 34.0 / (length(w) + 0.01));
   vec3 fall = vec3(w.x, -sp, w.y);
   vec3 p = aRnd.xyz * S + fall * uTime;
   p = cameraPosition + mod(p - cameraPosition + S * 0.5, S) - S * 0.5;
+  float dp = length(p - cameraPosition);
+  if (dp > 17.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   vec3 rel = fall - uVel; vec3 dir = normalize(rel);
   vec3 toC = normalize(cameraPosition - p); vec3 side = normalize(cross(dir, toC));
   float len = 0.02 * length(rel);
-  vec3 q = p + side * position.x * 0.0042 * clamp(length(p - cameraPosition) / 6.0, 0.3, 1.0) + dir * position.y * len * 0.5;
+  vec3 q = p + side * position.x * 0.0042 * clamp(dp / 6.0, 0.3, 1.0) + dir * position.y * len * 0.5;
   vec4 mv = viewMatrix * vec4(q, 1.0); vZ = mv.z; vQ = position.xy;
-  vA = step(aRnd.w * 0.999, uRainAmt) * smoothstep(17.0, 9.0, length(p - cameraPosition)) * smoothstep(0.6, 2.0, -mv.z);
+  vA = smoothstep(17.0, 9.0, dp) * smoothstep(0.6, 2.0, -mv.z);
+  if (vA < 0.01) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   gl_Position = projectionMatrix * mv;
 }`, `void main(){ if (vA < 0.01 || vZ < sceneZ()) discard; float a = (1.0 - abs(vQ.x)) * (1.0 - vQ.y * vQ.y); gl_FragColor = vec4(uCloudLight * 1.2 + uHorizon * 0.5 + uFlash * 0.4, a * vA * 0.24); }`, { uRainAmt: this.uRainAmt, uVel: this.uVel });
 
     this.hail = mk(quads(Math.round(1100 * density), 2), `
 uniform float uHailAmt; varying float vZ; varying vec2 vQ; varying float vA;
 void main(){
+  if (aRnd.w * 0.999 > uHailAmt) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   vec3 S = vec3(46.0, 26.0, 46.0); float cm = 3.0 + 4.0 * aRnd.w * aRnd.w; vec3 fall = vec3(uWind.x * 1.2, -8.39 * pow(cm, 0.67), uWind.y * 1.2);
   vec3 p = cameraPosition + mod(aRnd.xyz * S + fall * uTime - cameraPosition + S * 0.5, S) - S * 0.5;
+  float dp = length(p - cameraPosition);
+  if (dp > 23.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   vec4 mv = viewMatrix * vec4(p, 1.0); float r = cm * 0.006;
   vec4 mv2 = viewMatrix * vec4(p + fall * 0.012, 1.0);
   mv.xy += position.xy * r; mv.xy += (mv2.xy - mv.xy) * (position.y * 0.5 + 0.5) * 0.35; vZ = mv.z; vQ = position.xy;
-  vA = step(aRnd.w * 0.999, uHailAmt) * smoothstep(23.0, 16.0, length(p - cameraPosition));
+  vA = smoothstep(23.0, 16.0, dp);
   gl_Position = projectionMatrix * mv;
 }`, `void main(){ float r = length(vQ); if (vA < 0.01 || r > 1.0 || vZ < sceneZ()) discard; float n = sqrt(1.0 - r * r); gl_FragColor = vec4((uCloudLight * 1.6 + uHorizon * 0.7) * (0.45 + 0.75 * n * (0.6 + 0.4 * vQ.y)) + uFlash * 0.3, vA * 0.95); }`, { uHailAmt: this.uHailAmt });
 
@@ -101,17 +109,23 @@ void main(){
     this.straw = mk(quads(Math.round(1300 * density), 3), `
 uniform vec3 uVel; varying float vZ; varying vec2 vQ; varying float vA;
 void main(){
+  vec2 w = stormWind(cameraPosition.xz); float sp = length(w);
+  float sOn = smoothstep(9.0, 30.0, sp) * step(aRnd.w, smoothstep(6.0, 40.0, sp));
+  if (sOn < 0.02) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   vec3 S = vec3(60.0, 7.0, 60.0);
-  vec2 w = stormWind(cameraPosition.xz); float sp = length(w); w *= min(1.0, 45.0 / (sp + 0.01));
+  w *= min(1.0, 45.0 / (sp + 0.01));
   vec3 drift = vec3(w.x, 0.0, w.y) * (0.55 + 0.6 * aRnd.w);
   vec3 p = aRnd.xyz * S + drift * uTime; p.y += sin(uTime * (3.0 + aRnd.w * 5.0) + aRnd.x * 40.0) * 0.6;
   p = cameraPosition + mod(p - cameraPosition + S * 0.5, S) - S * 0.5;
+  float dp = length(p - cameraPosition);
+  if (dp > 30.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   float a = uTime * (8.0 + aRnd.y * 14.0) + aRnd.z * 50.0;
   vec3 ax = normalize(vec3(cos(a), sin(a * 0.7), sin(a))); vec3 ay = normalize(cross(ax, vec3(0.3, 1.0, 0.2)));
   float leaf = step(0.7, aRnd.x);
   vec3 q = p + ax * position.x * mix(0.09, 0.05, leaf) + ay * position.y * mix(0.007, 0.035, leaf);
   vec4 mv = viewMatrix * vec4(q, 1.0); vZ = mv.z; vQ = position.xy;
-  vA = smoothstep(9.0, 30.0, sp) * smoothstep(30.0, 20.0, length(p - cameraPosition)) * smoothstep(0.5, 1.5, -mv.z) * step(aRnd.w, smoothstep(6.0, 40.0, sp)) * (0.55 + leaf);
+  vA = sOn * smoothstep(30.0, 20.0, dp) * smoothstep(0.5, 1.5, -mv.z) * (0.55 + leaf);
+  if (vA < 0.02) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   gl_Position = projectionMatrix * mv;
 }`, `void main(){ if (vA < 0.02 || vZ < sceneZ()) discard; vec3 c = vA > 0.9 ? vec3(0.13, 0.15, 0.05) : vec3(0.42, 0.33, 0.16); gl_FragColor = vec4(c * (0.06 + uCloudLight * 2.4), min(vA, 1.0) * 0.9); }`, { uVel: this.uVel });
 
@@ -125,13 +139,14 @@ void main(){
   float ang = aRnd.y * 6.283 + uTime * (62.0 / (R + 16.0)) + aRnd.z * 30.0;
   vec2 c = funnelCenter(h);
   vec3 p = vec3(c.x + cos(ang) * R, uTPos.y + h + 1.0, c.y - sin(ang) * R);
+  float d = length(p - cameraPosition);
+  vA = uTR.w * smoothstep(0.0, 0.06, life) * smoothstep(1.0, 0.75, life) * smoothstep(1500.0, 700.0, d);
+  if (vA < 0.05) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   float a = uTime * (5.0 + aRnd.w * 9.0) + aRnd.x * 60.0;
   vec3 ax = normalize(vec3(cos(a), sin(a * 0.8), sin(a * 0.6))); vec3 ay = normalize(cross(ax, vec3(0.2, 0.9, 0.4)));
-  float s = mix(0.2, 1.5, aRnd.w * aRnd.w * aRnd.w * aRnd.w);
-  float d = length(p - cameraPosition); s = max(s, d * 0.0007);
+  float s = max(mix(0.2, 1.5, aRnd.w * aRnd.w * aRnd.w * aRnd.w), d * 0.0007);
   vec3 q = p + ax * position.x * s + ay * position.y * s * (0.25 + aRnd.z * 0.6);
   vec4 mv = viewMatrix * vec4(q, 1.0); vZ = mv.z; vQ = vec2(aRnd.z, abs(ax.y)); vS = vec4(position.xy, aRnd.xw);
-  vA = uTR.w * smoothstep(0.0, 0.06, life) * smoothstep(1.0, 0.75, life) * smoothstep(1500.0, 700.0, d);
   gl_Position = projectionMatrix * mv;
 }`, `varying vec4 vS; void main(){ if (vA < 0.05 || vZ < sceneZ()) discard; vec2 e = vS.xy; float k = vS.z * 40.0; if (abs(e.x) > 0.8 + 0.2 * sin(e.y * 5.0 + k) || abs(e.y) > 0.72 + 0.28 * sin(e.x * 4.0 + k * 1.7) || e.x + e.y * sin(k) > 1.05 + 0.4 * sin(k * 3.1)) discard; vec3 c = mix(vec3(0.03, 0.027, 0.024), uDust * 0.24, vQ.x); c *= 0.25 + min(uCloudLight * 2.6, vec3(0.9)); c += uCloudLight * 0.16 * vQ.y * step(0.8, vQ.x); gl_FragColor = vec4(c + uFlash * 0.06, vA); }`, {});
 
@@ -150,11 +165,13 @@ void main(){
   float ang = aRnd.w * 6.283 + floor(aRnd.x + uTime * (0.045 + 0.03 * aRnd.y)) * 2.4 + life * (1.4 + 1.5 * aRnd.y) + k * k * 1.1;
   float y = mix(uTR.z * (0.62 + 0.3 * aRnd.w), uCell.y + 25.0, k * k);
   vec3 p = vec3(c.x + cos(ang) * R, uTPos.y + y, c.y - sin(ang) * R);
-  float d = length(p - cameraPosition), s = mix(20.0, 56.0, aRnd.z) * (0.6 + 0.9 * sin(life * 3.1416));
+  float d = length(p - cameraPosition);
   vec2 f = normalize(c - cameraPosition.xz), o = p.xz - c;
   float behind = smoothstep(-0.1, 0.35, dot(o, f) / R) * smoothstep(1.25, 0.85, abs(o.x * f.y - o.y * f.x) / uCell.x);
-  vec4 mv = viewMatrix * vec4(p, 1.0); { float t = (aRnd.y - 0.5) * 0.9; mv.xy += mat2(cos(t), sin(t), -sin(t), cos(t)) * (position.xy * s * vec2(2.0, 0.72)); } vZ = mv.z; vQ = position.xy; vS = vec4(aRnd.xzw * 40.0, uTime * 0.16); vD = d;
   vA = uTR.w * smoothstep(0.0, 0.22, life) * smoothstep(1.0, 0.72, life) * (1.0 - behind) * smoothstep(90.0, 240.0, d) * smoothstep(30.0, 130.0, length(cameraPosition.xz - uTPos.xz) - uTR.x);
+  if (vA < 0.01) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  float s = mix(20.0, 56.0, aRnd.z) * (0.6 + 0.9 * sin(life * 3.1416));
+  vec4 mv = viewMatrix * vec4(p, 1.0); { float t = (aRnd.y - 0.5) * 0.9; mv.xy += mat2(cos(t), sin(t), -sin(t), cos(t)) * (position.xy * s * vec2(2.0, 0.72)); } vZ = mv.z; vQ = position.xy; vS = vec4(aRnd.xzw * 40.0, uTime * 0.16); vD = d;
   gl_Position = projectionMatrix * mv;
 }`, `${soft}void main(){
   float r = length(vQ); if (vA < 0.01 || r > 1.0 || vZ < sceneZ()) discard;
@@ -170,13 +187,15 @@ void main(){
   float R0 = uTShape.z * (1.8 + 2.4 * aRnd.z) + 60.0, R1 = uTR.x + uTShape.z * 0.45, R = mix(R0, R1, k);
   float ang = aRnd.w * 6.283 + floor(aRnd.x + uTime * (0.16 + 0.12 * aRnd.y)) * 2.4 + log(R0 / R) * 1.5;
   vec2 u = vec2(cos(ang), -sin(ang)); vec3 p = vec3(uTPos.x + u.x * R, uTPos.y + 1.0 + 2.5 * aRnd.y + life * life * 4.0, uTPos.z + u.y * R);
-  vec3 dir = normalize(vec3(-u.x + u.y * 1.5, 0.12, -u.y - u.x * 1.5));
-  vec4 mv = viewMatrix * vec4(p, 1.0); vec2 sd = (viewMatrix * vec4(dir, 0.0)).xy; float sl = length(sd); sd = sl > 0.05 ? sd / sl : vec2(1.0, 0.0);
-  float s = mix(3.0, 8.0, aRnd.y) * (0.6 + life);
-  mv.xy += sd * position.x * s * (1.0 + 3.2 * sl) + vec2(-sd.y, sd.x) * position.y * s * 0.62; vZ = mv.z; vQ = position.xy; vD = length(p - cameraPosition); vS = vec4(aRnd.xzw * 40.0, uTime * 1.6);
+  vD = length(p - cameraPosition);
   // Nothing right in front of the funnel, where it would only veil it.
   vec2 f = normalize(uTPos.xz - cameraPosition.xz), o = p.xz - uTPos.xz; float front = smoothstep(0.0, -20.0, dot(o, f)) * smoothstep(1.6, 0.7, abs(o.x * f.y - o.y * f.x) / (uTR.x + 25.0));
   vA = uTR.w * smoothstep(0.0, 0.2, life) * smoothstep(1.0, 0.7, life) * smoothstep(12.0, 45.0, vD) * smoothstep(1400.0, 800.0, vD) * (1.0 - 0.75 * front);
+  if (vA < 0.01) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  vec3 dir = normalize(vec3(-u.x + u.y * 1.5, 0.12, -u.y - u.x * 1.5));
+  vec4 mv = viewMatrix * vec4(p, 1.0); vec2 sd = (viewMatrix * vec4(dir, 0.0)).xy; float sl = length(sd); sd = sl > 0.05 ? sd / sl : vec2(1.0, 0.0);
+  float s = mix(3.0, 8.0, aRnd.y) * (0.6 + life);
+  mv.xy += sd * position.x * s * (1.0 + 3.2 * sl) + vec2(-sd.y, sd.x) * position.y * s * 0.62; vZ = mv.z; vQ = position.xy; vS = vec4(aRnd.xzw * 40.0, uTime * 1.6);
   gl_Position = projectionMatrix * mv;
 }`, `${soft}void main(){
   float r = length(vQ), z = sceneZ(); if (vA < 0.01 || r > 1.0 || vZ < z) discard;
@@ -191,9 +210,11 @@ void main(){
     this.pGeo.setAttribute('aP', this.pPos);
     this.pGeo.setAttribute('aC', this.pCol);
     this.pGeo.setAttribute('aV', this.pVel);
-    const pm = mk(this.pGeo, `
+    this.pGeo.instanceCount = 0;
+    this.pm = mk(this.pGeo, `
 attribute vec4 aP; attribute vec4 aC; attribute vec3 aV; varying float vZ; varying vec2 vQ; varying float vA; varying vec4 vC; varying float vR; varying float vAdd;
 void main(){
+  if (aP.w <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   vec4 mv = viewMatrix * vec4(aP.xyz, 1.0); float a = aRnd.x * 6.28 + uTime * (aRnd.y - 0.5) * 1.5; vAdd = step(1.5, aC.a);
   vec2 q = position.xy;
   if (vAdd > 0.5){ vec2 d = normalize((viewMatrix * vec4(aV, 0.0)).xy + 1e-4); q = d * position.y * (1.0 + length(aV) * 0.12) + vec2(-d.y, d.x) * position.x * 0.35; }
@@ -208,7 +229,8 @@ void main(){
   float n = vn(vQ * 2.2 + vR * 37.0) * 0.65 + vn(vQ * 5.3 + vR * 17.0) * 0.35;
   float a = smoothstep(1.0, 0.25, r + (n - 0.5) * 0.9) * vC.a * clamp((vZ - z) * 0.9, 0.0, 1.0) * smoothstep(0.4, 1.8, -vZ);
   vec3 l = vC.rgb * (uCloudLight * 0.85 + uHorizon * 0.34) * (0.45 + 0.75 * n + 0.3 * vQ.y) + uFlash * 0.12 * vC.rgb; gl_FragColor = vec4(l, a); }`, {});
-    pm.renderOrder = 2;
+    this.pm.renderOrder = 2;
+    this.pm.visible = false;
 
     this.bolt = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.ShaderMaterial({
       uniforms: { ...FX, uK: { value: 0 } }, transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide,
@@ -337,6 +359,7 @@ void main(){ if (vZ < sceneZ()) discard; float d = length(vec2(vP.x, vP.y - clam
       }
     }
     const tw = U.uTPos.value;
+    let high = 0;
     for (let i = 0; i < MAXP; i++) {
       const p = this.parts[i];
       if (p.life >= p.max) {
@@ -360,7 +383,18 @@ void main(){ if (vZ < sceneZ()) discard; float d = length(vec2(vP.x, vP.y - clam
       const a = p.a * (p.add ? 1 - f : Math.min(1, f * 9) * (1 - f) ** 1.3);
       this.pCol.setXYZW(i, p.r, p.gr, p.b, p.add ? 2 + a : a);
       this.pVel.setXYZ(i, p.vx, p.vy, p.vz);
+      if (f < 1) high = i + 1;
     }
-    this.pPos.needsUpdate = this.pCol.needsUpdate = this.pVel.needsUpdate = true;
+    this.pGeo.instanceCount = high;
+    this.pm.visible = high > 0;
+    if (high > 0) {
+      this.pPos.clearUpdateRanges();
+      this.pPos.addUpdateRange(0, high * 4);
+      this.pCol.clearUpdateRanges();
+      this.pCol.addUpdateRange(0, high * 4);
+      this.pVel.clearUpdateRanges();
+      this.pVel.addUpdateRange(0, high * 3);
+      this.pPos.needsUpdate = this.pCol.needsUpdate = this.pVel.needsUpdate = true;
+    }
   }
 }

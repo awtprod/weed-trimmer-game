@@ -106,19 +106,22 @@ diffuseColor.rgb *= 1.0 - (glass ? 0.0 : 0.3 * uWet);`)
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = uMetalL[li];')
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
 vec3 inside = vec3(0.0);
-{ vec3 q0 = dFdx(-vViewPosition), q1 = dFdy(-vViewPosition); vec2 st0 = dFdx(vSuv), st1 = dFdy(vSuv);
-  vec3 q1p = cross(q1, normal), q0p = cross(normal, q0);
-  vec3 T = q1p * st0.x + q0p * st1.x, B = q1p * st0.y + q0p * st1.y; float dt = max(dot(T, T), dot(B, B));
-  if (dt > 0.0) {
-    if (glass) {
-      vec3 v = normalize(-vViewPosition), t1 = normalize(T), b1 = normalize(B); bool shop = li == 14;
-      inside = room((vSuv - 0.5) * vPane.xy, vec3(dot(v, t1), dot(v, b1), -dot(v, normal)), vPane.z, shop);
-      // Blinds or curtains on some house windows.
-      if (!shop) { float k = fract(vPane.z * 7.0); float down = k < 0.45 ? 0.25 + 1.2 * k : 0.12; vec2 w = vSuv;
-        if (w.y > 1.0 - down) { float sl = fract(w.y * vPane.y * 18.0); inside = vec3(0.30, 0.29, 0.26) * (0.55 + 0.45 * sl); roomLit = inside * 1.6; }
-        else if (k > 0.6 && abs(w.x - 0.5) > 0.3) { inside = mix(vec3(0.30, 0.27, 0.22), vec3(0.2, 0.26, 0.3), step(0.8, k)) * (0.65 + 0.35 * sin(w.x * 90.0)); roomLit = inside * 1.5; } }
-    } else { float s1 = inversesqrt(dt) * clamp(1.15 - length(vViewPosition) / 140.0, 0.0, 1.0) * (li == 13 || li == 15 ? 0.8 : 1.0);
-      normal = normalize(T * (sn.x * s1) + B * (sn.y * s1) + normal * sqrt(max(0.0, 1.0 - min(1.0, dot(sn.xy, sn.xy))))); }
+{ float pdist = length(vViewPosition);
+  if (glass || pdist < 165.0) {
+    vec3 q0 = dFdx(-vViewPosition), q1 = dFdy(-vViewPosition); vec2 st0 = dFdx(vSuv), st1 = dFdy(vSuv);
+    vec3 q1p = cross(q1, normal), q0p = cross(normal, q0);
+    vec3 T = q1p * st0.x + q0p * st1.x, B = q1p * st0.y + q0p * st1.y; float dt = max(dot(T, T), dot(B, B));
+    if (dt > 0.0) {
+      if (glass) {
+        vec3 v = normalize(-vViewPosition), t1 = normalize(T), b1 = normalize(B); bool shop = li == 14;
+        inside = room((vSuv - 0.5) * vPane.xy, vec3(dot(v, t1), dot(v, b1), -dot(v, normal)), vPane.z, shop);
+        // Blinds or curtains on some house windows.
+        if (!shop) { float k = fract(vPane.z * 7.0); float down = k < 0.45 ? 0.25 + 1.2 * k : 0.12; vec2 w = vSuv;
+          if (w.y > 1.0 - down) { float sl = fract(w.y * vPane.y * 18.0); inside = vec3(0.30, 0.29, 0.26) * (0.55 + 0.45 * sl); roomLit = inside * 1.6; }
+          else if (k > 0.6 && abs(w.x - 0.5) > 0.3) { inside = mix(vec3(0.30, 0.27, 0.22), vec3(0.2, 0.26, 0.3), step(0.8, k)) * (0.65 + 0.35 * sin(w.x * 90.0)); roomLit = inside * 1.5; } }
+      } else { float s1 = inversesqrt(dt) * clamp(1.15 - pdist / 140.0, 0.0, 1.0) * (li == 13 || li == 15 ? 0.8 : 1.0);
+        normal = normalize(T * (sn.x * s1) + B * (sn.y * s1) + normal * sqrt(max(0.0, 1.0 - min(1.0, dot(sn.xy, sn.xy))))); }
+    }
   } }`)
       .replace('#include <emissivemap_fragment>', `if (glass) { vec3 rv = reflect(-normalize(vViewPosition), normal); float up = (vec4(rv, 0.0) * viewMatrix).y; float fz = 0.09 + 0.91 * pow(1.0 - clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0), 4.0);
   float sw = texture(uNoise3, vec3((vec4(rv, 0.0) * viewMatrix).xz * 0.55, 0.4)).r; vec3 sky = up > 0.0 ? mix(uHorizon, mix(uCloudDark, uCloudLight, smoothstep(0.35, 0.65, sw)), smoothstep(0.02, 0.3, up)) : uHorizon * 0.18; totalEmissiveRadiance += sky * fz * 0.9; inside *= 1.0 - fz; }
@@ -205,8 +208,9 @@ export class PartField {
   cull(cam: THREE.Vector3, max: number) {
     for (const o of this.group.children as THREE.InstancedMesh[]) {
       const b = o.boundingSphere!;
-      o.visible = Math.hypot(b.center.x - cam.x, b.center.z - cam.z) - b.radius < max;
-      o.castShadow = Math.hypot(b.center.x - cam.x, b.center.z - cam.z) - b.radius < 150;
+      const d = Math.hypot(b.center.x - cam.x, b.center.z - cam.z) - b.radius;
+      o.visible = d < max;
+      o.castShadow = d < 150;
     }
   }
 }

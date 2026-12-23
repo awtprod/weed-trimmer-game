@@ -13,9 +13,9 @@ export class Land {
   readonly h = new Float32Array(GRID * GRID);
   /** Metres to the nearest road edge, capped at 60. */
   private readonly roadDist = new Float32Array(GRID * GRID);
-  private readonly packed = new Float32Array(GRID * GRID * 2);
+  private readonly packed = new Uint16Array(GRID * GRID * 4);
   readonly roads: RoadNet;
-  /** R height, G distance to the nearest road edge. */
+  /** R height, G distance to the nearest road edge, B/A terrain slopes (-dh/dx, -dh/dz). */
   readonly heightTex: THREE.DataTexture;
   /** R field type, G gravel/road mask, B wetness, A row direction. */
   readonly landTex: THREE.DataTexture;
@@ -25,8 +25,8 @@ export class Land {
     this.roads = new RoadNet(Land.raw);
     this.buildHeights();
     this.pack();
-    this.heightTex = new THREE.DataTexture(this.packed, GRID, GRID, THREE.RGFormat, THREE.FloatType);
-    this.heightTex.minFilter = this.heightTex.magFilter = THREE.NearestFilter;
+    this.heightTex = new THREE.DataTexture(this.packed, GRID, GRID, THREE.RGBAFormat, THREE.HalfFloatType);
+    this.heightTex.minFilter = this.heightTex.magFilter = THREE.LinearFilter;
     this.heightTex.needsUpdate = true;
     this.buildLand();
     this.landTex = new THREE.DataTexture(this.landData, MAP, MAP, THREE.RGBAFormat, THREE.UnsignedByteType);
@@ -91,9 +91,27 @@ export class Land {
   }
 
   private pack() {
-    for (let k = 0; k < this.h.length; k++) {
-      this.packed[k * 2] = this.h[k];
-      this.packed[k * 2 + 1] = this.roadDist[k];
+    const toHalf = THREE.DataUtils.toHalfFloat;
+    const inv2C = 1 / (2 * CELL);
+    const h = this.h;
+    const rd = this.roadDist;
+    const out = this.packed;
+    for (let j = 0; j < GRID; j++) {
+      const jm = j > 0 ? j - 1 : 0;
+      const jp = j < GRID - 1 ? j + 1 : GRID - 1;
+      const row = j * GRID;
+      const rowM = jm * GRID;
+      const rowP = jp * GRID;
+      for (let i = 0; i < GRID; i++) {
+        const im = i > 0 ? i - 1 : 0;
+        const ip = i < GRID - 1 ? i + 1 : GRID - 1;
+        const k = row + i;
+        const o = k * 4;
+        out[o] = toHalf(h[k]);
+        out[o + 1] = toHalf(rd[k]);
+        out[o + 2] = toHalf((h[row + im] - h[row + ip]) * inv2C);
+        out[o + 3] = toHalf((h[rowM + i] - h[rowP + i]) * inv2C);
+      }
     }
   }
 

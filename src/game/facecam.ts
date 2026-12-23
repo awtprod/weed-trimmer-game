@@ -25,13 +25,14 @@ export class FaceCam {
     o.add(new THREE.Mesh(new THREE.SphereGeometry(40, 16, 10), this.sky));
     // The same cabin the truck has, so the seats, pillars and windows behind him are the real ones.
     const seat = new THREE.Vector3(-0.46, 0.29, 0.2);
+    this.weed.setDetail('face');
     this.weed.root.position.copy(seat);
     this.weed.root.scale.setScalar(0.9);
     o.add(this.weed.root);
     const gear = part('hero', 'cabin')!;
     const shell = part('hero', 'hull')!;
-    const std = (m: THREE.MeshStandardMaterial, color: string) => new THREE.MeshStandardMaterial({ map: m.map, roughnessMap: m.roughnessMap, roughness: 1, color });
-    o.add(new THREE.Mesh(gear.geo, std(gear.mat, '#ffffff')), new THREE.Mesh(shell.geo, std(shell.mat, '#8d9692')));
+    const mat = (m: THREE.MeshStandardMaterial, color: string) => new THREE.MeshLambertMaterial({ map: m.map, color });
+    o.add(new THREE.Mesh(gear.geo, mat(gear.mat, '#ffffff')), new THREE.Mesh(shell.geo, mat(shell.mat, '#8d9692')));
     // Things going past the window sell the speed.
     for (let i = 0; i < 7; i++) {
       const p = new THREE.Mesh(new THREE.BoxGeometry(0.16, 7, 0.16), new THREE.MeshBasicMaterial({ color: '#1a1c1a' }));

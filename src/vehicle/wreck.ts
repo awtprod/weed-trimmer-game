@@ -9,7 +9,7 @@ export interface Blow { at: THREE.Vector3; n: THREE.Vector3; speed: number; wide
 const MIN = [-1.24, -0.6, -2.96], MAX = [1.24, 1.62, 2.92], GIVE = [0.24, 0.3, 0.62];
 
 interface Bit { box: THREE.Box3; mid: THREE.Vector3; size: THREE.Vector3; tough: number; strain: number; gone: boolean; hang: Hang | null; free: boolean }
-interface Hang { pivot: THREE.Vector3; axis: THREE.Vector3; angle: number }
+interface Hang { pivot: THREE.Vector3; axis: THREE.Vector3; angle: number; q: THREE.Quaternion }
 interface Skin {
   mesh: THREE.Mesh; rest: Float32Array; norm: Float32Array; flat: Float32Array | null; give: Float32Array;
   hurt: Float32Array; bit: Uint16Array | null; bits: Bit[]; decal: boolean; gone: boolean;
@@ -18,12 +18,15 @@ interface Skin {
 }
 export interface Mark { hurt: number; off: THREE.Vector3 }
 interface Spot extends Mark { o: THREE.Object3D | null; rest: THREE.Vector3 }
-interface Scrap { g: THREE.Group; half: THREE.Vector3; thin: THREE.Vector3; v: THREE.Vector3; w: THREE.Vector3; still: number }
+interface Scrap { g: THREE.Group; mesh: THREE.Mesh; shadow: boolean; half: THREE.Vector3; thin: THREE.Vector3; v: THREE.Vector3; w: THREE.Vector3; still: number }
 
 const _a = new THREE.Vector3();
 const _b = new THREE.Vector3();
 const _c = new THREE.Vector3();
 const _q = new THREE.Quaternion();
+const _spot = new Float32Array(3);
+let _now = new Float32Array(0);
+let _most = new Float32Array(0);
 const UP = new THREE.Vector3(0, 1, 0);
 const wave = (x: number, y: number, z: number) => Math.sin(x * 7.3 + y * 4.1 + 1.7) * 0.5 + Math.sin(z * 6.1 - y * 8.3 + x * 3.7) * 0.5;
 /** Already bent metal bends less, and never past its limit. */
@@ -142,7 +145,8 @@ export function facing(p: Float32Array, ix: ArrayLike<number>, out: Float32Array
 
 /** Turns smooth shading by however much the bent metal under it turned. `norm` and `flat` are the shading and facing before the crash. */
 export function reshade(p: Float32Array, ix: ArrayLike<number>, norm: Float32Array, flat: Float32Array, to: THREE.BufferAttribute) {
-  const now = facing(p, ix, new Float32Array(p.length)), n = to.array as Float32Array;
+  if (_now.length < p.length) _now = new Float32Array(p.length);
+  const now = facing(p, ix, _now.subarray(0, p.length)), n = to.array as Float32Array;
   for (let i = 0; i < n.length; i += 3) {
     const x = norm[i] + now[i] - flat[i], y = norm[i + 1] + now[i + 1] - flat[i + 1], z = norm[i + 2] + now[i + 2] - flat[i + 2], l = Math.sqrt(x * x + y * y + z * z);
     if (l < 0.05) continue;
@@ -217,53 +221,73 @@ export class Wreck {
   }
 
   hit(b: Blow, vel: THREE.Vector3) {
-    const n = [b.n.x, b.n.y, b.n.z], c = [b.at.x, b.at.y, b.at.z];
+    const nx = b.n.x, ny = b.n.y, nz = b.n.z, cx = b.at.x, cy = b.at.y, cz = b.at.z;
+    const c = [cx, cy, cz];
     // About a third of a metre at 30 mph and half a metre at 45: a heavy truck with steel bumpers, meeting something solid.
     const D = Math.min(0.55, 0.024 * b.speed + 0.0002 * b.speed * b.speed);
-    const deep = Math.abs(n[2]) > 0.7, L = deep ? 0.5 + D * 2.8 : 0.32 + D * 1.5;
-    let near = 0;
-    for (let k = 0; k < 3; k++) near += n[k] > 0 ? n[k] * MIN[k] : n[k] * MAX[k];
-    const tilt = Math.sin(c[0] * 9 + c[2] * 5 + b.speed) * 0.22;
+    const deep = Math.abs(nz) > 0.7, L = deep ? 0.5 + D * 2.8 : 0.32 + D * 1.5;
+    const near = (nx > 0 ? nx * MIN[0] : nx * MAX[0]) + (ny > 0 ? ny * MIN[1] : ny * MAX[1]) + (nz > 0 ? nz * MIN[2] : nz * MAX[2]);
+    const tilt = Math.sin(cx * 9 + cz * 5 + b.speed) * 0.22;
+    const invL = 1 / L, w0 = b.wide * 0.55, w1 = b.wide * 1.5, h0 = b.high, h1 = b.high + 0.7;
+    const anx = 1 - Math.abs(nx), any = 1 - Math.abs(ny), anz = 1 - Math.abs(nz);
     // Returns how hard this blow works a spot, and adds what it does to `d`.
     const work = (x: number, y: number, z: number, d: Float32Array, i: number) => {
-      const s = x * n[0] + y * n[1] + z * n[2] - near;
+      const s = x * nx + y * ny + z * nz - near;
       if (s > L) return 0;
-      const rx = x - c[0], ry = y - c[1], rz = z - c[2], along = rx * n[0] + ry * n[1] + rz * n[2];
-      const sx = rx - along * n[0], sz = rz - along * n[2], side = Math.sqrt(sx * sx + sz * sz), t = clamp(s / L, 0, 1);
-      const w = (1 - ease(b.wide * 0.55, b.wide * 1.5, side)) * (1 - ease(b.high, b.high + 0.7, y));
+      const rx = x - cx, ry = y - cy, rz = z - cz, along = rx * nx + ry * ny + rz * nz;
+      const sx = rx - along * nx, sz = rz - along * nz, side = Math.sqrt(sx * sx + sz * sz);
+      if (side >= w1 || y >= h1) return 0;
+      const w = (1 - ease(w0, w1, side)) * (1 - ease(h0, h1, y));
       if (w < 0.005) return 0;
-      const k = w * Math.pow(1 - t, 1.25), r = wave(x, y, z), push = D * k * (0.86 + 0.18 * r + tilt * clamp(rx - rz, -1, 1));
+      const t = clamp(s * invL, 0, 1), u = 1 - t;
+      const k = w * u * Math.sqrt(Math.sqrt(u)), r = wave(x, y, z), push = D * k * (0.86 + 0.18 * r + tilt * clamp(rx - rz, -1, 1));
       // Sheets behind the hit fold like a concertina, out and up.
-      const fold = w * 4 * t * (1 - t) * D * (0.1 + 0.17 * Math.sin(s * 9 + r * 1.1));
-      const ox = (x / 1.1) * (1 - Math.abs(n[0])), oy = clamp((y - 0.35) / 0.7, -0.5, 1) * (1 - Math.abs(n[1])), oz = (z / 2.6) * (1 - Math.abs(n[2]));
-      d[i] = bend(d[i], n[0] * push + ox * fold, GIVE[0]);
-      d[i + 1] = bend(d[i + 1], n[1] * push + oy * fold * 1.25 - (y < 0.2 ? push * 0.12 : 0), GIVE[1]);
-      d[i + 2] = bend(d[i + 2], n[2] * push + oz * fold, GIVE[2]);
+      const fold = w * 4 * t * u * D * (0.1 + 0.17 * Math.sin(s * 9 + r * 1.1));
+      const ox = (x / 1.1) * anx, oy = clamp((y - 0.35) / 0.7, -0.5, 1) * any, oz = (z / 2.6) * anz;
+      d[i] = bend(d[i], nx * push + ox * fold, GIVE[0]);
+      d[i + 1] = bend(d[i + 1], ny * push + oy * fold * 1.25 - (y < 0.2 ? push * 0.12 : 0), GIVE[1]);
+      d[i + 2] = bend(d[i + 2], nz * push + oz * fold, GIVE[2]);
       return k;
     };
+    const hurtAdd = Math.min(0.75, D * 1.7);
     const tore: { s: Skin; b: Bit }[] = [];
     for (const s of this.skins) {
       if (s.gone) continue;
-      const p = s.rest, most = s.bits.length ? new Float32Array(s.bits.length) : null;
+      const p = s.rest, nb = s.bits.length;
+      let most: Float32Array | null = null;
+      if (nb) {
+        if (_most.length < nb) _most = new Float32Array(nb);
+        most = _most.subarray(0, nb);
+        most.fill(0);
+      }
       for (let i = 0, v = 0; i < p.length; i += 3, v++) {
         const k = work(p[i], p[i + 1], p[i + 2], s.give, i);
         if (!k) continue;
         s.moved = true;
-        s.hurt[v] = Math.min(1, s.hurt[v] + Math.min(0.75, D * 1.7) * Math.min(1, k * 1.3) * (1 - 0.6 * s.hurt[v]));
-        if (most) most[s.bit![v]] = Math.max(most[s.bit![v]], k);
+        s.hurt[v] = Math.min(1, s.hurt[v] + hurtAdd * Math.min(1, k * 1.3) * (1 - 0.6 * s.hurt[v]));
+        if (most) {
+          const bi = s.bit![v];
+          if (k > most[bi]) most[bi] = k;
+        }
       }
-      if (most) s.bits.forEach((q, i) => {
-        if (q.gone || !most[i]) return;
-        q.strain += most[i] * D;
-        if (!q.free) return;
-        if (q.strain > q.tough) tore.push({ s, b: q });
-        else if (q.strain > q.tough * 0.5 && !q.hang) this.sag(s, q, c);
-      });
+      if (most) {
+        for (let i = 0; i < nb; i++) {
+          const q = s.bits[i], mk = most[i];
+          if (q.gone || !mk) continue;
+          q.strain += mk * D;
+          if (!q.free) continue;
+          if (q.strain > q.tough) tore.push({ s, b: q });
+          else if (q.strain > q.tough * 0.5 && !q.hang) this.sag(s, q, c);
+        }
+      }
     }
+    const spotScale = Math.min(1, D * 2.6);
     for (const q of this.spots) {
-      const d = new Float32Array(q.off.toArray());
-      q.hurt = Math.min(1, q.hurt + work(q.rest.x, q.rest.y, q.rest.z, d, 0) * Math.min(1, D * 2.6));
-      q.off.fromArray(d);
+      _spot[0] = q.off.x;
+      _spot[1] = q.off.y;
+      _spot[2] = q.off.z;
+      q.hurt = Math.min(1, q.hurt + work(q.rest.x, q.rest.y, q.rest.z, _spot, 0) * spotScale);
+      q.off.set(_spot[0], _spot[1], _spot[2]);
     }
     // The most strained few go; the rest are left for next time.
     tore.sort((x, y) => y.b.strain / y.b.tough - x.b.strain / x.b.tough);
@@ -277,10 +301,12 @@ export class Wreck {
     const z = b.size.z > b.size.x;
     if (Math.max(b.size.x, b.size.z) < 0.5 || b.size.y > 0.7) return;
     const far = z ? (c[2] > b.mid.z ? b.box.min.z : b.box.max.z) : c[0] > b.mid.x ? b.box.min.x : b.box.max.x;
-    const h: Hang = { pivot: z ? new THREE.Vector3(b.mid.x, b.mid.y, far) : new THREE.Vector3(far, b.mid.y, b.mid.z), axis: z ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 0, 1), angle: 0 };
+    const pivot = z ? new THREE.Vector3(b.mid.x, b.mid.y, far) : new THREE.Vector3(far, b.mid.y, b.mid.z);
+    const axis = z ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 0, 1);
     // Turn so the loose end goes down, and stop short of the road.
     const reach = z ? b.size.z : b.size.x, loose = z ? b.mid.z - far : b.mid.x - far;
-    h.angle = Math.asin(clamp(Math.min(0.2, 0.09 + reach * 0.05), 0, 0.3)) * (z ? Math.sign(loose) : -Math.sign(loose));
+    const angle = Math.asin(clamp(Math.min(0.2, 0.09 + reach * 0.05), 0, 0.3)) * (z ? Math.sign(loose) : -Math.sign(loose));
+    const h: Hang = { pivot, axis, angle, q: new THREE.Quaternion().setFromAxisAngle(axis, angle) };
     for (const q of this.on(s, b)) q.hang ??= h;
   }
 
@@ -319,7 +345,7 @@ export class Wreck {
     v.y = 1.6 + Math.random() * 1.8 + blow.speed * 0.06;
     const small = Math.min(half.x, half.y, half.z);
     this.scraps.push({
-      g: o, half, thin: new THREE.Vector3(+(half.x === small), +(half.y === small), +(half.z === small)), v: v.clone(),
+      g: o, mesh: m, shadow: true, half, thin: new THREE.Vector3(+(half.x === small), +(half.y === small), +(half.z === small)), v: v.clone(),
       w: new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(4 + blow.speed * 0.3), still: 0,
     });
     if (this.scraps.length > 26) this.drop(this.scraps.shift()!);
@@ -338,7 +364,7 @@ export class Wreck {
 
   private drop(s: Scrap) {
     this.scene.remove(s.g);
-    (s.g.children[0] as THREE.Mesh).geometry.dispose();
+    s.mesh.geometry.dispose();
   }
 
   /** Writes the bent shape. */
@@ -346,20 +372,28 @@ export class Wreck {
     for (const s of this.skins) {
       if (!s.moved) continue;
       s.moved = false;
-      const { rest, give } = s;
-      const g = s.mesh.geometry, at = g.getAttribute('position') as THREE.BufferAttribute, p = at.array as Float32Array, turn = s.bits.map((b) => (b.hang ? new THREE.Quaternion().setFromAxisAngle(b.hang.axis, b.hang.angle) : null));
+      const { rest, give, bit, bits } = s;
+      const g = s.mesh.geometry, at = g.getAttribute('position') as THREE.BufferAttribute, p = at.array as Float32Array;
       for (let i = 0, v = 0; i < p.length; i += 3, v++) {
-        const b = s.bit ? s.bits[s.bit[v]] : null;
+        const b = bit ? bits[bit[v]] : null;
         if (b?.gone) {
           p[i] = b.mid.x;
           p[i + 1] = b.mid.y;
           p[i + 2] = b.mid.z;
           continue;
         }
-        p[i] = rest[i] + give[i];
-        p[i + 1] = rest[i + 1] + give[i + 1];
-        p[i + 2] = rest[i + 2] + give[i + 2];
-        if (b?.hang) _a.fromArray(p, i).sub(b.hang.pivot).applyQuaternion(turn[s.bit![v]]!).add(b.hang.pivot).toArray(p, i);
+        const px = rest[i] + give[i], py = rest[i + 1] + give[i + 1], pz = rest[i + 2] + give[i + 2];
+        if (b?.hang) {
+          const piv = b.hang.pivot;
+          _a.set(px - piv.x, py - piv.y, pz - piv.z).applyQuaternion(b.hang.q);
+          p[i] = _a.x + piv.x;
+          p[i + 1] = _a.y + piv.y;
+          p[i + 2] = _a.z + piv.z;
+        } else {
+          p[i] = px;
+          p[i + 1] = py;
+          p[i + 2] = pz;
+        }
       }
       at.needsUpdate = true;
       const h = g.getAttribute('aHurt') as THREE.BufferAttribute;
@@ -405,8 +439,17 @@ export class Wreck {
       this.tear(q.s, q.b, q.blow, q.vel);
       n++;
     }
+    const eye = this.body.parent?.position;
     for (const s of this.scraps) {
-      const p = s.g.position, y0 = ground(p.x, p.z);
+      const p = s.g.position;
+      if (eye) {
+        const dx = p.x - eye.x, dz = p.z - eye.z, dSq = dx * dx + dz * dz;
+        const vis = dSq < 340 * 340;
+        if (s.g.visible !== vis) s.g.visible = vis;
+        const sh = dSq < 75 * 75;
+        if (s.shadow !== sh) s.mesh.castShadow = s.shadow = sh;
+      }
+      const y0 = ground(p.x, p.z);
       windAt(p.x, p.y + 0.3, p.z, _c).sub(s.v);
       const pull = _c.length();
       if (s.still > 1 && pull < 32) continue;

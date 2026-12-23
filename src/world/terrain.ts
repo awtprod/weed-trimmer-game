@@ -6,13 +6,11 @@ import { HALF, Road, RoadSample, WORLD } from './roads';
 
 export const GLSL_LAND = /* glsl */ `
 uniform highp sampler2D uHeight; uniform highp sampler2D uLand;
-vec2 heightAt(vec2 p){
+vec4 heightAt4(vec2 p){
   vec2 f = clamp((p + ${HALF.toFixed(1)}) / ${CELL.toFixed(4)}, 0.0, ${(GRID - 1.001).toFixed(3)});
-  ivec2 i = ivec2(floor(f)); vec2 u = fract(f);
-  vec2 a = texelFetch(uHeight, i, 0).rg, b = texelFetch(uHeight, i + ivec2(1, 0), 0).rg;
-  vec2 c = texelFetch(uHeight, i + ivec2(0, 1), 0).rg, d = texelFetch(uHeight, i + ivec2(1, 1), 0).rg;
-  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+  return texture(uHeight, (f + 0.5) / ${GRID.toFixed(1)});
 }
+vec2 heightAt(vec2 p){ return heightAt4(p).rg; }
 vec4 landAt(vec2 p){ return texture(uLand, (p + ${HALF.toFixed(1)}) / ${WORLD.toFixed(1)}); }
 `;
 
@@ -110,8 +108,10 @@ vec2 p = vW.xz;
 float n = texture(uNoise3, vec3(p * 0.0061, 0.1)).r;
 float n2 = texture(uNoise3, vec3(p * 0.00093, 0.6)).r;
 float fine = texture(uNoise3, vec3(p * 0.13, 0.3)).r;
-float vfine = texture(uNoise3, vec3(p * 0.71, 0.8)).g;
-fine = mix(fine, vfine, 0.4 * clamp(1.0 - dist / 60.0, 0.0, 1.0));
+if (dist < 60.0) {
+  float vfine = texture(uNoise3, vec3(p * 0.71, 0.8)).g;
+  fine = mix(fine, vfine, 0.4 * (1.0 - dist / 60.0));
+}
 vec2 wob = (vec2(n, texture(uNoise3, vec3(p * 0.031, 0.45)).r) - 0.5) * 11.0;
 vec4 ld = landAt(p + wob);
 int ty = int(ld.r * 255.0 + 0.5);
@@ -119,8 +119,8 @@ vec3 col = fieldCol(ty, p, ld.a, n, n2, mix(0.5, fine, 0.35), dist);
 // Photo ground under the crop colour: a main layer, and bare earth or weeds showing through by height.
 float LA = ty == 1 || ty == 3 || ty == 4 ? ${Tex.Soil}.0 : ty == 2 ? ${Tex.Dirt}.0 : ty == 0 ? ${Tex.Weeds}.0 : ${Tex.Grass}.0;
 float LB = ty == 1 || ty == 4 ? ${Tex.Dirt}.0 : ty == 3 ? ${Tex.Dirt}.0 : ty == 0 ? ${Tex.Grass}.0 : ${Tex.Weeds}.0;
-float k1 = texture(uNoise3, vec3(p * 0.047, 0.22)).r;
 gdx = dFdx(p); gdy = dFdy(p); bool det = dist < 220.0;
+float k1 = det ? texture(uNoise3, vec3(p * 0.047, 0.22)).r : 0.5;
 vec3 pc = vec3(1.0), t3; vec4 pn = vec4(0.0, 0.0, 0.6, 0.5), t4;
 if (det) { lay(p, LA, 2.7, k1, pc, pn); float m0 = fine * 0.55 + n * 0.45; if (m0 > 0.36) { lay(p + 7.3, LB, 2.3, k1, t3, t4); float mb = smoothstep(0.42, 0.6, m0 + (t4.w - pn.w) * 0.22); pc = mix(pc, t3, mb); pn = mix(pn, t4, mb); } float df = smoothstep(150.0, 220.0, dist); pc = mix(pc, vec3(1.0), df); }
 col *= mix(vec3(1.0), pc, 0.9);
@@ -147,9 +147,8 @@ gRough = mix(0.98 - 0.25 * uWet * pn.z, 0.08, puddle * 0.85);
 diffuseColor.rgb = col;`)
         .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = gRough;')
         .replace('#include <normal_fragment_begin>', `
-float e = 4.0;
-float hl = heightAt(vW.xz - vec2(e, 0.0)).x, hrr = heightAt(vW.xz + vec2(e, 0.0)).x, hd = heightAt(vW.xz - vec2(0.0, e)).x, hu = heightAt(vW.xz + vec2(0.0, e)).x;
-vec3 wn = normalize(vec3(hl - hrr, 2.0 * e, hd - hu));
+vec2 sl = heightAt4(vW.xz).zw;
+vec3 wn = normalize(vec3(sl.x, 1.0, sl.y));
 float bf = clamp(1.0 - dist / 110.0, 0.0, 1.0) * (1.0 - puddle);
 wn = normalize(wn + gN * 1.15 * bf);
 vec3 normal = normalize((viewMatrix * vec4(wn, 0.0)).xyz); vec3 nonPerturbedNormal = normal;`)
@@ -192,7 +191,11 @@ float aaL(float d, float w){ float f = fwidth(d) + 1e-4; return 1.0 - smoothstep
 float x = vRoad.x, s = vRoad.y; int kind = int(floor(vRoad.z + 0.5)); float cr = vRoad.w;
 float hw = kind == 0 ? 4.6 : 3.6;
 vec2 p = vW.xz;
-float n = texture(uNoise3, vec3(p * 0.021, 0.2)).r, g = texture(uNoise3, vec3(p * 1.9, 0.6)).g, m = texture(uNoise3, vec3(p * 0.16, 0.9)).r;
+float m = texture(uNoise3, vec3(p * 0.16, 0.9)).r;
+float edge = smoothstep(hw + 0.55, hw - 0.12, abs(x) + (m - 0.5) * 0.8);
+if (edge < 0.5) discard;
+float rdist = length(vViewPosition);
+float n = texture(uNoise3, vec3(p * 0.021, 0.2)).r, g = texture(uNoise3, vec3(p * 1.9, 0.6)).g;
 vec3 col; float L0 = kind == 1 ? ${Tex.Dirt}.0 : ${Tex.Asphalt}.0; float ts = kind == 1 ? 2.9 : 2.3;
 vec2 q2 = mat2(0.79, 0.61, -0.61, 0.79) * p / (ts * 1.41); float tw = smoothstep(0.4, 0.6, m);
 vec3 tc = mix(sCol(p / ts, L0), sCol(q2, L0), tw); vec4 tn = mix(sNrm(p / ts, L0), sNrm(q2, L0), tw); gNx = tn.xy * (kind == 1 ? 1.0 : 0.7);
@@ -209,11 +212,16 @@ if (kind == 1) {
   col *= 1.0 + 0.2 * worn;
   // Oil line down the middle of each lane, then repairs and cracking.
   col *= 1.0 - 0.22 * exp(-pow((abs(x) - 2.1) * 1.6, 2.0));
-  vec2 wp = p + (vec2(m, texture(uNoise3, vec3(p * 0.16, 0.4)).r) - 0.5) * 1.6;
-  float bad = smoothstep(0.52, 0.66, texture(uNoise3, vec3(p * 0.012, 0.55)).r + (m - 0.5) * 0.25);
-  float ck = crk(wp * 2.1, 0.012) * smoothstep(0.25, 0.8, worn) * bad * 0.7 + crk(wp * 0.13, 0.004) * step(0.45, n);
+  float ck = 0.0;
+  if (rdist < 90.0) {
+    vec2 wp = p + (vec2(m, texture(uNoise3, vec3(p * 0.16, 0.4)).r) - 0.5) * 1.6;
+    float bad = smoothstep(0.52, 0.66, texture(uNoise3, vec3(p * 0.012, 0.55)).r + (m - 0.5) * 0.25);
+    float w1 = smoothstep(0.25, 0.8, worn) * bad * 0.7;
+    if (w1 > 0.01) ck += crk(wp * 2.1, 0.012) * w1;
+    if (n >= 0.45) ck += crk(wp * 0.13, 0.004);
+  }
   float jt = abs(fract(s / 13.7 + 0.012 * sin(x * 2.3 + s)) - 0.5) * 13.7; ck = max(ck, 1.0 - smoothstep(0.012, 0.03, abs(jt - 6.8)));
-  col *= 1.0 - 0.5 * clamp(ck, 0.0, 1.0) * clamp(1.0 - length(vViewPosition) / 60.0, 0.25, 1.0);
+  col *= 1.0 - 0.5 * clamp(ck, 0.0, 1.0) * clamp(1.0 - rdist / 60.0, 0.25, 1.0);
   vec2 pc = floor(vec2(x / 2.3, s / 7.0)); float ph = fract(sin(dot(pc, vec2(12.9, 78.2))) * 43758.5); if (ph > 0.93) col *= 0.66;
   float paintWear = smoothstep(0.2, 0.5, tn.w * 0.35 + g * 0.3 + m * 0.42) * (1.0 - 0.6 * clamp(ck, 0.0, 1.0));
   float lines = 0.0; vec3 lc = vec3(0.0);
@@ -226,17 +234,16 @@ if (kind == 1) {
   col = mix(col, lc, lines * paintWear * (1.0 - cr) * 0.92);
   gR = 0.72 + 0.25 * tn.z;
 }
-float edge = smoothstep(hw + 0.55, hw - 0.12, abs(x) + (m - 0.5) * 0.8);
-if (edge < 0.5) discard;
-float dip = texture(uNoise3, vec3(p * 0.035, 0.75)).r;
+float dip = uWet > 0.01 ? texture(uNoise3, vec3(p * 0.035, 0.75)).r : 0.5;
 gPud = uWet * smoothstep(0.50, 0.40, dip) * (kind == 1 ? 1.0 : 0.85);
 col *= 1.0 - uWet * 0.42 - gPud * 0.25;
 gR = mix(mix(gR, 0.42, uWet * 0.8), 0.045, gPud);
 diffuseColor.rgb = col;`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = gR;')
       .replace('#include <normal_fragment_maps>', `
-{ vec3 wn = vec3(gNx.x, 0.0, gNx.y) * (1.0 - gPud) * (1.0 - 0.45 * uWet) * clamp(1.0 - length(vViewPosition) / 70.0, 0.0, 1.0);
-  normal = normalize(normal + (viewMatrix * vec4(wn, 0.0)).xyz); }`)
+{ float nf = clamp(1.0 - rdist / 70.0, 0.0, 1.0);
+  if (nf > 0.0) { vec3 wn = vec3(gNx.x, 0.0, gNx.y) * (1.0 - gPud) * (1.0 - 0.45 * uWet) * nf;
+  normal = normalize(normal + (viewMatrix * vec4(wn, 0.0)).xyz); } }`)
       .replace('#include <dithering_fragment>', '#include <dithering_fragment>\ngl_FragColor.a = 1.0 + max(gPud, uWet * 0.42) * 0.95;');
   };
   const kindId = { highway: 0, dirt: 1, street: 2 } as const;

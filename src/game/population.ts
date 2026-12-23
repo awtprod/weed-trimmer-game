@@ -14,7 +14,9 @@ import type { World } from '../world/world';
 
 const _w = new THREE.Vector3();
 const _v = new THREE.Vector3();
+const _up = new THREE.Vector3(0, 1, 0);
 const _q = new THREE.Quaternion();
+const _q2 = new THREE.Quaternion();
 const _m = new THREE.Matrix4();
 
 /** Free-flying body: cars and cows once the storm or the truck has had a word with them. */
@@ -36,7 +38,7 @@ function tumble(o: { p: THREE.Vector3; v: THREE.Vector3; q: THREE.Quaternion; w:
     o.v.z *= f;
     o.w.multiplyScalar(Math.exp(-2.6 * dt));
     // Settles back toward whichever side it is resting on.
-    if (up.y > 0.35) o.w.addScaledVector(_w.crossVectors(up, new THREE.Vector3(0, 1, 0)), 9 * dt);
+    if (up.y > 0.35) o.w.addScaledVector(_w.crossVectors(up, _up), 9 * dt);
   }
   const l = o.w.length();
   if (l > 1e-3) o.q.premultiply(_q.setFromAxisAngle(_w.copy(o.w).divideScalar(l), Math.min(l, 9) * dt)).normalize();
@@ -47,6 +49,8 @@ export interface Car {
   shell: THREE.Mesh;
   panes: THREE.Mesh | null;
   wheels: THREE.Object3D[];
+  casters: THREE.Mesh[];
+  shadow: boolean;
   model: CarModel;
   kind: CarKind;
   on: boolean;
@@ -87,11 +91,13 @@ export class Traffic {
   private make(kind: CarKind, paint: string): Car {
     const model = buildCar(kind, paint, NIGHT);
     const group = new THREE.Group();
+    const casters: THREE.Mesh[] = [];
     const add = (g: THREE.BufferGeometry | null, m: THREE.Material, shadow: boolean) => {
       if (!g) return null;
       const q = new THREE.Mesh(g, m);
       q.castShadow = shadow;
       q.receiveShadow = true;
+      if (shadow) casters.push(q);
       group.add(q);
       return q;
     };
@@ -106,6 +112,7 @@ export class Traffic {
       const m = new THREE.Mesh(model.wheel, model.mat);
       m.castShadow = true;
       m.userData.sign = x < 0 ? -1 : 1;
+      casters.push(m);
       side.add(m);
       group.add(side);
       return m;
@@ -113,7 +120,7 @@ export class Traffic {
     group.visible = false;
     this.group.add(group);
     return {
-      group, shell, panes, wheels, model, kind, on: false, state: 'drive', road: null, s: 0, lane: 1, dir: 1, speed: 0, cruise: 20, heading: 0,
+      group, shell, panes, wheels, casters, shadow: true, model, kind, on: false, state: 'drive', road: null, s: 0, lane: 1, dir: 1, speed: 0, cruise: 20, heading: 0,
       p: new THREE.Vector3(), v: new THREE.Vector3(), q: new THREE.Quaternion(), w: new THREE.Vector3(), spin: 0, passed: false, hitT: 0, yaw: 0, fly: null,
     };
   }
@@ -198,7 +205,7 @@ export class Traffic {
     c.p.y = this.world.land.ground(c.p.x, c.p.z);
     c.heading = Math.atan2(a.tx * c.dir, a.tz * c.dir) + c.yaw;
     c.v.set(Math.sin(c.heading) * c.speed, 0, Math.cos(c.heading) * c.speed);
-    c.q.setFromAxisAngle(_v.set(0, 1, 0), c.heading);
+    c.q.setFromAxisAngle(_up, c.heading);
     const ahead = this.world.land.ground(c.p.x + Math.sin(c.heading) * 1.6, c.p.z + Math.cos(c.heading) * 1.6);
     const behind = this.world.land.ground(c.p.x - Math.sin(c.heading) * 1.6, c.p.z - Math.cos(c.heading) * 1.6);
     c.q.multiply(_q.setFromAxisAngle(_v.set(1, 0, 0), -Math.atan2(ahead - behind, 3.2)));
@@ -270,6 +277,11 @@ export class Traffic {
       if (!c.passed && c.state !== 'parked' && d < 4.6 && Math.abs(truck.long) > 9 && c.hitT < -1) {
         c.passed = true;
         this.onNearMiss(c);
+      }
+      const sh = d < 95;
+      if (sh !== c.shadow) {
+        c.shadow = sh;
+        for (const m of c.casters) m.castShadow = sh;
       }
       c.group.position.copy(c.p);
       c.group.quaternion.copy(c.q);
@@ -401,14 +413,14 @@ class Herd {
     // The odd stray point may sink into the mattress; it is soft.
     this.belly = low.sort((a, b) => a - b)[Math.floor(p.count * 0.03)];
     geo.setAttribute('aLimb', new THREE.BufferAttribute(limb, 3));
-    this.anim = new THREE.InstancedBufferAttribute(new Float32Array(n * 2), 2);
+    this.anim = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3);
     geo.setAttribute('aAnim', this.anim);
     const mat = new THREE.MeshStandardMaterial({ map: src.map, roughness: 0.82 });
     mat.onBeforeCompile = (s) => {
       s.vertexShader = s.vertexShader
-        .replace('#include <common>', '#include <common>\nattribute vec2 aAnim; attribute vec3 aLimb; varying float vId;')
+        .replace('#include <common>', '#include <common>\nattribute vec3 aAnim; attribute vec3 aLimb; varying float vId;')
         .replace('#include <begin_vertex>', `#include <begin_vertex>
-vId = float(gl_InstanceID);
+vId = aAnim.z;
 if (aLimb.x != 0.0) {
   float a = aAnim.y < 0.0 ? -aLimb.x * (${TUCK} + 0.015 * sin(aAnim.x + aLimb.y)) : sin(aAnim.x + aLimb.y) * aAnim.y;
   a *= smoothstep(0.0, 0.14, ${HIP} - position.y); vec2 q = vec2(position.y - ${HIP}, position.z - aLimb.z);
@@ -423,7 +435,10 @@ if (fract(vId * 0.37) > 0.62) diffuseColor.rgb = mix(vec3(0.17, 0.062, 0.028) + 
     };
     this.mesh = new THREE.InstancedMesh(geo, mat, n);
     this.mesh.frustumCulled = false;
-    this.mesh.castShadow = this.mesh.receiveShadow = true;
+    this.mesh.count = 0;
+    this.mesh.visible = false;
+    this.mesh.castShadow = false;
+    this.mesh.receiveShadow = true;
     for (let i = 0; i < n; i++) this.mesh.setMatrixAt(i, _m.makeScale(0, 0, 0));
   }
 }
@@ -437,6 +452,7 @@ export interface Cow {
   road: boolean;
   /** Where it touched down on the truck, in the truck's own space. */
   from: THREE.Vector3; fromQ: THREE.Quaternion;
+  animX: number; animY: number;
 }
 
 export class Cattle {
@@ -444,22 +460,24 @@ export class Cattle {
   private herd = new Herd(34);
   readonly mesh = this.herd.mesh;
   readonly belly = this.herd.belly;
+  private eye = new THREE.Vector3();
   onMoo: (c: Cow, loud: boolean) => void = () => {};
   onLand: (c: Cow) => void = () => {};
   onBump: (c: Cow, speed: number) => void = () => {};
 
   constructor(private world: World) {
     for (let i = 0; i < 34; i++)
-      this.cows.push({ i, on: false, state: 'graze', p: new THREE.Vector3(), v: new THREE.Vector3(), q: new THREE.Quaternion(), w: new THREE.Vector3(), heading: 0, speed: 0, t: 0, landed: 0, target: null, slot: 0, road: false, from: new THREE.Vector3(), fromQ: new THREE.Quaternion() });
+      this.cows.push({ i, on: false, state: 'graze', p: new THREE.Vector3(), v: new THREE.Vector3(), q: new THREE.Quaternion(), w: new THREE.Vector3(), heading: 0, speed: 0, t: 0, landed: 0, target: null, slot: 0, road: false, from: new THREE.Vector3(), fromQ: new THREE.Quaternion(), animX: 0, animY: 0 });
   }
   clear() {
     for (const c of this.cows) this.remove(c);
-    this.mesh.instanceMatrix.needsUpdate = true;
+    this.mesh.count = 0;
+    this.mesh.visible = false;
+    this.mesh.castShadow = false;
   }
   remove(c: Cow) {
     c.on = false;
     c.target = null;
-    this.mesh.setMatrixAt(c.i, _m.makeScale(0, 0, 0));
   }
   spawn(x: number, z: number) {
     const c = this.cows.find((q) => !q.on);
@@ -470,12 +488,14 @@ export class Cattle {
     c.v.set(0, 0, 0);
     c.w.set(0, 0, 0);
     c.heading = Math.random() * 6.28;
-    c.q.setFromAxisAngle(_v.set(0, 1, 0), c.heading);
+    c.q.setFromAxisAngle(_up, c.heading);
     c.speed = 0;
     c.t = Math.random() * 5;
     c.target = null;
     c.landed = 0;
     c.road = false;
+    c.animX = 0;
+    c.animY = 0;
     return c;
   }
   /** Keeps grazing cattle in pasture around the player. */
@@ -500,6 +520,7 @@ export class Cattle {
   update(dt: number, truck: Truck, time: number) {
     const s = Math.sin(truck.heading);
     const co = Math.cos(truck.heading);
+    this.eye.copy(truck.p);
     for (const c of this.cows) {
       if (!c.on || c.state === 'roof') continue;
       const dx = c.p.x - truck.p.x;
@@ -564,7 +585,7 @@ export class Cattle {
           c.p.x += Math.sin(c.heading) * c.speed * dt;
           c.p.z += Math.cos(c.heading) * c.speed * dt;
           c.p.y = c.road ? this.world.land.ground(c.p.x, c.p.z) : this.world.land.terrain(c.p.x, c.p.z);
-          c.q.slerp(_q.setFromAxisAngle(_v.set(0, 1, 0), c.heading), sat(dt * 6));
+          c.q.slerp(_q.setFromAxisAngle(_up, c.heading), sat(dt * 6));
         }
       }
       if (d < 4.5 && c.p.y < truck.p.y + 1.1) {
@@ -585,62 +606,65 @@ export class Cattle {
       }
       this.pose(c, time);
     }
-    this.mesh.instanceMatrix.needsUpdate = true;
-    this.herd.anim.needsUpdate = true;
   }
 
   pose(c: Cow, time: number) {
-    this.mesh.setMatrixAt(c.i, _m.compose(c.p, c.q, _v.set(1, 1, 1)));
     const air = c.state === 'air' || c.state === 'down';
     if (c.state === 'roof') {
-      this.herd.anim.setXY(c.i, time * 0.7 + c.i, -1);
+      c.animX = time * 0.7 + c.i;
+      c.animY = -1;
       return;
     }
-    this.herd.anim.setXY(c.i, air ? time * 15 + c.i : time * (3 + c.speed * 1.1) + c.i, air ? 0.75 : clamp(c.speed * 0.13, 0, 0.8));
+    c.animX = air ? time * 15 + c.i : time * (3 + c.speed * 1.1) + c.i;
+    c.animY = air ? 0.75 : clamp(c.speed * 0.13, 0, 0.8);
   }
 
   flush() {
-    this.mesh.instanceMatrix.needsUpdate = true;
-    this.herd.anim.needsUpdate = true;
+    let n = 0, near = false;
+    for (const c of this.cows) {
+      if (!c.on) continue;
+      this.mesh.setMatrixAt(n, _m.compose(c.p, c.q, _v.set(1, 1, 1)));
+      this.herd.anim.setXYZ(n, c.animX, c.animY, c.i);
+      n++;
+      if (!near && (c.state === 'roof' || Math.hypot(c.p.x - this.eye.x, c.p.z - this.eye.z) < 90)) near = true;
+    }
+    this.mesh.count = n;
+    this.mesh.visible = n > 0;
+    this.mesh.castShadow = near;
+    if (n > 0) {
+      this.mesh.instanceMatrix.needsUpdate = true;
+      this.herd.anim.needsUpdate = true;
+    }
   }
 }
 
-interface Soul { batch: number; i: number; who: number; slot: number; on: boolean; p: THREE.Vector3; h: number; mode: 'film' | 'run' | 'dive' | 'air'; t: number; v: THREE.Vector3; roll: number }
+interface Soul { batch: number; i: number; who: number; on: boolean; p: THREE.Vector3; h: number; mode: 'film' | 'run' | 'dive' | 'air'; t: number; v: THREE.Vector3; roll: number }
 
 /** Townspeople and chasers. They film, they run, and they always dive clear in time. */
 export class Crowd {
   readonly group = new THREE.Group();
   private cast = Array.from({ length: FOLK }, (_, i) => new Extras(`folk${i}`, Math.ceil(52 / FOLK)));
   private folk: Soul[] = [];
-  private eye = new THREE.Vector3();
+  private counts = new Int32Array(FOLK);
+  private near = new Uint8Array(FOLK);
   onScream: (p: THREE.Vector3) => void = () => {};
 
   constructor(private world: World) {
-    for (const h of this.cast) this.group.add(h.mesh);
-    for (let b = 0; b < 2; b++) for (let i = 0; i < 26; i++) this.folk.push({ batch: b, i, who: (b * 26 + i) % FOLK, slot: Math.floor((b * 26 + i) / FOLK), on: false, p: new THREE.Vector3(), h: 0, mode: 'film', t: 0, v: new THREE.Vector3(), roll: 0 });
+    for (const h of this.cast) {
+      h.mesh.count = 0;
+      h.mesh.visible = false;
+      h.mesh.castShadow = false;
+      this.group.add(h.mesh);
+    }
+    for (let b = 0; b < 2; b++) for (let i = 0; i < 26; i++) this.folk.push({ batch: b, i, who: (b * 26 + i) % FOLK, on: false, p: new THREE.Vector3(), h: 0, mode: 'film', t: 0, v: new THREE.Vector3(), roll: 0 });
   }
   clear() {
-    for (const f of this.folk) this.hide(f);
-    this.flush();
-  }
-  private hide(f: Soul) {
-    f.on = false;
-    this.cast[f.who].mesh.setMatrixAt(f.slot, _m.makeScale(0, 0, 0));
-  }
-  private flush() {
-    // Hidden people still cost vertices, so draw no further than the last one in use.
-    this.cast.forEach((h, w) => {
-      let n = 0, near = false;
-      for (const f of this.folk) {
-        if (f.who !== w || !f.on) continue;
-        n = Math.max(n, f.slot + 1);
-        near ||= Math.hypot(f.p.x - this.eye.x, f.p.z - this.eye.z) < 70;
-      }
-      h.mesh.count = n;
-      h.mesh.visible = n > 0;
-      h.mesh.castShadow = near;
-      h.flush();
-    });
+    for (const f of this.folk) f.on = false;
+    for (const h of this.cast) {
+      h.mesh.count = 0;
+      h.mesh.visible = false;
+      h.mesh.castShadow = false;
+    }
   }
   add(x: number, z: number, mode: 'film' | 'run') {
     const f = this.folk.find((q) => !q.on && q.batch === (mode === 'film' ? 0 : 1));
@@ -654,7 +678,7 @@ export class Crowd {
   }
   populate(at: THREE.Vector3, dx: number, dz: number, road: Road | null, s: number, town: boolean) {
     let n = 0;
-    for (const f of this.folk) if (f.on) { if (Math.hypot(f.p.x - at.x, f.p.z - at.z) > 330) this.hide(f); else n++; }
+    for (const f of this.folk) if (f.on) { if (Math.hypot(f.p.x - at.x, f.p.z - at.z) > 330) f.on = false; else n++; }
     if (!road || n > (town ? 34 : 9)) return;
     const l = Math.hypot(dx, dz) || 1;
     for (let k = 0; k < (town ? 3 : 1); k++) {
@@ -668,7 +692,8 @@ export class Crowd {
   }
   update(dt: number, truck: Truck, time: number) {
     const tp = U.uTPos.value;
-    this.eye.copy(truck.p);
+    this.counts.fill(0);
+    this.near.fill(0);
     for (const f of this.folk) {
       if (!f.on) continue;
       const dx = f.p.x - truck.p.x;
@@ -711,17 +736,27 @@ export class Crowd {
       } else f.h = td < 2500 ? Math.atan2(-tx, -tz) : Math.atan2(-dx, -dz);
       // They bolt for shelter before the core arrives.
       if (td < U.uTR.value.x * 1.5 + 34) {
-        this.hide(f);
+        f.on = false;
         continue;
       }
+      // Pack active bystanders contiguously into 0..count-1 so idle slots never cost vertices.
       const h = this.cast[f.who];
-      _q.setFromAxisAngle(_v.set(0, 1, 0), f.h);
-      if (f.roll > 0.01) _q.multiply(new THREE.Quaternion().setFromAxisAngle(_v.set(1, 0, 0), f.roll));
-      h.mesh.setMatrixAt(f.slot, _m.compose(f.p, _q, _v.set(1, 1, 1)));
-      if (f.mode === 'dive') h.play(f.slot, f.t > 0.5 ? 'dive' : 'run', time * 2);
-      else if (f.batch) h.play(f.slot, sp > 3 ? 'run' : 'walk', time * (sp > 3 ? 1.55 : 0.85) + f.i * 0.37);
-      else h.play(f.slot, 'film', time * 0.35 + f.i * 0.37);
+      const slot = this.counts[f.who]++;
+      if (d < 70) this.near[f.who] = 1;
+      _q.setFromAxisAngle(_up, f.h);
+      if (f.roll > 0.01) _q.multiply(_q2.setFromAxisAngle(_v.set(1, 0, 0), f.roll));
+      h.mesh.setMatrixAt(slot, _m.compose(f.p, _q, _v.set(1, 1, 1)));
+      if (f.mode === 'dive') h.play(slot, f.t > 0.5 ? 'dive' : 'run', time * 2);
+      else if (f.batch) h.play(slot, sp > 3 ? 'run' : 'walk', time * (sp > 3 ? 1.55 : 0.85) + f.i * 0.37);
+      else h.play(slot, 'film', time * 0.35 + f.i * 0.37);
     }
-    this.flush();
+    for (let w = 0; w < FOLK; w++) {
+      const h = this.cast[w];
+      const n = this.counts[w];
+      h.mesh.count = n;
+      h.mesh.visible = n > 0;
+      h.mesh.castShadow = this.near[w] === 1;
+      if (n > 0) h.flush();
+    }
   }
 }

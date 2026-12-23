@@ -452,8 +452,8 @@ export class World {
       blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
       vertexShader: `attribute vec3 aA; attribute vec3 aB; uniform vec2 uView; varying float vA; varying float vN; varying float vW;
 void main(){ vec4 a = viewMatrix * vec4(aA, 1.0), b = viewMatrix * vec4(aB, 1.0); 
-  // Cut the piece where it passes behind the camera. Squashing it onto the lens instead smears a black bar across the view.
-  if (a.z > -0.4 && b.z > -0.4){ gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  // Cut the piece where it passes behind the camera or beyond its 420 m fade-out. Squashing it onto the lens instead smears a black bar across the view.
+  if ((a.z > -0.4 && b.z > -0.4) || (a.z < -430.0 && b.z < -430.0)){ gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   if (a.z > -0.4) a = mix(a, b, (a.z + 0.4) / (a.z - b.z)); else if (b.z > -0.4) b = mix(b, a, (b.z + 0.4) / (b.z - a.z));
   vec4 ca = projectionMatrix * a, cb = projectionMatrix * b; vec4 c = position.x < 0.5 ? ca : cb;
   vec2 d = (cb.xy / cb.w - ca.xy / ca.w) * uView; d = normalize(d + 1e-5); float px = 0.022 * projectionMatrix[1][1] * uView.y * 0.5 / c.w; float w = px + 1.0; vN = position.y * w * c.w; vW = c.w;
@@ -756,19 +756,23 @@ void main(){ vec4 a = viewMatrix * vec4(aA, 1.0), b = viewMatrix * vec4(aB, 1.0)
     this.treeHash.query(x, z, r, (t) => t.alive && f(t));
   }
 
-  update(dt: number, cam: THREE.Vector3, dir: THREE.Vector3, viewDist: number) {
+  update(dt: number, cam: THREE.Vector3, dir: THREE.Vector3, viewDist: number, frustum?: THREE.Frustum) {
     this.storm(dt);
     this.debris.update(dt);
     this.terrain.update(cam);
-    this.grass.update(cam, dir);
+    this.grass.update(cam, dir, frustum);
     this.field.cull(cam, viewDist);
     this.forest.update(cam, viewDist);
   }
 
   /** Fast repositioning for a second camera in the same frame. */
-  focus(cam: THREE.Vector3, dir: THREE.Vector3) {
+  focus(cam: THREE.Vector3, dir: THREE.Vector3, frustum?: THREE.Frustum, viewDist?: number) {
     this.terrain.update(cam);
-    this.grass.update(cam, dir, true);
+    this.grass.update(cam, dir, frustum, true);
+    if (viewDist !== undefined) this.field.cull(cam, viewDist);
+  }
+  cullParts(cam: THREE.Vector3, viewDist: number) {
+    this.field.cull(cam, viewDist);
   }
 
   road(id: string): Road {

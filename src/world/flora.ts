@@ -4,20 +4,44 @@ import { GLSL_STORM, linkStorm } from '../storm/shared';
 import { Land } from './land';
 import { GLSL_LAND } from './terrain';
 
+const _box = new THREE.Box3();
+const _bMin = new THREE.Vector3();
+const _bMax = new THREE.Vector3();
+const _fm = new THREE.Matrix4();
+const _fq = new THREE.Quaternion();
+const _fUp = new THREE.Vector3(0, 1, 0);
+const _fp = new THREE.Vector3();
+const _fs = new THREE.Vector3();
+const _fId = new THREE.Quaternion();
+const _fOne = new THREE.Vector3(1, 1, 1);
+
+interface GrassLayer {
+  span: number;
+  n: number;
+  tileSize: number;
+  fullCount: number;
+  geo: THREE.InstancedBufferGeometry;
+  uCam: { value: THREE.Vector2 };
+  tiles: { mesh: THREE.Mesh; ix: number; iz: number }[];
+}
+
 /** Grass, wheat and corn from one instanced clump. The field map decides height, colour and shape. */
 export class Grass {
   readonly group = new THREE.Group();
-  private mats: { uCam: { value: THREE.Vector2 } }[] = [];
+  private layers: GrassLayer[] = [];
+  private land: Land;
 
   constructor(land: Land, density: number) {
+    this.land = land;
     if (density <= 0) return;
-    this.layer(land, Math.round(46000 * density), 74, 6, 1);
-    this.layer(land, Math.round(44000 * density), 200, 5, 1.9);
+    this.layer(land, Math.round(46000 * density), 74, 6, 1, 5);
+    this.layer(land, Math.round(44000 * density), 200, 5, 1.9, 5);
   }
 
-  private layer(land: Land, count: number, span: number, blades: number, wide: number) {
+  private layer(land: Land, count: number, span: number, blades: number, wide: number, n: number) {
     const r = new Rng(9);
     const pos: number[] = [], idx: number[] = [], aux: number[] = [];
+    const segs = wide > 1 ? 1 : 2;
     for (let b = 0; b < blades; b++) {
       const a = r.range(0, 6.28);
       const ox = r.range(-0.17, 0.17) * wide;
@@ -25,27 +49,35 @@ export class Grass {
       const h = r.range(0.7, 1);
       const lean = r.range(0.05, 0.3);
       const base = pos.length / 3;
-      const segs = wide > 1 ? 2 : 3;
-      for (let k = 0; k <= segs; k++) {
+      const ca = Math.cos(a), sa = Math.sin(a);
+      const wScale = wide > 1 ? 0.024 * wide : 0.021 * wide;
+      for (let k = 0; k < segs; k++) {
         const t = k / segs;
-        const w = (1 - t * t * 0.92) * 0.021 * wide;
+        const w = (1 - t * t * 0.92) * wScale;
         const l = lean * t * t;
         for (const s of [-1, 1]) {
-          pos.push(ox + Math.cos(a) * w * s + Math.sin(a) * l, t * h, oz + Math.sin(a) * w * s - Math.cos(a) * l);
+          pos.push(ox + ca * w * s + sa * l, t * h, oz + sa * w * s - ca * l);
           aux.push(t, b / blades);
         }
-        if (k < segs) idx.push(base + k * 2, base + k * 2 + 1, base + k * 2 + 2, base + k * 2 + 1, base + k * 2 + 3, base + k * 2 + 2);
+        if (k < segs - 1) idx.push(base + k * 2, base + k * 2 + 1, base + k * 2 + 2, base + k * 2 + 1, base + k * 2 + 3, base + k * 2 + 2);
       }
+      // Pointed tip vertex: preserves blade curvature while halving triangle count.
+      const tip = base + segs * 2;
+      pos.push(ox + sa * lean, h, oz - ca * lean);
+      aux.push(1, b / blades);
+      idx.push(tip - 2, tip - 1, tip);
     }
+    const perTile = Math.max(1, Math.round(count / (n * n)));
+    const tileSize = span / n;
     const g = new THREE.InstancedBufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute('normal', new THREE.Float32BufferAttribute(new Array(pos.length).fill(0).map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
     g.setAttribute('aT', new THREE.Float32BufferAttribute(aux, 2));
     g.setIndex(idx);
-    const rnd = new Float32Array(count * 4);
+    const rnd = new Float32Array(perTile * 4);
     for (let i = 0; i < rnd.length; i++) rnd[i] = r.next();
     g.setAttribute('aRnd', new THREE.InstancedBufferAttribute(rnd, 4));
-    g.instanceCount = count;
+    g.instanceCount = perTile;
     const uCam = { value: new THREE.Vector2() };
     const m = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide });
     m.onBeforeCompile = (s) => {
@@ -57,61 +89,107 @@ export class Grass {
         .replace('#include <common>', `#include <common>\n${GLSL_LAND}\n${GLSL_STORM}\nattribute vec4 aRnd; attribute vec2 aT; uniform vec2 uCam; varying vec3 vCol; varying float vTip;`)
         .replace('#include <begin_vertex>', `
 const float S = ${span.toFixed(1)};
-vec2 wp = uCam + mod(aRnd.xy * S - uCam + S * 0.5, S) - S * 0.5;
+const float T = ${tileSize.toFixed(4)};
+vec2 tileO = modelMatrix[3].xz;
+vec2 tid = floor(tileO / T + 0.5);
+vec4 rnd = fract(aRnd + fract(sin(vec4(dot(tid, vec2(127.1, 311.7)), dot(tid, vec2(269.5, 183.3)), dot(tid, vec2(419.2, 371.9)), dot(tid, vec2(113.5, 271.9)))) * 43758.5453));
+vec2 lp = rnd.xy * T;
+vec2 wp = tileO + lp;
 vec2 hr = heightAt(wp);
 vec4 ld = landAt(wp);
 int ty = int(ld.r * 255.0 + 0.5);
 float d = distance(wp, uCam) / (S * 0.5);
-float keep = step(d, 0.55 + 0.45 * aRnd.w) * smoothstep(0.3, 1.1, hr.y - aRnd.z * 1.1) * (1.0 - smoothstep(0.35, 0.6, ld.b)) * (1.0 - step(0.3, ld.g));
+float keep = ty == 3 ? 0.0 : step(d, 0.55 + 0.45 * rnd.w) * smoothstep(0.3, 1.1, hr.y - rnd.z * 1.1) * (1.0 - smoothstep(0.35, 0.6, ld.b)) * (1.0 - step(0.3, ld.g));
+if (ty == 2) keep *= step(rnd.w, 0.86);
+if (keep < 0.01) { vCol = vec3(0.0); vTip = 0.0; gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
 float H = 0.34; vec3 c0 = vec3(0.10, 0.125, 0.04), c1 = vec3(0.25, 0.27, 0.10); float wd = 1.0;
-float dry = smoothstep(0.35, 0.75, sin(wp.x * 0.021 + 1.3 * sin(wp.y * 0.017)) * sin(wp.y * 0.026 + 1.1 * sin(wp.x * 0.013)) * 0.5 + 0.5 + (aRnd.z - 0.5) * 0.3);
-if (ty == 0) { H = 0.30 + 0.38 * aRnd.z; c1 = mix(vec3(0.21, 0.27, 0.085), vec3(0.43, 0.37, 0.17), aRnd.w * aRnd.z * 1.6); }
-else if (ty == 1) { H = 0.92 + 0.14 * aRnd.z; c0 = vec3(0.23, 0.165, 0.065); c1 = vec3(0.70, 0.52, 0.225) * (0.85 + 0.3 * aRnd.w); wd = 1.25; }
-else if (ty == 2) { H = 1.75 + 0.55 * aRnd.z; c0 = vec3(0.028, 0.042, 0.014); c1 = mix(vec3(0.095, 0.145, 0.042), vec3(0.17, 0.205, 0.065), aRnd.w * aRnd.w); wd = 3.0; keep *= step(aRnd.w, 0.86);
+float dry = smoothstep(0.35, 0.75, sin(wp.x * 0.021 + 1.3 * sin(wp.y * 0.017)) * sin(wp.y * 0.026 + 1.1 * sin(wp.x * 0.013)) * 0.5 + 0.5 + (rnd.z - 0.5) * 0.3);
+if (ty == 0) { H = 0.30 + 0.38 * rnd.z; c1 = mix(vec3(0.21, 0.27, 0.085), vec3(0.43, 0.37, 0.17), rnd.w * rnd.z * 1.6); }
+else if (ty == 1) { H = 0.92 + 0.14 * rnd.z; c0 = vec3(0.23, 0.165, 0.065); c1 = vec3(0.70, 0.52, 0.225) * (0.85 + 0.3 * rnd.w); wd = 1.25; }
+else if (ty == 2) { H = 1.75 + 0.55 * rnd.z; c0 = vec3(0.028, 0.042, 0.014); c1 = mix(vec3(0.095, 0.145, 0.042), vec3(0.17, 0.205, 0.065), rnd.w * rnd.w); wd = 3.0;
   // Planted in rows, with leaves that arch out from the stalk.
-  float rw = ld.a > 0.5 ? wp.x : wp.y; float snap = (floor(rw / 0.95) + 0.5) * 0.95 - rw + (aRnd.x - 0.5) * 0.2; if (ld.a > 0.5) wp.x += snap; else wp.y += snap; }
-else if (ty == 3) { H = 0.0; keep = 0.0; }
+  float rw = ld.a > 0.5 ? wp.x : wp.y; float snap = (floor(rw / 0.95) + 0.5) * 0.95 - rw + (rnd.x - 0.5) * 0.2; if (ld.a > 0.5) { wp.x += snap; lp.x += snap; } else { wp.y += snap; lp.y += snap; } }
 else if (ty == 4) { H = 0.13; c0 = vec3(0.25, 0.2, 0.09); c1 = vec3(0.47, 0.40, 0.19); }
-else { H = 0.13 + 0.10 * aRnd.z + 0.16 * smoothstep(4.0, 8.0, hr.y); c1 = vec3(0.21, 0.225, 0.088); }
-if (ty == 0 || ty == 5) { c1 = mix(c1, vec3(0.40, 0.335, 0.165), dry * 0.75 * aRnd.w); H *= 0.8 + 0.5 * dry; }
-if (aRnd.w > 0.985 && ty == 0) { c1 = aRnd.x > 0.5 ? vec3(0.75, 0.6, 0.12) : vec3(0.66, 0.62, 0.68); H *= 1.25; }
-float a = aRnd.z * 6.283;
+else { H = 0.13 + 0.10 * rnd.z + 0.16 * smoothstep(4.0, 8.0, hr.y); c1 = vec3(0.21, 0.225, 0.088); }
+if (ty == 0 || ty == 5) { c1 = mix(c1, vec3(0.40, 0.335, 0.165), dry * 0.75 * rnd.w); H *= 0.8 + 0.5 * dry; }
+if (rnd.w > 0.985 && ty == 0) { c1 = rnd.x > 0.5 ? vec3(0.75, 0.6, 0.12) : vec3(0.66, 0.62, 0.68); H *= 1.25; }
+float a = rnd.z * 6.283;
 vec3 q = position; q.xz *= wd; q.xz = mat2(cos(a), -sin(a), sin(a), cos(a)) * q.xz;
 if (ty == 1) q.xz *= 1.0 + 0.9 * smoothstep(0.72, 0.86, aT.x) * (1.0 - smoothstep(0.98, 1.0, aT.x));
 if (ty == 2) { float up = aT.x; q.xz += normalize(q.xz + 0.001) * up * up * 0.34; q.y -= up * up * up * 0.26 * step(0.2, aT.y); }
 q.y *= H;
 vec2 w = stormWind(wp);
 float sp = length(w);
-float gust = sin(uTime * (2.2 + sp * 0.12) + wp.x * 0.23 + wp.y * 0.19 + aRnd.w * 2.0) * 0.5 + 0.5;
+float gust = sin(uTime * (2.2 + sp * 0.12) + wp.x * 0.23 + wp.y * 0.19 + rnd.w * 2.0) * 0.5 + 0.5;
 float gw = sin(dot(wp, normalize(w + 0.01)) * 0.09 - uTime * 2.4) * 0.5 + 0.5;
 float bend = (1.0 - exp(-sp * 0.045)) * (0.45 + 0.35 * gust + 0.4 * gw);
 float bt = aT.x * aT.x * bend * H;
 q.xz += normalize(w + 0.001) * bt * 1.05;
 q.y -= bt * bend * 0.55;
-vec3 transformed = vec3(wp.x, hr.x - 0.02, wp.y) + q * keep;
+vec3 transformed = vec3(lp.x, hr.x - 0.02, lp.y) + q * keep;
 if (ty == 2 && aT.x > 0.9 && aT.y < 0.2) c1 = vec3(0.34, 0.27, 0.12);
-vCol = mix(c0, c1, aT.x * (0.75 + 0.35 * gw)) * (0.8 + 0.4 * aRnd.w); vTip = aT.x;`);
+vCol = mix(c0, c1, aT.x * (0.75 + 0.35 * gw)) * (0.8 + 0.4 * rnd.w); vTip = aT.x;`);
       s.fragmentShader = s.fragmentShader
         .replace('#include <common>', '#include <common>\nvarying vec3 vCol; varying float vTip;')
         .replace('#include <map_fragment>', 'diffuseColor.rgb = vCol;')
         .replace('#include <normal_fragment_begin>', 'vec3 normal = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz); vec3 nonPerturbedNormal = normal; float faceDirection = 1.0;');
     };
-    const mesh = new THREE.Mesh(g, m);
-    mesh.frustumCulled = false;
-    mesh.receiveShadow = true;
-    this.mats.push({ uCam });
-    this.group.add(mesh);
+    const tiles: GrassLayer['tiles'] = [];
+    for (let iz = 0; iz < n; iz++) {
+      for (let ix = 0; ix < n; ix++) {
+        const mesh = new THREE.Mesh(g, m);
+        mesh.frustumCulled = false;
+        mesh.receiveShadow = true;
+        this.group.add(mesh);
+        tiles.push({ mesh, ix, iz });
+      }
+    }
+    this.layers.push({ span, n, tileSize, fullCount: perTile, geo: g, uCam, tiles });
   }
 
   /** `small` is for inset cameras, where the outer ring of grass would be invisible. */
-  update(cam: THREE.Vector3, dir: THREE.Vector3, small = false) {
-    if (this.group.children[1]) this.group.children[1].visible = !small;
-    // Shift the patch forward so fewer blades sit behind the camera.
-    this.mats.forEach((m, i) => {
+  update(cam: THREE.Vector3, dir: THREE.Vector3, frustum?: THREE.Frustum, small = false) {
+    const l = Math.hypot(dir.x, dir.z) || 1;
+    const dx = dir.x / l, dz = dir.z / l;
+    for (let i = 0; i < this.layers.length; i++) {
+      const L = this.layers[i];
+      if (i > 0 && small) {
+        for (const t of L.tiles) t.mesh.visible = false;
+        continue;
+      }
+      L.geo.instanceCount = small ? Math.ceil(L.fullCount * 0.45) : L.fullCount;
       const k = i ? 78 : 24;
-      const l = Math.hypot(dir.x, dir.z) || 1;
-      m.uCam.value.set(cam.x + (dir.x / l) * k, cam.z + (dir.z / l) * k);
-    });
+      const cx = cam.x + dx * k, cz = cam.z + dz * k;
+      L.uCam.value.set(cx, cz);
+      const S = L.span, T = L.tileSize, R2 = (S * 0.5) * (S * 0.5);
+      for (const t of L.tiles) {
+        const ox = (t.ix + 0.5) * T, oz = (t.iz + 0.5) * T;
+        const wx = Math.round((cx - ox) / S) * S + t.ix * T;
+        const wz = Math.round((cz - oz) / S) * S + t.iz * T;
+        const qx = wx > cx ? wx - cx : cx > wx + T ? cx - (wx + T) : 0;
+        const qz = wz > cz ? wz - cz : cz > wz + T ? cz - (wz + T) : 0;
+        if (qx * qx + qz * qz > R2) {
+          t.mesh.visible = false;
+          continue;
+        }
+        if (frustum) {
+          const h0 = this.land.terrain(wx, wz);
+          const h1 = this.land.terrain(wx + T, wz);
+          const h2 = this.land.terrain(wx, wz + T);
+          const h3 = this.land.terrain(wx + T, wz + T);
+          const hc = this.land.terrain(wx + T * 0.5, wz + T * 0.5);
+          const y0 = Math.min(h0, h1, h2, h3, hc) - 1.5;
+          const y1 = Math.max(h0, h1, h2, h3, hc) + 3.5;
+          _box.set(_bMin.set(wx - 1.5, y0, wz - 1.5), _bMax.set(wx + T + 1.5, y1, wz + T + 1.5));
+          if (!frustum.intersectsBox(_box)) {
+            t.mesh.visible = false;
+            continue;
+          }
+        }
+        t.mesh.visible = true;
+        t.mesh.position.set(wx, 0, wz);
+      }
+    }
   }
 }
 
@@ -386,24 +464,23 @@ vec3 normal = normalize((viewMatrix * vec4(cr * on.x + sr * on.z, on.y, -sr * on
     this.at.copy(cam);
     const nn = this.models.map(() => 0), nm = this.models.map(() => 0);
     let nc = 0;
-    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), p = new THREE.Vector3(), s = new THREE.Vector3(), id = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1);
     // The camera may move three metres before this runs again, so both versions stay in for that much longer.
     const A = 34 * this.detail, bands = this.models.map((_, k) => this.band(k));
     for (const t of this.trees) {
       if (!t.alive) continue;
       const d = Math.hypot(t.x - cam.x, t.z - cam.z), bush = t.kind === 4;
       if (d > (bush ? Math.min(far, 420) : far)) continue;
-      p.set(t.x, t.y, t.z);
+      _fp.set(t.x, t.y, t.z);
       const k = t.model;
       const [b0, b1] = bands[k];
       if (d < b1 + 3) {
-        m.compose(p, q.setFromAxisAngle(up, t.rot), s.set(t.s, t.s, t.s));
-        if (d < (bush ? A * 0.6 : A) && nn[k] < this.near[k].instanceMatrix.count) this.near[k].setMatrixAt(nn[k]++, m);
-        else this.mid[k].setMatrixAt(nm[k]++, m);
+        _fm.compose(_fp, _fq.setFromAxisAngle(_fUp, t.rot), _fs.set(t.s, t.s, t.s));
+        if (d < (bush ? A * 0.6 : A) && nn[k] < this.near[k].instanceMatrix.count) this.near[k].setMatrixAt(nn[k]++, _fm);
+        else this.mid[k].setMatrixAt(nm[k]++, _fm);
       }
       if (d > b0 - 3) {
         const md = this.models[k];
-        this.cards.setMatrixAt(nc, m.compose(p, id, one));
+        this.cards.setMatrixAt(nc, _fm.compose(_fp, _fId, _fOne));
         this.aCard.setXYZW(nc++, k, t.rot, md.r * 2.12 * t.s, md.h * 1.02 * t.s);
       }
     }

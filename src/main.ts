@@ -95,7 +95,7 @@ async function main() {
   game.vary = !manual;
   const view = new View(r, { ...tier.main });
   const pip = new View(r, tier.pip);
-  const cam2 = new View(r, { samples: 4, skySteps: 1, funnelSteps: 1, atmosScale: 0.1, bloomLevels: 0 });
+  const cam2 = new View(r, { direct: true, samples: Math.min(2, tier.main.samples), skySteps: 0, funnelSteps: 0, atmosScale: 0, bloomLevels: 0 });
   let held: Phase = 'play';
 
   const menu = new Menu($('menu'), {
@@ -208,6 +208,8 @@ async function main() {
 
   let frame = 0;
   const dir = new THREE.Vector3();
+  const frustum = new THREE.Frustum();
+  const projView = new THREE.Matrix4();
   const look2 = () => ({ ...light.mood.look, bloom: 0 });
   const draw = (dt: number) => {
     const m = light.mood;
@@ -216,7 +218,9 @@ async function main() {
     game.cam.updateProjectionMatrix();
     game.cam.updateMatrixWorld(true);
     game.cam.getWorldDirection(dir);
-    world.update(dt, game.cam.position, dir, tier.dist);
+    projView.multiplyMatrices(game.cam.projectionMatrix, game.cam.matrixWorldInverse);
+    frustum.setFromProjectionMatrix(projView);
+    world.update(dt, game.cam.position, dir, tier.dist, frustum);
     r.info.reset();
     r.shadowMap.needsUpdate = true;
     view.render(world.scene, wx.scene, game.cam);
@@ -231,8 +235,21 @@ async function main() {
       if (frame % tier.pipEvery === 0) {
         game.pipCam.updateMatrixWorld(true);
         game.pipCam.getWorldDirection(dir);
-        world.focus(game.pipCam.position, dir);
-        pip.render(world.scene, null, game.pipCam);
+        projView.multiplyMatrices(game.pipCam.projectionMatrix, game.pipCam.matrixWorldInverse);
+        frustum.setFromProjectionMatrix(projView);
+        const pipDist = Math.min(tier.dist, 1200);
+        world.focus(game.pipCam.position, dir, frustum, pipDist);
+        const h = game.hero;
+        const wasCab = h.cabin.visible, wasWeed = h.weed.root.visible, wasDrv = h.driver.root.visible;
+        h.cabin.visible = h.weed.root.visible = h.driver.root.visible = false;
+        try {
+          pip.render(world.scene, null, game.pipCam);
+        } finally {
+          h.cabin.visible = wasCab;
+          h.weed.root.visible = wasWeed;
+          h.driver.root.visible = wasDrv;
+          if (pipDist < tier.dist) world.cullParts(game.cam.position, tier.dist);
+        }
       }
       pip.pFinal.u.uMirror.value = game.pipMirror ? 1 : 0;
       pip.present(look2(), rPip);
@@ -242,11 +259,17 @@ async function main() {
     frame++;
   };
 
-  // Compile everything while the boot sign is still up.
+  // Compile everything while the boot sign is still up, including cab morph and night spotlight variants.
   $('hud').hidden = false;
   layout();
   game.update(1 / 60);
-  for (let i = 0; i < 3; i++) draw(1 / 60);
+  game.hero.weed.setDetail('full');
+  draw(1 / 60);
+  game.hero.weed.setDetail('far');
+  game.hero.update(1 / 60, 0, 1, true, false);
+  draw(1 / 60);
+  game.hero.update(1 / 60, 0, 0, false, false);
+  draw(1 / 60);
   $('hud').hidden = true;
   await boot('Ready', 1);
   $('boot').classList.add('gone');
@@ -264,13 +287,14 @@ async function main() {
     U.uTime.value += game.phase === 'paused' ? 0 : dt;
     draw(game.phase === 'paused' ? 0 : dt);
     // Trade resolution for frame rate, and win it back slowly.
-    if (raw < 0.25) {
+    if (raw < 1.0) {
       sum += raw;
-      if (++cnt === 40) {
+      cnt++;
+      if (cnt === 40 || (cnt >= 10 && sum > 0.45)) {
         const ms = (sum / cnt) * 1000;
         if (ms > 21 && scale > 0.5) {
           if (calm < 0) cap = Math.max(0.5, scale * 0.96);
-          scale = Math.max(0.5, scale * (ms > 30 ? 0.8 : 0.9));
+          scale = Math.max(0.5, scale * (ms > 40 ? 0.72 : ms > 30 ? 0.8 : 0.9));
           calm = 0;
           layout();
         } else if (ms < 17.6 && ++calm > 8 && scale < cap) {
