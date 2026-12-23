@@ -43,6 +43,8 @@ export const U = {
   uStormR: { value: 6500 },
   uFog: { value: 0.00022 },
   uRain: { value: 0 },
+  /** 0..1: rain wrapped right round the tornado, hiding it. */
+  uVeil: { value: 0 },
   uRainDir: { value: new THREE.Vector2(0.4, -0.9) },
   uWet: { value: 0 },
 };

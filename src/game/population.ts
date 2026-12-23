@@ -62,6 +62,10 @@ export interface Car {
   spin: number;
   passed: boolean;
   hitT: number;
+  /** Turned this far from the way the lane runs: a roadblock, or somebody's bad day. */
+  yaw: number;
+  /** Thrown by the storm at a marked spot: start, end, clock and flight time. */
+  fly: { x0: number; y0: number; z0: number; x: number; z: number; t: number; T: number } | null;
 }
 
 const PAINT = ['#7d8589', '#b3b6b2', '#5a1512', '#182c44', '#1d1f20', '#d2d0c6', '#6b5a3c', '#1f3b2e', '#8c3f16'];
@@ -110,18 +114,26 @@ export class Traffic {
     this.group.add(group);
     return {
       group, shell, panes, wheels, model, kind, on: false, state: 'drive', road: null, s: 0, lane: 1, dir: 1, speed: 0, cruise: 20, heading: 0,
-      p: new THREE.Vector3(), v: new THREE.Vector3(), q: new THREE.Quaternion(), w: new THREE.Vector3(), spin: 0, passed: false, hitT: 0,
+      p: new THREE.Vector3(), v: new THREE.Vector3(), q: new THREE.Quaternion(), w: new THREE.Vector3(), spin: 0, passed: false, hitT: 0, yaw: 0, fly: null,
     };
   }
 
+  onCrash: (c: Car) => void = () => {};
   clear() {
     for (const c of this.cars) {
       c.on = false;
+      c.fly = null;
       c.group.visible = false;
     }
   }
   get active() {
     return this.cars.reduce((n, c) => n + (c.on ? 1 : 0), 0);
+  }
+
+  drop(c: Car) {
+    c.on = false;
+    c.fly = null;
+    c.group.visible = false;
   }
 
   /** Puts an idle car on a road. `lane` is the signed offset from the centre line, right of the tangent. */
@@ -144,6 +156,8 @@ export class Traffic {
     c.speed = state === 'drive' ? cruise : 0;
     c.passed = false;
     c.hitT = 0;
+    c.yaw = 0;
+    c.fly = null;
     c.v.set(0, 0, 0);
     c.w.set(0, 0, 0);
     this.follow(c, 0);
@@ -182,7 +196,7 @@ export class Traffic {
     const a = this.world.land.roads.at(c.road!, c.s);
     c.p.set(a.x - a.tz * c.lane, 0, a.z + a.tx * c.lane);
     c.p.y = this.world.land.ground(c.p.x, c.p.z);
-    c.heading = Math.atan2(a.tx * c.dir, a.tz * c.dir);
+    c.heading = Math.atan2(a.tx * c.dir, a.tz * c.dir) + c.yaw;
     c.v.set(Math.sin(c.heading) * c.speed, 0, Math.cos(c.heading) * c.speed);
     c.q.setFromAxisAngle(_v.set(0, 1, 0), c.heading);
     const ahead = this.world.land.ground(c.p.x + Math.sin(c.heading) * 1.6, c.p.z + Math.cos(c.heading) * 1.6);
@@ -233,6 +247,22 @@ export class Traffic {
           c.v.addScaledVector(_w, 0.1);
           c.v.y += 3;
           c.w.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(4);
+        }
+      } else if (c.fly) {
+        // A fixed arc, so the mark on the road never lies.
+        const f = c.fly, g = this.world.land.ground(f.x, f.z) + 0.3;
+        f.t += dt;
+        const k = Math.min(1, f.t / f.T), vx = (f.x - f.x0) / f.T, vz = (f.z - f.z0) / f.T;
+        c.p.set(f.x0 + vx * f.t, f.y0 + (g - f.y0) * k + 34 * 4 * k * (1 - k), f.z0 + vz * f.t);
+        c.v.set(vx, 0, vz);
+        const w = c.w.length();
+        if (w > 0.01) c.q.premultiply(_q.setFromAxisAngle(_w.copy(c.w).divideScalar(w), w * dt)).normalize();
+        if (k === 1) {
+          c.fly = null;
+          c.v.multiplyScalar(0.1);
+          c.w.multiplyScalar(0.4);
+          this.crumple(c, c.p.x + 1, c.p.z + 1, -0.7, -0.7, 1);
+          this.onCrash(c);
         }
       } else tumble(c, this.world, dt, clamp(5.5 / c.model.mass, 0.001, 0.005), 0.9, 2.2, 0.6);
 
@@ -403,6 +433,8 @@ export interface Cow {
   p: THREE.Vector3; v: THREE.Vector3; q: THREE.Quaternion; w: THREE.Vector3; heading: number; speed: number; t: number; landed: number;
   /** Set when the cattle job throws this cow at a known landing spot. */
   target: THREE.Vector3 | null; slot: number;
+  /** Standing on a road until something comes. */
+  road: boolean;
   /** Where it touched down on the truck, in the truck's own space. */
   from: THREE.Vector3; fromQ: THREE.Quaternion;
 }
@@ -418,7 +450,7 @@ export class Cattle {
 
   constructor(private world: World) {
     for (let i = 0; i < 34; i++)
-      this.cows.push({ i, on: false, state: 'graze', p: new THREE.Vector3(), v: new THREE.Vector3(), q: new THREE.Quaternion(), w: new THREE.Vector3(), heading: 0, speed: 0, t: 0, landed: 0, target: null, slot: 0, from: new THREE.Vector3(), fromQ: new THREE.Quaternion() });
+      this.cows.push({ i, on: false, state: 'graze', p: new THREE.Vector3(), v: new THREE.Vector3(), q: new THREE.Quaternion(), w: new THREE.Vector3(), heading: 0, speed: 0, t: 0, landed: 0, target: null, slot: 0, road: false, from: new THREE.Vector3(), fromQ: new THREE.Quaternion() });
   }
   clear() {
     for (const c of this.cows) this.remove(c);
@@ -443,6 +475,7 @@ export class Cattle {
     c.t = Math.random() * 5;
     c.target = null;
     c.landed = 0;
+    c.road = false;
     return c;
   }
   /** Keeps grazing cattle in pasture around the player. */
@@ -530,7 +563,7 @@ export class Cattle {
           c.speed = damp(c.speed, c.state === 'run' ? (panic ? 7.5 : 1.1) : 0, 3, dt);
           c.p.x += Math.sin(c.heading) * c.speed * dt;
           c.p.z += Math.cos(c.heading) * c.speed * dt;
-          c.p.y = this.world.land.terrain(c.p.x, c.p.z);
+          c.p.y = c.road ? this.world.land.ground(c.p.x, c.p.z) : this.world.land.terrain(c.p.x, c.p.z);
           c.q.slerp(_q.setFromAxisAngle(_v.set(0, 1, 0), c.heading), sat(dt * 6));
         }
       }

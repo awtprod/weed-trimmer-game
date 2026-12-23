@@ -15,11 +15,13 @@ export interface Save {
   /** How much the truck helps you stay on the road. */
   help: Help;
   seenHelp: boolean;
+  /** Times each mission was started, and what turned up lately, newest first, so the next go is different. */
+  runs: Record<string, { n: number; last: string[] }>;
 }
 const KEY = 'back-up-save';
 const fresh = (): Save => ({
   v: 1, cash: 0, best: {}, up: { gear: 0, engine: 0, tyres: 0, armor: 0, scream: 0 }, paint: 'gunmetal', owned: ['gunmetal'], quality: 'high',
-  vol: { master: 0.9, sfx: 0.85, music: 0.5, voice: 1 }, shake: true, steerByScreen: true, help: 'full', seenHelp: false,
+  vol: { master: 0.9, sfx: 0.85, music: 0.5, voice: 1 }, shake: true, steerByScreen: true, help: 'full', seenHelp: false, runs: {},
 });
 const num = (v: unknown, a: number, b: number, d: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(b, Math.max(a, v)) : d);
 
@@ -41,6 +43,8 @@ export function load(): Save {
     if (['full', 'some', 'off'].includes(raw.help as string)) s.help = raw.help as Help;
     s.steerByScreen = raw.steerByScreen !== false;
     s.seenHelp = raw.seenHelp === true;
+    if (raw.runs && typeof raw.runs === 'object')
+      for (const [k, q] of Object.entries(raw.runs)) s.runs[k] = { n: Math.round(num(q?.n, 0, 1e6, 0)), last: Array.isArray(q?.last) ? q.last.filter((t) => typeof t === 'string').slice(0, 60) : [] };
   } catch {
     // Private browsing or a corrupt save: play with a fresh one.
   }

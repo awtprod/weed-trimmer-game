@@ -53,6 +53,9 @@ These drive the real game in Chrome with a GPU. Start the dev server first.
     node tools/perf.mjs high,medium             # real-time frame rate
     node tools/human.mjs backup 60 full,off ok  # late, clumsy key presses: share of time on the road per steering help
     node tools/speed.mjs                        # speed and storm distance for each pedal
+    node tools/deals.mjs                       # starts every mission 12 times and says how alike the goes are
+    node tools/vary.mjs trailer routes         # plays a mission on every road it can use; also: events, or a number of random goes
+    node tools/look-deal.mjs events            # pictures of the surprises, or skies
     node tools/forward.mjs                      # the forward gear in every mission, and that it is still a bad way to escape
     node tools/mirror.mjs out.png               # flicker in the mirror over a long drive
     node tools/sky.mjs sky backup:300:low       # stills of the storm at a set distance

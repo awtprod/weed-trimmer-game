@@ -3,7 +3,7 @@ import type { Music, Sound } from '../audio/engine';
 import type { Voice } from '../audio/voice';
 import type { Action, Input } from '../core/input';
 import { lerp, clamp, damp, sat, TAU, wrapAngle } from '../core/math';
-import type { Save } from '../core/save';
+import { Save, store } from '../core/save';
 import type { Weather } from '../storm/fx';
 import type { Lighting } from '../storm/moods';
 import { U } from '../storm/shared';
@@ -18,7 +18,9 @@ import type { Road } from '../world/roads';
 import type { World } from '../world/world';
 import type { FaceCam } from './facecam';
 import { chatLine, Mission, MISSIONS } from './missions';
+import { deal, Deal, SKY, plain, Side, Want } from './deal';
 import { Cattle, Cow, Crowd, Traffic } from './population';
+import { Scene, Surprises } from './surprises';
 
 export type Phase = 'title' | 'play' | 'caught' | 'won' | 'lost' | 'paused';
 export type CamMode = 'storm' | 'road' | 'cab';
@@ -35,10 +37,12 @@ const _q2 = new THREE.Quaternion();
 const _e = new THREE.Euler();
 /** Top of the mattress on the roof. */
 const PAD_TOP = 1.95;
+/** What a side job pays. */
+const SIDE_PAY = 1500;
 /** Cows that may hit the ground before the job is lost. */
 const COWS_LOST = 8;
 
-interface Pickup { on: boolean; kind: 'drink' | 'wrench'; x: number; y: number; z: number; mesh: THREE.Group }
+interface Pickup { on: boolean; kind: 'drink' | 'wrench' | 'crate'; x: number; y: number; z: number; mesh: THREE.Group }
 interface Drop { cow: Cow; lat: number; x0: number; z0: number; x: number; y: number; z: number; t: number; T: number; ring: THREE.Mesh }
 
 /** Fallback camera spots for tight places: turn round the truck, height above it. */
@@ -73,6 +77,16 @@ export class Game {
   radio = 0;
   onEnd: (r: Result) => void = () => {};
   onPause: () => void = () => {};
+
+  /** Off for tests that need the same run every time. */
+  vary = true;
+  /** Forces parts of the next deal. */
+  want: Want = {};
+  dealt!: Deal;
+  readonly surprises: Surprises;
+  /** The side job: how far along, whether it is over, and the counts it is judged on. */
+  private side: { job: Side; at: number; state: 'open' | 'done' | 'lost' } | null = null;
+  private tally = { grab: 0, smash: 0, honk: 0, loud: 0, close: 0, hits: 0, off: 0 };
 
   private road!: Road;
   private t = 0;
@@ -140,7 +154,7 @@ export class Game {
   private zone: THREE.Mesh;
   private readonly ringGeo = new THREE.RingGeometry(1.7, 2.3, 40).rotateX(-Math.PI / 2);
   private hud: HudState = {
-    goal: '', big: '', progress: 0, hint: '', mph: 0, gear: 'R', scream: 1, health: 100, gapFt: 0, stormName: '', danger: 0, hideStorm: false, viewers: 4, steer: 0, behind: 999, turn: null, turnFt: 0, cue: null, balance: null,
+    goal: '', big: '', progress: 0, hint: '', mph: 0, gear: 'R', scream: 1, health: 100, gapFt: 0, stormName: '', danger: 0, hideStorm: false, viewers: 4, steer: 0, behind: 999, turn: null, turnFt: 0, cue: null, balance: null, side: null,
   };
 
   constructor(
@@ -158,6 +172,15 @@ export class Game {
     this.zone.visible = false;
     world.scene.add(this.traffic.group, this.cattle.mesh, this.crowd.group, this.trailer.group, this.finish, this.zone);
     for (let i = 0; i < 6; i++) this.pickups.push(this.buildPickup(i % 3 === 2 ? 'wrench' : 'drink'));
+    for (let i = 0; i < 6; i++) this.pickups.push(this.buildPickup('crate'));
+    this.surprises = new Surprises(this);
+    this.traffic.onCrash = (c) => {
+      const d = c.p.distanceTo(this.truck.p);
+      this.snd.crash(clamp(1.1 - d / 160, 0.2, 1), 'car');
+      this.shake(clamp(0.5 - d / 180, 0, 0.45));
+      this.wx.burst('dust', 16, c.p.x, c.p.y + 0.4, c.p.z, 6, 3, 0, 0, 2);
+      this.wx.burst('spark', 34, c.p.x, c.p.y + 0.5, c.p.z, 9, 5);
+    };
 
     this.truck.onHit = (h) => this.hit(h.speed, h.x, h.y, h.z, h.nx, h.nz, h.kind, h.soft);
     this.traffic.onHit = (c, sp) => {
@@ -230,6 +253,7 @@ export class Game {
     };
     world.onBreak = (e) => {
       const d = Math.hypot(e.x - this.truck.p.x, e.z - this.truck.p.z);
+      if (e.by === 'car' && d < 12) this.tally.smash++;
       if (d > 520) return;
       if (e.kind === 'pole') {
         this.wx.burst('blue', 34, e.x, e.y + 8, e.z, 7, 5);
@@ -261,14 +285,27 @@ export class Game {
     return g;
   }
 
+  /** Sets a sponsor crate down on the road. */
+  crate(x: number, y: number, z: number) {
+    const p = this.pickups.find((q) => !q.on && q.kind === 'crate');
+    if (!p) return;
+    Object.assign(p, { on: true, x, y: y + 1.05, z });
+    p.mesh.visible = true;
+    p.mesh.position.set(x, p.y, z);
+  }
+
   private buildPickup(kind: Pickup['kind']): Pickup {
     const g = new THREE.Group();
     const m = new Mesher();
-    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 0.3, emissive: kind === 'drink' ? '#f0b51c' : '#4be08b', emissiveIntensity: 0.55 });
+    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 0.3, emissive: kind === 'drink' ? '#f0b51c' : kind === 'crate' ? '#c47a35' : '#4be08b', emissiveIntensity: kind === 'crate' ? 0.3 : 0.55 });
     if (kind === 'drink') m.cyl(0, 0, 0, 0.3, 0.95, '#f0b51c').cyl(0, 0.52, 0, 0.3, 0.1, '#d5d8d5', [0, 0, 0], 0.25).cyl(0, -0.52, 0, 0.25, 0.1, '#d5d8d5', [0, 0, 0], 0.3).box(0, 0.05, 0.3, 0.32, 0.4, 0.04, '#1b1a14');
-    else m.box(0, 0, 0, 0.16, 1.0, 0.1, '#4be08b').torus(0, 0.6, 0, 0.19, 0.075, '#4be08b', [0, 0, 2.1], 4.6).torus(0, -0.58, 0, 0.13, 0.06, '#4be08b');
+    else if (kind === 'crate') {
+      m.box(0, 0, 0, 1.05, 0.95, 1.05, '#b9793f');
+      for (const e of [-1, 1]) for (const s of [-1, 1]) m.box(e * 0.5, 0, s * 0.5, 0.14, 1.03, 0.14, '#6f4522').box(0, e * 0.45, s * 0.53, 1.1, 0.13, 0.04, '#6f4522').box(s * 0.53, e * 0.45, 0, 0.04, 0.13, 1.1, '#6f4522');
+      m.box(0, 0, 0, 1.12, 0.3, 1.12, '#f0b51c');
+    } else m.box(0, 0, 0, 0.16, 1.0, 0.1, '#4be08b').torus(0, 0.6, 0, 0.19, 0.075, '#4be08b', [0, 0, 2.1], 4.6).torus(0, -0.58, 0, 0.13, 0.06, '#4be08b');
     g.add(new THREE.Mesh(m.build(), mat));
-    const r = new THREE.Mesh(this.ringGeo, new THREE.MeshBasicMaterial({ color: kind === 'drink' ? '#f0b51c' : '#4be08b', transparent: true, opacity: 0.5 }));
+    const r = new THREE.Mesh(this.ringGeo, new THREE.MeshBasicMaterial({ color: kind === 'wrench' ? '#4be08b' : '#f0b51c', transparent: true, opacity: 0.5 }));
     r.scale.setScalar(0.5);
     r.position.y = -1;
     g.add(r);
@@ -290,8 +327,11 @@ export class Game {
     this.hero.setPaint(PAINTS.find((p) => p.id === this.save.paint) ?? PAINTS[0]);
   }
 
-  start(m: Mission) {
+  start(asked: Mission) {
     this.clean();
+    const written = asked.from ?? asked;
+    const go = (this.dealt = this.vary ? deal(written, this.save, this.want) : plain(written)), m = go.m;
+    store(this.save);
     this.mission = m;
     this.phase = 'play';
     this.road = this.world.road(m.road);
@@ -338,17 +378,29 @@ export class Game {
     this.pickS = 260;
     this.bestStart = this.save.best[m.id]?.score ?? 0;
     // Second time round he has something new to say instead of the whole briefing.
-    const again = this.briefed.has(m.id);
+    const again = this.briefed.has(m.id) || go.n > 0;
     this.briefed.add(m.id);
-    this.voice.sequence(again ? (Math.random() < 0.4 ? [this.voice.pick('dana_again'), this.voice.pick('again')] : [this.voice.pick('again')]) : m.intro.map((l) => (l === 'backup' ? this.voice.pick('backup') : l)));
+    this.voice.sequence(again ? this.opening(m, go) : m.intro.map((l) => (l === 'backup' ? this.voice.pick('backup') : l)));
+    this.side = go.side && { job: go.side, at: 0, state: 'open' };
+    this.surprises.start(go.events, m.kind === 'endless' || m.kind === 'free', go.n || Object.keys(this.want).length ? 13 + Math.random() * 7 : 30);
     this.music.playing = true;
     this.music.station = this.radio === 2 ? 2 : m.mood === 'night' ? 1 : this.radio;
     this.fillRoad(true);
     this.ui.reset();
     this.openT = this.save.shake ? 0 : 9;
     this.slowT = this.slowAt = 0;
-    this.ui.card(this.save.shake ? { tag: `Exit ${m.exit}`, title: m.title } : null);
+    this.ui.card(this.save.shake ? { tag: `Exit ${m.exit}`, title: m.title, note: go.note } : null);
     for (let i = 0; i < 3; i++) this.chat('idle');
+  }
+
+  /** What gets said at the start of a repeat: the job, where you are this time, or what the sky is doing. */
+  private opening(m: Mission, go: Deal) {
+    const v = this.voice, job = m.intro.filter((l) => /^(m\d|free)_/.test(l)), radio = job.find((l) => !l.includes('weed')), him = job.find((l) => l.includes('weed'));
+    const sky = { dust: 'in_dust', dusk: 'in_dusk', dawn: 'in_dawn', night: 'in_night', green: 'in_green' }[m.mood as string];
+    const notes = [go.newRoad ? 'in_road' : '', go.newRoad ? 'in_road_dana' : '', sky ?? '', sky ?? '', 'again', 'dana_again'].filter(Boolean);
+    const a = notes[Math.floor(Math.random() * notes.length)], dana = a.includes('dana');
+    const b = dana ? him ?? 'backup' : radio;
+    return (dana ? [a, b] : [b, a]).filter((l): l is string => !!l).map((l) => v.pick(l));
   }
 
   private endS() {
@@ -356,6 +408,9 @@ export class Game {
   }
 
   private clean() {
+    this.surprises.stop();
+    this.side = null;
+    this.tally = { grab: 0, smash: 0, honk: 0, loud: 0, close: 0, hits: 0, off: 0 };
     for (const d of this.drops) this.world.scene.remove(d.ring);
     for (const p of this.probes) p.remove();
     this.hero.load(0);
@@ -418,7 +473,10 @@ export class Game {
     if (a === 'camera') {
       this.mode = this.mode === 'storm' ? 'road' : this.mode === 'road' ? 'cab' : 'storm';
       this.ui.pop({ storm: 'Storm view', road: 'Road view', cab: 'Driver view' }[this.mode]);
-    } else if (a === 'horn') this.snd.horn();
+    } else if (a === 'horn') {
+      this.snd.horn();
+      if (this.tornado.strength > 0.35 && this.tornado.gapTo(this.truck.p.x, this.truck.p.z) < 200) this.tally.honk++;
+    }
     else if (a === 'radio') {
       this.radio = (this.radio + 1) % 3;
       this.music.station = this.radio;
@@ -470,6 +528,7 @@ export class Game {
     }
     // Scraping along several rail sections is one mistake, not five.
     const again = this.t - this.hitAt < 0.9 && speed < this.hitV * 1.2 ? 0.35 : 1;
+    if (speed > 4 && again === 1) this.tally.hits++;
     if (again === 1) {
       this.hitAt = this.t;
       this.hitV = speed;
@@ -547,8 +606,13 @@ export class Game {
     const endless = m.kind === 'endless';
     const score = Math.round(this.score);
     const medal = won || endless ? (score >= m.gold ? 3 : score >= m.silver ? 2 : won || score > 4000 ? 1 : 0) : 0;
-    const cash = Math.round(m.kind === 'free' ? this.filmed : score * (won || endless ? 0.35 : 0.08));
     const extra: [string, string][] = [];
+    const q = this.side;
+    if (q?.job.keep && q.state === 'open') q.state = won && (q.job.id !== 'shiny' || this.truck.health >= q.job.need) ? 'done' : 'lost';
+    // Finished is finished, even if the tornado wins afterwards.
+    const paid = q?.state === 'done' ? SIDE_PAY : 0;
+    if (q) extra.push([`Side job: ${q.job.text.charAt(0).toLowerCase()}${q.job.text.slice(1)}`, paid ? `done, $${fmt(paid)}` : 'not done']);
+    const cash = paid + Math.round(m.kind === 'free' ? this.filmed : score * (won || endless ? 0.35 : 0.08));
     if (m.kind === 'cows') extra.push(['Cows on the roof', `${this.roof.length} of 5`], ['Cows missed', `${this.missed}, you lose at ${COWS_LOST}`]);
     if (m.kind === 'probes') extra.push(['Probes hit', `${this.probeHits} of 5`]);
     if (m.kind === 'film' || m.kind === 'free') extra.push(['Peak viewers', fmt(this.peak)]);
@@ -557,7 +621,7 @@ export class Game {
     this.save.cash += cash;
     const prev = this.save.best[m.id];
     if (m.kind !== 'free' && (won || endless)) this.save.best[m.id] = { score: Math.max(prev?.score ?? 0, score), medal: Math.max(prev?.medal ?? 0, medal) };
-    this.onEnd({ won, mission: m, score, medal, cash, feet: this.feet * FT, seconds: this.t, topMph: this.top * MPH, near: this.near, reason: this.reason, best: score > this.bestStart && (won || endless), extra });
+    this.onEnd({ won, mission: m.from ?? m, score, medal, cash, feet: this.feet * FT, seconds: this.t, topMph: this.top * MPH, near: this.near, reason: this.reason, best: score > this.bestStart && (won || endless), extra });
   }
 
   update(dt: number) {
@@ -673,6 +737,8 @@ export class Game {
 
     if (live) {
       this.rules(dt, gap, storm, near);
+      if (this.stage === 0 && this.phase === 'play') this.surprises.update(dt, this.scene(near, gap));
+      this.sideJob(dt, gap, storm, near);
       this.director(dt, gap, storm, near);
       this.fillRoad(false);
       this.collect(dt);
@@ -721,6 +787,41 @@ export class Game {
     this.camera(dt, gap);
     this.tyres(dt);
     this.readouts(dt, gap, storm, near);
+  }
+
+  scene(near = this.world.land.roads.nearest(this.truck.p.x, this.truck.p.z, 60, this.mission.kind === 'free' ? undefined : this.road), gap = this.tornado.gapTo(this.truck.p.x, this.truck.p.z)): Scene {
+    const m = this.mission;
+    // On an open chase, whichever way along the road the tailgate points.
+    const dir = m.kind === 'free' && near ? (this.truck.forward(_u).x * near.tx + _u.z * near.tz > 0 ? -1 : 1) : m.dir;
+    return { road: this.road, s: this.s, dir, t: this.t, left: m.length ? m.length - this.prog : 1e6, gap, onRoad: !!near && near.road === this.road && near.dist < near.road.half + 4 };
+  }
+  /** Which way the camera looks, for things that should happen in view. */
+  get facing() {
+    return this.camYaw;
+  }
+
+  /** The extra job on the side: counts it, and says when it is done or gone. */
+  private sideJob(dt: number, gap: number, storm: boolean, near: ReturnType<World['land']['roads']['nearest']>) {
+    const q = this.side, n = this.tally;
+    if (this.truck.boosting) n.loud += dt;
+    if (storm && gap > 0 && gap * FT < 200) n.close += dt;
+    n.off = near && near.dist < near.road.half + 2.5 ? 0 : n.off + dt;
+    if (!q) return void (this.hud.side = null);
+    const j = q.job;
+    q.at = { near: this.near, fast: Math.max(0, -this.truck.long) * MPH, close: n.close, grab: n.grab, loud: n.loud, smash: n.smash, honk: n.honk, clean: n.hits, quiet: n.loud, road: n.off, shiny: this.truck.health }[j.id];
+    if (q.state === 'open') {
+      if (j.keep ? (j.id === 'clean' && n.hits > 0) || (j.id === 'quiet' && n.loud > 0.1) || (j.id === 'road' && n.off > 1.5) : q.at >= j.need) {
+        q.state = j.keep ? 'lost' : 'done';
+        if (q.state === 'done') this.sidePaid();
+      }
+    }
+    const most = j.id === 'fast' ? this.top * MPH : q.at;
+    this.hud.side = { state: q.state, text: q.state === 'done' ? `${j.text}: done` : j.keep || q.state === 'lost' ? `Side job: ${j.text.charAt(0).toLowerCase()}${j.text.slice(1)}` : `Side job: ${j.text.charAt(0).toLowerCase()}${j.text.slice(1)} (${Math.floor(Math.min(most, j.need))})` };
+  }
+  private sidePaid() {
+    this.ui.pop(`Side job done, $${fmt(SIDE_PAY)}`, '#7ff0ae');
+    this.snd.good(4);
+    this.voice.say('side', 3, 0);
   }
 
   /** Mission-specific goals. */
@@ -778,13 +879,14 @@ export class Game {
         const now = (['cone', 'stovepipe', 'drill', 'multi', 'wedge'] as ShapeId[])[Math.min(4, lv)];
         this.tornado.morph(now);
         this.tornado.live({ arc: ['trunk', 'bowl', 'multi', now], hold: 16, twins: 0.35 }, 15);
-        const mood = (['supercell', 'golden', 'green', 'steel', 'night'] as const)[lv % 5];
+        const mood = this.dealt.moods[(lv - 1) % this.dealt.moods.length];
         // Swap the light on a lightning strike so the cut is hidden by the flash.
         this.wx.strike(this.cam.position, this.camYaw, 700);
         this.light.set(mood);
-        this.wx.rainAmount = [0.15, 0, 0.5, 0.35, 1][lv % 5];
-        this.wx.hailAmount = lv % 5 === 2 ? 0.35 : 0;
-        this.wx.boltEvery = lv % 5 === 4 ? 3.5 : 9;
+        Object.assign(m, { mood, rain: SKY[mood].rain, hail: SKY[mood].hail, bolts: mood === 'night' ? 3.5 : 9 });
+        this.wx.rainAmount = m.rain;
+        this.wx.hailAmount = m.hail;
+        this.wx.boltEvery = m.bolts;
         this.ui.pop(`Stage ${lv + 1}: ${SHAPES[now].name}`, '#f0b51c');
         this.snd.good(lv);
       }
@@ -1158,6 +1260,14 @@ export class Game {
     const h = this.hud;
     h.turn = null;
     h.cue = this.mission.kind === 'cows' ? this.cue : null;
+    const sc = this.scene(near, gap), bar = h.cue ? null : this.surprises.next(sc);
+    if (bar && sc.onRoad) {
+      const a = this.world.land.roads.at(sc.road, sc.s + sc.dir * Math.max(4, bar.d)), f = tr.forward(_s);
+      // How far the clear side is from the line the truck is on now, across the road.
+      const off = ((a.x - a.tz * bar.lat - tr.p.x) * f.z - (a.z + a.tx * bar.lat - tr.p.z) * f.x) * -1, now = (near?.side ?? 0) - bar.lat;
+      const side = Math.abs(now) < 1.5 ? null : off > 0 === (this.mode !== 'road') ? 'right' : 'left';
+      h.cue = { side, text: side ? `${bar.name}! Go ${side}` : `${bar.name}! Stay there` };
+    }
     h.behind = 999;
     if (near && near.road.kind !== 'street') {
       const travel = -vl > 2 ? Math.sign(-(tr.forward(_v).x * near.tx + _v.z * near.tz)) || m.dir : 0;
@@ -1236,8 +1346,8 @@ export class Game {
   private spawnCar(road: Road, s: number, dir: 1 | -1, parked: boolean) {
     for (const c of this.traffic.cars) if (c.on && c.road === road && Math.abs(c.s - s) < 15) return;
     const side = Math.random() < 0.5 ? 1 : -1;
-    if (parked) this.traffic.place(road, s, dir, 'parked', 0, ['suv', 'tour', 'pickup', 'news', 'police', 'sedan'], side * (road.half + 0.6));
-    else this.traffic.place(road, s, dir, 'drive', this.mission.kind === 'convoy' ? 5 + Math.random() * 7 : 8 + Math.random() * 7, road.kind === 'dirt' ? ['pickup', 'tractor', 'suv'] : undefined);
+    if (parked) this.traffic.place(road, s, dir, 'parked', 0, this.dealt.cars ?? ['suv', 'tour', 'pickup', 'news', 'police', 'sedan'], side * (road.half + 0.6));
+    else this.traffic.place(road, s, dir, 'drive', this.mission.kind === 'convoy' ? 5 + Math.random() * 7 : 8 + Math.random() * 7, road.kind === 'dirt' ? ['pickup', 'tractor', 'suv'] : this.dealt.cars);
   }
 
   private collect(dt: number) {
@@ -1265,7 +1375,11 @@ export class Game {
       if (d < 2.9) {
         p.on = false;
         p.mesh.visible = false;
-        if (p.kind === 'drink') {
+        this.tally.grab++;
+        if (p.kind === 'crate') {
+          this.score += 400;
+          this.ui.pop('Sponsor crate +400', '#f0b51c');
+        } else if (p.kind === 'drink') {
           this.scream = 1;
           this.score += 200;
           this.ui.pop('Pull Cord Energy: scream refilled', '#f0b51c');

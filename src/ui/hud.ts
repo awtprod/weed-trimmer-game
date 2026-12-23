@@ -13,6 +13,8 @@ const ARROW = '<svg viewBox="0 0 32 32" aria-hidden="true"><path fill="currentCo
 export const fmt = (n: number) => Math.round(n).toLocaleString('en-US');
 
 export interface HudState {
+  /** The extra job, with how it is going. */
+  side: { text: string; state: 'open' | 'done' | 'lost' } | null;
   goal: string; big: string; progress: number; hint: string;
   mph: number; gear: string; scream: number; health: number;
   gapFt: number; stormName: string; danger: number; hideStorm: boolean;
@@ -38,7 +40,7 @@ export class Hud {
   constructor(readonly root: HTMLElement, input: Input) {
     root.innerHTML = `
 <div id="edge"></div>
-<section id="goal"><h2></h2><div class="n"></div><div class="bar"><i></i></div><p class="hint"></p></section>
+<section id="goal"><h2></h2><div class="n"></div><div class="bar"><i></i></div><p class="hint"></p><p class="side" hidden></p></section>
 <div id="pip"><canvas width="560" height="238"></canvas></div>
 <div id="turn" hidden>${ARROW}<span></span></div>
 <div id="radar"><canvas width="300" height="300"></canvas></div>
@@ -52,12 +54,12 @@ export class Hud {
 <div id="dash"><div><span class="gear">R</span><span class="spd"><span></span><small>mph</small></span></div>
 <div class="meter scream"><span>Scream</span><div><i></i></div></div><div class="meter hull"><span>Truck</span><div><i></i></div></div></div>
 <div id="pads"></div>
-<div class="bars" aria-hidden="true"><i></i><i></i></div><div id="card" hidden><span></span><b></b></div>`;
+<div class="bars" aria-hidden="true"><i></i><i></i></div><div id="card" hidden><span></span><b></b><i></i></div>`;
     const q = (s: string) => root.querySelector(s) as HTMLElement;
     this.pip = q('#pip');
     this.face = q('#face');
     Object.assign(this.n, {
-      goal: q('#goal h2'), big: q('#goal .n'), bar: q('#goal .bar i'), barBox: q('#goal .bar'), hint: q('#goal .hint'), gap: q('#gap'), gapN: q('#gap b'), gapS: q('#gap span'), chat: q('#chat'), view: q('#face .v'),
+      goal: q('#goal h2'), big: q('#goal .n'), bar: q('#goal .bar i'), barBox: q('#goal .bar'), hint: q('#goal .hint'), side: q('#goal .side'), gap: q('#gap'), gapN: q('#gap b'), gapS: q('#gap span'), chat: q('#chat'), view: q('#face .v'),
       say: q('#say'), pop: q('#pop'), marks: q('#marks'), bal: q('#balance'), balN: q('#balance i'), gear: q('#dash .gear'), spd: q('#dash .spd span'), scream: q('.meter.scream i'), hull: q('.meter.hull i'), hullBox: q('.meter.hull'), edge: q('#edge'), turn: q('#turn'), turnN: q('#turn span'),
     });
     this.guide = (q('#pip canvas') as HTMLCanvasElement).getContext('2d')!;
@@ -72,13 +74,16 @@ export class Hud {
     if (!on) this.cardT = window.setTimeout(() => ((this.root.querySelector('#card') as HTMLElement).hidden = true), 400);
   }
   /** Opening title, how it ended, or nothing. */
-  card(m: { tag: string; title: string; end?: boolean } | null) {
+  card(m: { tag: string; title: string; note?: string; end?: boolean } | null) {
     const c = this.root.querySelector('#card') as HTMLElement;
     clearTimeout(this.cardT);
     c.hidden = true;
     if (!m) return;
     c.querySelector('span')!.textContent = m.tag;
     c.querySelector('b')!.textContent = m.title;
+    const i = c.querySelector('i')!;
+    i.textContent = m.note ?? '';
+    i.hidden = !m.note;
     c.classList.toggle('end', !!m.end);
     c.classList.toggle('bad', m.tag === 'You lost');
     void c.offsetWidth;
@@ -132,6 +137,11 @@ export class Hud {
     this.text(n.goal, s.goal);
     this.text(n.big, s.big);
     this.text(n.hint, s.hint);
+    n.side.hidden = !s.side;
+    if (s.side) {
+      this.text(n.side, s.side.text);
+      n.side.className = `side ${s.side.state}`;
+    }
     n.barBox.hidden = s.progress < 0;
     n.bar.style.width = `${sat(s.progress) * 100}%`;
     this.text(n.spd, String(Math.round(s.mph)));

@@ -40,6 +40,24 @@ export const MOODS = {
     hemiSky: '#a6b6b8', hemiGround: '#6d6450', hemiPow: 1.0, cover: 1, stormR: 5600, fog: 0.00026, rain: 0.8, wet: 0.55, wind: [7, 1],
     look: { exposure: 1.02, saturation: 0.98, tint: [0.99, 1, 1.02], night: 0, bloom: 0.4 },
   },
+  /** After sunset: a red band under a dark lid. */
+  dusk: {
+    horizon: '#c98f5e', zenith: '#2f4058', dark: '#1a2028', light: '#5f6a74', dust: '#5d4a3e', sun: [0.8, 0.16, 0.4], sunCol: '#e8c09a', sunPow: 0.62, sunOut: 0.12,
+    hemiSky: '#6f8298', hemiGround: '#4a4038', hemiPow: 0.92, cover: 1, stormR: 5000, fog: 0.00023, rain: 0.6, wet: 0.35, wind: [6, 2],
+    look: { exposure: 1.2, saturation: 1.05, tint: [1.01, 1, 1.01], night: 0.35, bloom: 0.65 },
+  },
+  /** Before breakfast: cold, pale and foggy. */
+  dawn: {
+    horizon: '#ecc3a0', zenith: '#8fa6bd', dark: '#4b5764', light: '#b9bcc0', dust: '#8a7560', sun: [-0.7, 0.18, 0.5], sunCol: '#f8e2cc', sunPow: 0.85, sunOut: 0,
+    hemiSky: '#b4c2d0', hemiGround: '#6f665a', hemiPow: 1.04, cover: 1, stormR: 5400, fog: 0.00085, rain: 0.3, wet: 0.6, wind: [3, 2],
+    look: { exposure: 1.05, saturation: 0.98, tint: [1.01, 1, 1.0], night: 0, bloom: 0.55 },
+  },
+  /** Half the county is in the air. */
+  dust: {
+    horizon: '#b98a57', zenith: '#86694a', dark: '#4a3524', light: '#a98a66', dust: '#9a6a3c', sun: [0.5, 0.3, 0.6], sunCol: '#f0c794', sunPow: 0.8, sunOut: 0,
+    hemiSky: '#b59a78', hemiGround: '#7a5c3c', hemiPow: 1.0, cover: 1, stormR: 5200, fog: 0.00062, rain: 0.1, wet: 0, wind: [14, 5],
+    look: { exposure: 1.0, saturation: 1.0, tint: [1.03, 1, 0.94], night: 0, bloom: 0.4 },
+  },
   night: {
     horizon: '#26364a', zenith: '#0c141d', dark: '#070b10', light: '#1c2831', dust: '#2b231c', sun: [0.4, 0.5, -0.5], sunCol: '#8fb0d8', sunPow: 0.4, sunOut: 0,
     hemiSky: '#33475c', hemiGround: '#1c1c1e', hemiPow: 0.95, cover: 1, stormR: 9000, fog: 0.0004, rain: 0.9, wet: 1, wind: [9, 3],
@@ -54,6 +72,8 @@ export class Lighting {
   readonly bolt = new THREE.DirectionalLight('#c9d8ff', 0);
   mood: Mood = MOODS.supercell;
   private base = 1;
+  /** 0..1: rain and murk closing in for a while, on top of the mood. */
+  veil = 0;
   /** Where the main light comes from, which is not where the sun is when cloud is in the way. */
   private from = new THREE.Vector3(0, 1, 0);
 
@@ -107,6 +127,9 @@ export class Lighting {
     this.bolt.target.position.copy(focus);
     this.bolt.position.copy(focus).addScaledVector(U.uFlashDir.value, 300);
     this.bolt.position.y += 160;
+    U.uVeil.value = this.veil;
+    U.uFog.value = this.mood.fog * (1 + this.veil * 2);
+    U.uRain.value = this.mood.rain + (1 - this.mood.rain) * this.veil;
     const f = U.uFlash.value;
     this.bolt.intensity = f * 1.5;
     this.hemi.intensity = this.base + f * 0.55;

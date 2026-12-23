@@ -15,6 +15,7 @@ uniform float uCover;
 uniform float uStormR;
 uniform float uFog;
 uniform float uRain;
+uniform float uVeil;
 uniform vec2 uRainDir;
 vec3 haze(vec3 rd){
   float up = clamp(rd.y, 0.0, 1.0);
@@ -354,6 +355,12 @@ void main(){
   float T = f.a, solid = 1.0 - f.a;
   // A veil of rain passes in front of it now and then.
   if (uRain > 0.01 && uEye < 0.01){ float v = curtain(uCam, rd, uCell.x * 1.5, 0.035, false, maxT) * uRain * 0.2; vec3 rc = haze(vec3(rd.x, 0.05, rd.z)) * 0.8 + uCloudLight * 0.12; L = mix(L, rc, v); T *= 1.0 - v; }
+  // Wrapped in rain: sheets of it, thicker with distance, until the funnel is a darker patch that comes and goes.
+  if (uVeil > 0.01){
+    float az = atan(rd.x, rd.z), n = texture(uNoise3, vec3(az * 2.2 + uTime * 0.03, rd.y * 0.5 + uTime * 0.05, uTime * 0.05)).r, st = texture(uNoise3, vec3(az * 13.0 + rd.y * 2.0, rd.y * 0.8 + uTime * 0.8, 0.4)).r;
+    float v = uVeil * (1.0 - exp(-min(maxT, 900.0) / 75.0)) * clamp(0.70 + 0.55 * (n - 0.35), 0.0, 0.97) * smoothstep(0.95, 0.35, rd.y);
+    vec3 rc = haze(vec3(rd.x, 0.05, rd.z)) * (0.62 + 0.3 * st); L = mix(L, rc, v); T *= 1.0 - v; solid = max(solid, v);
+  }
   if (sky){
     vec4 cl = T > 0.02 ? clouds(uCam, rd, j) : vec4(0.0);
     vec3 bg = haze(rd);

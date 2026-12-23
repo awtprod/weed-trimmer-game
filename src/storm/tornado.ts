@@ -97,6 +97,18 @@ export class Tornado {
     this.target = { ...SHAPES[shape] };
     this.id = shape;
   }
+  /** Touches down again `gap` metres short of a truck at `s`, as something small that grows. */
+  redrop(s: number, dir: 1 | -1, gap: number) {
+    this.shape = { ...SHAPES.rope };
+    this.morph('cone');
+    this.want = 1;
+    this.lungeT = Math.max(this.lungeT, 10);
+    if (!this.chase) return;
+    this.s = s - dir * (gap + this.core);
+    const a = this.world.land.roads.at(this.chase.road, this.s);
+    this.x = a.x;
+    this.z = a.z;
+  }
   /** Lets it change shape by itself, `first` seconds from now. */
   live(life: Life | null, first = 0) {
     this.life = life;
@@ -199,9 +211,9 @@ export class Tornado {
       this.lat = (Math.sin(this.t * 0.31) * 0.7 + Math.sin(this.t * 0.83 + 1) * 0.3) * (c.sway ?? 18);
       const a = this.world.land.roads.at(c.road, this.s);
       // Off the end of an open road it keeps coming in a straight line.
-      const over = c.road.closed ? 0 : this.s < 0 ? -this.s : Math.max(0, this.s - c.road.length);
-      const tx = a.x - a.tz * this.lat + a.tx * c.dir * over;
-      const tz = a.z + a.tx * this.lat + a.tz * c.dir * over;
+      const over = c.road.closed ? 0 : this.s < 0 ? this.s : Math.max(0, this.s - c.road.length);
+      const tx = a.x - a.tz * this.lat + a.tx * over;
+      const tz = a.z + a.tx * this.lat + a.tz * over;
       this.x = damp(this.x, tx, 2.2, dt);
       this.z = damp(this.z, tz, 2.2, dt);
     } else if (this.aim) {

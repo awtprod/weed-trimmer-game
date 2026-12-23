@@ -90,7 +90,9 @@ async function main() {
   const voice = new Voice(snd);
   const hud = new Hud($('hud'), input);
   const face = new FaceCam();
+  const manual = import.meta.env.DEV && new URLSearchParams(location.search).has('manual');
   const game = new Game(world, light, wx, snd, music, voice, input, hud, face, save);
+  game.vary = !manual;
   const view = new View(r, { ...tier.main });
   const pip = new View(r, tier.pip);
   const cam2 = new View(r, { samples: 4, skySteps: 1, funnelSteps: 1, atmosScale: 0.1, bloomLevels: 0 });
@@ -252,7 +254,6 @@ async function main() {
 
   let last = performance.now();
   let sum = 0, cnt = 0, calm = 0;
-  const manual = import.meta.env.DEV && new URLSearchParams(location.search).has('manual');
   const tick = (now: number) => {
     if (!manual) requestAnimationFrame(tick);
     const raw = (now - last) / 1000;

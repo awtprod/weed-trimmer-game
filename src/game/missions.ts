@@ -33,13 +33,15 @@ export interface Mission {
   gold: number;
   intro: string[];
   reverseOnly: boolean;
+  /** The mission as written, when this one is a dealt variation of it. */
+  from?: Mission;
 }
 
 const base = { gap: 105, min: 7.5, max: 25, lunge: 21, traffic: 3, oncoming: 2, parked: 2, rain: 0.15, hail: 0, bolts: 9, reverseOnly: true, life: { arc: ['cone', 'stovepipe', 'multi', 'trunk', 'bowl', 'drill'], hold: 15, twins: 0.3 } } as const satisfies Partial<Mission>;
 
 export const MISSIONS: Mission[] = [
   {
-    ...base, id: 'backup', exit: '1', title: 'Back up!', kind: 'reach', mood: 'supercell', road: 'hwy9', s: 1180, dir: 1, length: 2150, shape: 'aloft', life: { arc: ['cone', 'stovepipe', 'trunk', 'multi', 'bowl', 'drill'], hold: 14, twins: 0.35 }, gap0: 190, max: 23, gap: 120, traffic: 2, oncoming: 1,
+    ...base, id: 'backup', exit: '1', title: 'Back up!', kind: 'reach', mood: 'supercell', road: 'hwy9', s: 1510, dir: 1, length: 2150, shape: 'aloft', life: { arc: ['cone', 'stovepipe', 'trunk', 'multi', 'bowl', 'drill'], hold: 14, twins: 0.35 }, gap0: 190, max: 23, gap: 120, traffic: 2, oncoming: 1,
     blurb: 'Reverse is the only good gear left and there is a tornado on the hood. Back up through Mulch to the gas station.', goal: 'Back up to the gas station', silver: 11000, gold: 17000, intro: ['backup', 'm1_weed', 'm1_dana'],
   },
   {

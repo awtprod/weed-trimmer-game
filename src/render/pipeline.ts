@@ -250,7 +250,7 @@ export interface ViewOpts { ao?: number; ssr?: boolean; samples: number; skyStep
 
 const haze = () => ({
   uSunDir: U.uSunDir, uSunCol: U.uSunCol, uSunOut: U.uSunOut, uHorizon: U.uHorizon, uZenith: U.uZenith, uCloudDark: U.uCloudDark, uCloudLight: U.uCloudLight,
-  uFlash: U.uFlash, uFlashDir: U.uFlashDir, uCover: U.uCover, uStormR: U.uStormR, uFog: U.uFog, uRain: U.uRain, uRainDir: U.uRainDir,
+  uFlash: U.uFlash, uFlashDir: U.uFlashDir, uCover: U.uCover, uStormR: U.uStormR, uFog: U.uFog, uRain: U.uRain, uVeil: U.uVeil, uRainDir: U.uRainDir,
 });
 
 /** Depth is shared with the soft-particle materials drawn after the atmosphere. */

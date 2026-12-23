@@ -146,7 +146,7 @@ export class Menu {
     const s = m.silver;
     const list = ALL.map((q) => `<button class="exit" data-do="sel" data-k="${q.id}" data-id="${q.id}" aria-pressed="${q === m}"${q === m ? ' data-first' : ''}><span class="n">${q === ENDLESS ? 'Loop' : 'Exit'}<b>${q.exit}</b></span><span>${q.title}</span>${med(q)}</button>`).join('');
     this.show('pick', `<div class="screen pick"><div class="top"><h2>Choose a mission</h2><button class="plain" data-do="back">Back to title</button></div><div class="exits">${list}</div>
-<div class="sign detail"><h3>${m.title}</h3><p>${m.blurb}</p><dl><dt>Goal</dt><dd>${m.goal}</dd>${m.kind === 'free' ? '' : `<dt>Silver</dt><dd>${fmt(s)} points</dd><dt>Gold</dt><dd>${fmt(m.gold)} points</dd><dt>Your best</dt><dd>${b[m.id] ? `${fmt(b[m.id].score)}, ${MEDAL[b[m.id].medal].toLowerCase()}` : 'Not played yet'}</dd>`}</dl><button class="go" data-do="go" data-k="go">${m.kind === 'free' ? 'Start chasing' : 'Start backing up'}</button></div></div>`, () => this.title(), {
+<div class="sign detail"><h3>${m.title}</h3><p>${m.blurb}${(b[m.id] || this.h.save.runs[m.id]) && m.kind !== 'free' ? ' The road, the weather and the trouble change every time.' : ''}</p><dl><dt>Goal</dt><dd>${m.goal}</dd>${m.kind === 'free' ? '' : `<dt>Silver</dt><dd>${fmt(s)} points</dd><dt>Gold</dt><dd>${fmt(m.gold)} points</dd><dt>Your best</dt><dd>${b[m.id] ? `${fmt(b[m.id].score)}, ${MEDAL[b[m.id].medal].toLowerCase()}` : 'Not played yet'}</dd>`}</dl><button class="go" data-do="go" data-k="go">${m.kind === 'free' ? 'Start chasing' : 'Start backing up'}</button></div></div>`, () => this.title(), {
       back: () => this.title(), go: () => this.begin(this.sel), sel: (e) => {
         const q = ALL.find((x) => x.id === e.dataset.id)!;
         this.pick(q);
