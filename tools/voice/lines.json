@@ -424,6 +424,26 @@
     {"id": "m8_dana_3", "who": "dana", "scream": 0, "text": "This is the big one. I wrote it in the log in capital letters."},
     {"id": "free_dana_2", "who": "dana", "scream": 0, "text": "There is nothing on radar. That is not a challenge."},
     {"id": "ev_crate_01", "who": "dana", "scream": 0, "text": "The sponsor dropped some crates on the road. Please pick them up. Please."},
-    {"id": "in_road_dana_01", "who": "dana", "scream": 0, "text": "You are on a different road. The storm has been informed."}
+    {"id": "in_road_dana_01", "who": "dana", "scream": 0, "text": "You are on a different road. The storm has been informed."},
+    {"id": "loft_01", "who": "weed", "scream": 3, "text": "That car is flying! That's a car, and it's flying!"},
+    {"id": "loft_02", "who": "weed", "scream": 3, "text": "It took the truck! It just picked it up!"},
+    {"id": "loft_03", "who": "weed", "scream": 3, "text": "There goes a car! Straight up! I hope they had insurance!"},
+    {"id": "loft_04", "who": "weed", "scream": 3, "text": "It's throwing cars! Why is it throwing cars?!"},
+    {"id": "ev_rfd_01", "who": "weed", "scream": 3, "text": "Rear flank downdraft! Hold on to the wheel!"},
+    {"id": "ev_rfd_02", "who": "weed", "scream": 3, "text": "The wind just hit us sideways! Hold it straight!"},
+    {"id": "in_lp_01", "who": "weed", "scream": 3, "text": "Look at that corkscrew! There's no rain at all! You can see everything!"},
+    {"id": "in_hp_01", "who": "weed", "scream": 3, "text": "It's full of rain! It's hiding in there! I know it's in there!"},
+    {"id": "in_mothership_01", "who": "weed", "scream": 3, "text": "It's a mothership! It looks like it's about to land!"},
+    {"id": "in_mothership_02", "who": "weed", "scream": 3, "text": "Oh, look at that structure! It's a spaceship! It's an actual spaceship!"},
+    {"id": "in_plates_01", "who": "weed", "scream": 3, "text": "Stacked plates! Somebody stacked the whole sky!"},
+    {"id": "in_bell_01", "who": "weed", "scream": 3, "text": "Look at that bell! It's going to ring!"},
+    {"id": "in_classic_01", "who": "weed", "scream": 3, "text": "That's a classic supercell! Wall cloud, clear slot, everything!"},
+    {"id": "in_caprock_01", "who": "weed", "scream": 3, "text": "Welcome to the Caprock! It's red, it's windy, back up!"},
+    {"id": "in_panhandle_01", "who": "weed", "scream": 3, "text": "There is nothing out here! Nothing! Except that!"},
+    {"id": "in_flint_01", "who": "weed", "scream": 3, "text": "The Flint Hills! Beautiful! Do not look at them! Back up!"},
+    {"id": "in_sandhills_01", "who": "weed", "scream": 3, "text": "Sandhills! Fifty thousand cows, and one of us!"},
+    {"id": "in_corn_01", "who": "weed", "scream": 3, "text": "It's all corn! I can't see around the corn!"},
+    {"id": "in_pines_01", "who": "weed", "scream": 3, "text": "Too many trees! I hate the trees! Where is it?!"},
+    {"id": "in_badlands_01", "who": "weed", "scream": 3, "text": "The Badlands! It's right there in the name!"}
   ]
 }

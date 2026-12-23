@@ -65,12 +65,52 @@ vec3 worldAt(vec2 uv, float d){
 // The supercell, built from parts and marched as a distance field: a flat rain-free base stacked in spiral ledges, barrel sides curling up at
 // its rim, a rotating wall cloud hanging from the middle with the funnel under it, and a tail cloud reaching out of the rain. Metres above ground.
 uniform vec4 uCell; // x wall cloud radius, y height of the base, z radius of the base, w tail length
+uniform vec4 uForm; // x smooth tower, y clear slot, z screw thread, w cloud over the rain
+uniform vec4 uTower; // x foot radius, y extra radius 600 m up, z plate height, w plate lip
+uniform vec4 uBands; // x feeder arm, y rain hook, z hail, w flanking towers
+uniform float uCurve;
 const float LEDGE = 185.0;
 float smin(float a, float b, float k){ float h = max(k - abs(a - b), 0.0) / k; return min(a, b) - h * h * k * 0.25; }
 vec2 turn(vec2 d, float a){ float c = cos(a), s = sin(a); return vec2(c * d.x - s * d.y, s * d.x + c * d.y); }
 
 /** How far a spot belongs to the rainy half of the storm: al metres toward the rain, r metres out. */
 float rainSide(float al, float r, float n){ return smoothstep(-0.12, 0.42, al / (r + 60.0) + (n - 0.5) * 0.55) * smoothstep(0.35, 0.95, r / uCell.z); }
+
+float smax(float a, float b, float k){ return -smin(-a, -b, k); }
+/**
+ * The clear slot. Dry air coming down behind the storm wraps round the back of the wall cloud, counter-clockwise like everything else, and eats a
+ * bright curved notch out of the base: wide at the rear, narrow at the tip. Distance to it, negative inside.
+ */
+float slot(vec2 d, float r, float n){
+  if (uForm.y < 0.02) return 1e3;
+  vec2 e = normalize(uRainDir);
+  float a = atan(e.y * d.x - e.x * d.y, dot(d, e)); if (a < -0.6) a += 6.2831853; // turned from the rain, counter-clockwise seen from above
+  float u = (a - 1.15) / 3.0, w = clamp(u, 0.0, 1.0), rs = mix(uCell.z * 1.02, uCell.x * 1.12 + 105.0, pow(w, 0.55));
+  float hw = mix(330.0, 62.0, pow(w, 0.7)) * (0.35 + 0.65 * uForm.y) * smoothstep(1.18, 0.86, u) * smoothstep(-0.28, 0.06, u) - 40.0 * (1.0 - uForm.y);
+  return (abs(r - rs) - hw + (n - 0.5) * 150.0) * 0.75;
+}
+/** Radius of the smooth tower at a height, before its plates. */
+float towerR(float yy, float n){
+  float h = clamp(yy / 600.0, 0.0, 2.8);
+  return uTower.x + uTower.y * (pow(min(h, 1.0), uCurve) - 0.12 * smoothstep(1.0, 1.7, h) * step(uCurve, 0.9)) + 420.0 * smoothstep(1.7, 2.8, h) + (n - 0.5) * 60.0;
+}
+/**
+ * The smooth kind of updraft: round plates stacked up, each wider than the one under it, or one plate wound up it like a screw.
+ * s is its distance; lip is above zero on a plate's rounded rim and below it on the flat underside.
+ */
+float tower(vec2 d, float yy, vec2 q, float n, out float lip){
+  d -= turn(normalize(uRainDir), -1.37) * max(yy, 0.0) * 0.34; // leaning downwind, away from you
+  float r = length(d), L = uTower.z, ph = floor(uForm.z + 0.5) * atan(q.y, q.x) * 0.15915494 + 0.35 + (n - 0.5) * 36.0 / L; // whole turns only, or it shows a seam
+  float lev = yy / L + ph, i = floor(lev), f = lev - i, own = (fract(sin(i * 12.99) * 437.5) - 0.5) * (1.0 - min(1.0, uForm.z * 1.5));
+  float own1 = (fract(sin((i + 1.0) * 12.99) * 437.5) - 0.5) * (1.0 - min(1.0, uForm.z * 1.5)), b = sqrt(max(0.0, 1.0 - pow(abs(2.0 * f - 1.0), 3.0))) - 1.0;
+  float y0 = mix(yy, (i + 0.5 - ph) * L, 0.9), R0 = towerR(y0, n) + uTower.w * (0.6 * b + own), R1 = towerR(y0 + L * 0.9, n) + uTower.w * (own1 - 0.35);
+  // Either this plate's rim, or the bottom of the next one sticking out over it.
+  float rim = r - R0, under = max(r - R1, (1.0 - f) * L), s = min(rim, under);
+  lip = rim < under ? 0.55 + 0.5 * b + 0.35 * (f - 0.4) : -0.62;
+  float ring = 7.0 * sin(r * 0.06 + atan(q.y, q.x)) + (n - 0.5) * 30.0;
+  float bot = -yy + ring + 0.04 * r; if (bot > s) lip = -0.35 + 0.02 * ring;
+  return smax(s * 0.88, bot, 0.3 * L);
+}
 
 /** Signed distance to the cloud surface, negative inside. safe is how far a ray climbing at up may go; form is x wall cloud, y ledge lip, z distance out. */
 float cell(vec3 p, vec2 c, float up, bool fine, out float safe, out vec3 form, out float s0){
@@ -86,7 +126,10 @@ float cell(vec3 p, vec2 c, float up, bool fine, out float safe, out vec3 form, o
   float edge = smoothstep(0.72, 1.28, k + (n - 0.5) * 0.3) * (1.0 - ws);
   float rise = 34.0 * smoothstep(0.0, 260.0, out1);
   float B = uCell.y + out1 * mix(0.12, 0.05, ws) + rise * (smoothstep(0.5, 0.95, f) - f) + (n - 0.55) * 95.0 + edge * edge * 1500.0;
-  float sB = B - y;
+  float sB = B - y, sH = sB, lip = 0.0;
+  // The other kind of base, and the notch cut into either.
+  if (uForm.x > 0.01){ float sP = tower(d, y - uCell.y, qb, n, lip); sB = uForm.x > 0.99 ? sP : mix(sB, sP, uForm.x); sH = mix(sH, sP * (up + 0.3), uForm.x); }
+  float cut = slot(d, r, n); sB = smax(sB, -cut, 70.0);
   // Wall cloud: a lowered, lopsided drum with a torn underside.
   vec2 qw = qb; float nw = 0.5; float sW;
   if (r > uCell.x * 1.45 + 265.0 && uEye <= 0.01) {
@@ -110,6 +153,12 @@ float cell(vec3 p, vec2 c, float up, bool fine, out float safe, out vec3 form, o
     float nt = texture(uNoise3, vec3((p.xz + e * uTime * 34.0) * 0.0043, y * 0.006 + uTime * 0.02)).r;
     sT = max(tailD + (nt - 0.5) * 52.0, tailBox);
   }
+  // The feeder arm: a long low band running in from the warm side, smooth and flat, curving into the base.
+  if (uBands.x > 0.02){
+    vec2 ea = turn(e, 0.95); float aa = dot(d, ea), ub = clamp((aa - uCell.x * 0.5) / 1500.0, 0.0, 1.0), ac = dot(d, vec2(-ea.y, ea.x)) - 330.0 * ub * ub;
+    float ta = mix(74.0, 26.0, ub) * uBands.x, bd = (length(vec2(ac / mix(2.6, 3.6, ub), y - (uCell.y - 6.0 + 60.0 * ub))) - ta) * 0.62;
+    bd = max(bd, max(uCell.x * 0.5 - aa, aa - uCell.x * 0.5 - 1500.0)); if (bd < 60.0) bd += (n - 0.5) * 60.0; sT = min(sT, bd); tailMin = min(tailMin, bd - 30.0);
+  }
   // The funnel grows out of the wall cloud through a collar that flares upward and round into it, hidden inside the funnel at its lower end.
   float sC = 1e3, col = 0.0;
   if (y > H - 190.0 && y < uCell.y && r < uTR.y * 2.6 + 260.0 && uEye < 0.99){
@@ -124,7 +173,7 @@ float cell(vec3 p, vec2 c, float up, bool fine, out float safe, out vec3 form, o
     float m = smoothstep(1.3, 0.7, r / uCell.x);
     vec2 qf = m >= 0.5 ? qw : qb;
     float e2 = texture(uNoise3, vec3(qf * 0.0063, y * 0.0085 - uTime * 0.055)).r, calm = 1.0 - 0.72 * col;
-    s += (e2 - 0.5) * mix(62.0, 96.0, m) * calm;
+    calm *= 1.0 - 0.74 * uForm.x * (1.0 - 0.45 * m); s += (e2 - 0.5) * mix(62.0, 96.0, m) * calm;
     // Rounded heads on the billows, then the crinkles on those.
     if (abs(s) < 48.0){
       s -= (texture(uStormN, vec3(qf * 0.0098, y * 0.0125 - uTime * 0.085)).b - 0.5) * mix(46.0, 62.0, m) * calm;
@@ -137,8 +186,10 @@ float cell(vec3 p, vec2 c, float up, bool fine, out float safe, out vec3 form, o
     s0 = mix(s0, max(s0, eye), uEye);
     s = mix(s, max(s, eye), uEye);
   }
-  safe = min(sB / (up + 0.3), min(min(max(sW, 0.0), max(sC, 0.0) + 4.0), max(sT, 0.0) + 8.0) / 1.05);
+  safe = min(max(sH, uForm.x > 0.99 ? sB * (up + 0.3) : -1e3) / (up + 0.3), min(min(max(sW, 0.0), max(sC, 0.0) + 4.0), max(sT, 0.0) + 8.0) / 1.05);
   form = vec3(smoothstep(20.0, -20.0, sW - max(sB, 0.0) * 0.2), rise / 34.0 * (smoothstep(0.35, 0.62, f) * smoothstep(1.0, 0.8, f) - 0.75 * smoothstep(0.86, 1.0, f) - 0.75 * smoothstep(0.16, 0.0, f)), k * (1.0 - 0.72 * ws)); gCol = col;
+  // A plate's lip is pale and the crease under it dark. The tower gets lighter with height, out from under itself, and so do the sides of the notch.
+  form.y = mix(form.y, lip * 1.25, uForm.x); form.z = mix(form.z, 0.30 + clamp((y - uCell.y) / 620.0, 0.0, 1.0) * 0.95, uForm.x); form.z = max(form.z, 0.95 * smoothstep(90.0, 0.0, cut));
   return s;
 }
 
@@ -148,19 +199,19 @@ vec3 wallShade(float lit){ return mix(1.0, 0.66, smoothstep(110.0, 230.0, uTR.y)
 vec4 clouds(vec3 ro, vec3 rd, float j){
   if (rd.y < 0.006) return vec4(0.0, 0.0, 0.0, 1.0);
   vec2 c = uTPos.xz + uTTop;
-  float t0 = max(0.0, (uTPos.y + uTR.z - 185.0 - ro.y) / rd.y), t1 = (uTPos.y + 1750.0 - ro.y) / rd.y;
+  float t0 = max(0.0, (uTPos.y + uTR.z - 185.0 - ro.y) / rd.y), t1 = (uTPos.y + mix(1750.0, 2150.0, uForm.x) - ro.y) / rd.y;
   // Nothing outside the storm's own cylinder.
-  { vec2 o = ro.xz - c; float R = max(uCell.z * 1.45, uCell.x + uCell.w + 60.0), a = dot(rd.xz, rd.xz), b = dot(o, rd.xz), q = b * b - a * (dot(o, o) - R * R);
+  { vec2 o = ro.xz - c; float R = max(uCell.z * mix(1.45, 1.0, uForm.x), max(uCell.x + uCell.w + 60.0, max(uBands.x > 0.02 ? uCell.x * 0.5 + 1560.0 : 0.0, uForm.x > 0.01 ? uTower.x + uTower.y + 620.0 : 0.0))), a = dot(rd.xz, rd.xz), b = dot(o, rd.xz), q = b * b - a * (dot(o, o) - R * R);
     if (q < 0.0) return vec4(0.0, 0.0, 0.0, 1.0); q = sqrt(q); t0 = max(t0, (-b - q) / a); t1 = min(t1, (-b + q) / a); }
   if (t1 <= t0) return vec4(0.0, 0.0, 0.0, 1.0);
   float T = 1.0, t = t0; vec3 L = vec3(0.0), hz = haze(vec3(rd.x, 0.02, rd.z));
   // Low light reaching in under the storm from the open side.
   vec3 l1 = normalize(vec3(uSunDir.x, -0.32, uSunDir.z));
   bool hit = false;
-  for (float i = 0.0; i < uSkySteps; i++){
+  for (float i = 0.0; i < uSkySteps * (1.0 + 0.8 * uForm.x); i++){
     if (t > t1 || T < 0.02) break;
     vec3 p = ro + rd * t; float safe, sf2, s0, s0Unused; vec3 fm, f2;
-    float s = cell(p, c, rd.y, true, safe, fm, s0), mn = 9.0 + t * 0.011, collar = gCol;
+    float s = cell(p, c, rd.y, true, safe, fm, s0), mn = (9.0 + t * 0.011) * (1.0 - 0.42 * uForm.x), collar = gCol;
     if (s > 0.0){ t += max(mn, min(safe * 0.8, 520.0)) * (hit ? 1.0 : 0.75 + 0.35 * j); continue; }
     hit = true;
     float dn = smoothstep(0.0, 34.0, -s), st = mn * (0.75 + 0.5 * j);
@@ -180,7 +231,9 @@ vec4 clouds(vec3 ro, vec3 rd, float j){
     }
     if (uGlow.w > 0.001) {
       vec2 q = (p.xz - uGlow.xz) / uGlow.y;
-      col += vec3(0.72, 0.76, 1.15) * uGlow.w * exp(-dot(q, q)) * (0.25 + 1.1 * lit + 0.5 * smoothstep(0.0, 500.0, y - uCell.y));
+      // It shines through the high, thin parts first. The low, thick middle stays dark, so the cloud over the funnel never washes out into sky.
+      float over = length(p.xz - uTPos.xz - uTTop), low = 1.0 - smoothstep(-60.0, 420.0, y - uCell.y);
+      col += vec3(0.62, 0.68, 1.0) * uGlow.w * exp(-dot(q, q)) * (0.04 + 0.95 * lit * lit + 0.45 * (1.0 - low)) * (1.0 - 0.72 * low * (1.0 - smoothstep(uCell.x * 0.9, uCell.x * 2.6 + 160.0, over)));
     }
     col = mix(col, hz, 1.0 - exp(-pow(t * 0.00026, 1.5)));
     float a = 1.0 - exp(-dn * st * 0.045);
@@ -190,7 +243,7 @@ vec4 clouds(vec3 ro, vec3 rd, float j){
   if (t < t1 && T > 0.02){
     float tb = (uCell.y + 40.0 + uTPos.y - ro.y) / rd.y, B = 0.0; if (tb < t1){
       vec2 q = ro.xz + rd.xz * tb, d = q - c; float n = texture(uNoise3, vec3(turn(d, uTime * 0.058) * 0.0016, 0.3)).r, k = length(d) / uCell.z;
-      float a = smoothstep(1.15, 0.85, k + (n - 0.5) * 0.4); vec3 col = mix(uCloudDark * 0.6, uCloudLight * 0.62, clamp(0.08 + 0.75 * (n - 0.32) + 0.12 * k, 0.0, 1.0));
+      float a = smoothstep(1.15, 0.85, k + (n - 0.5) * 0.4) * (1.0 - smoothstep(0.2, 0.8, uForm.x)) * smoothstep(-20.0, 60.0, slot(d, length(d), n)); vec3 col = mix(uCloudDark * 0.6, uCloudLight * 0.62, clamp(0.08 + 0.75 * (n - 0.32) + 0.12 * k, 0.0, 1.0));
       L += T * a * mix(col, hz, 1.0 - exp(-pow(tb * 0.00026, 1.5))); T *= 1.0 - a;
     }
   }
@@ -208,7 +261,7 @@ vec4 deck(vec3 ro, vec3 rd, out float tD){
   vec2 c = uTPos.xz + uTTop, e = normalize(uRainDir), w = vec2(uTime * 7.0, uTime * 3.0), q, d; float n, b, y0 = ro.y - uTPos.y, B = uCell.y + 60.0, t = 0.0;
   for (int i = 0; i < 3; i++){ t = max(0.0, B - y0) / rd.y; q = ro.xz + rd.xz * t; d = q - c; B = mix(B, ceil1(q + w, d, n, b), 0.8); }
   t = max(0.0, B - y0) / rd.y; q = ro.xz + rd.xz * t; d = q - c; float r = length(d), al = dot(d, e);
-  float cov = rainSide(al, r, n) * (1.0 - smoothstep(4300.0, 6800.0, r + (n - 0.5) * 2600.0)); if (cov < 0.01) return vec4(0.0);
+  float cov = uForm.w * rainSide(al, r, n) * (1.0 - smoothstep(4300.0, 6800.0, r + (n - 0.5) * 2600.0)); if (cov < 0.01) return vec4(0.0);
   tD = t; q += w; vec2 l = -normalize(uSunDir.xz) * 90.0; float n2, b2, lod = log2(max(1.0, t * gPix * 0.0052 * 128.0));
   // Rounded undersides: each lump is bright on the side facing the open sky and dark in the folds between.
   float h1 = textureLod(uStormN, vec3(q * 0.00088, 0.3 - uTime * 0.006), lod - 2.5).b, h2 = textureLod(uStormN, vec3(q * 0.0027 + 0.4, 0.7 - uTime * 0.014), lod - 0.95).b, h3 = textureLod(uStormN, vec3((q - l * 1.1) * 0.00088, 0.3 - uTime * 0.006), lod - 2.5).b;
@@ -226,19 +279,42 @@ vec4 rainCore(vec3 ro, vec3 rd, float tD){
   vec2 e = normalize(uRainDir), c = uTPos.xz + uTTop + e * (uCell.z * 1.5 + 560.0), o = ro.xz - c; float R = uCell.z * 0.95 + 480.0;
   float a = dot(rd.xz, rd.xz), b = dot(o, rd.xz), q = b * b - a * (dot(o, o) - R * R); if (q < 0.0) return vec4(0.0);
   q = sqrt(q); float t0 = max(0.0, (-b - q) / a), t1 = min((-b + q) / a, tD); if (t1 <= t0) return vec4(0.0);
-  float tau = 0.0, st = 0.0;
+  float tau = 0.0, st = 0.0, ice = 0.0; vec2 hc = c - e * R * 0.5;
   for (int i = 0; i < 4; i++){
     float t = mix(t0, t1, (float(i) + 0.5) * 0.25); vec3 p = ro + rd * t; float y = p.y - uTPos.y; vec2 g = p.xz + vec2(0.24, -0.1) * y; // it slants with the wind as it falls
     float r = length(p.xz - c) / R, m = texture(uNoise3, vec3(g * 0.00085 + uTime * 0.003, 0.4)).r, f = textureLod(uStormN, vec3(g * 0.0072, y * 0.0009 + uTime * 0.085), max(0.0, log2(t * gPix * 0.0072 * 128.0))).r;
     float dn = smoothstep(1.0, 0.35, r + (m - 0.5) * 0.9) * (0.22 + 1.9 * smoothstep(0.38, 0.62, m)) * (0.4 + 1.2 * f);
     tau += dn * exp(-t * 0.00006); st += f * exp(-float(i) * 0.6);
+    ice += smoothstep(0.5, 0.1, length(p.xz - hc) / R + (m - 0.5) * 0.5) * (0.4 + 1.2 * f);
   }
   float A = 1.0 - exp(-tau * (t1 - t0) * 0.25 * 0.00165 * uRain); st *= 0.42;
   vec3 col = uCloudDark * 0.95 + uCloudLight * 0.13 + uHorizon * 0.05; col *= 0.45 + 0.95 * st;
+  // Hail falls close to the updraft and shows up as a pale shaft in the dark.
+  col += (uCloudLight * 0.34 + uHorizon * 0.10) * min(1.0, ice * 0.4) * uBands.z;
   // Paler near the ground, where light comes in under the cloud and the splash hangs.
   col = mix(col, uCloudLight * 0.42 + uHorizon * 0.16, 0.5 * smoothstep(0.13, 0.0, rd.y));
   if (uFlash > 0.001) col += vec3(0.6, 0.68, 0.95) * uFlash * 0.12;
   return vec4(mix(col, haze(vec3(rd.x, 0.03, rd.z)), 1.0 - exp(-t0 * 0.00017)), A);
+}
+
+/** The flanking line: younger towers in a row behind the storm, each shorter than the last, standing in the light. */
+vec4 flank(vec3 ro, vec3 rd){
+  if (uBands.w < 0.02 || rd.y < 0.01) return vec4(0.0);
+  vec2 e = normalize(uRainDir), eb = turn(e, -2.75), w = uTPos.xz + uTTop + turn(e, -1.45) * 1900.0 + eb * uCell.z * 0.5 - ro.xz; float k = rd.x * eb.y - eb.x * rd.z; if (abs(k) < 1e-4) return vec4(0.0);
+  float t = (w.x * eb.y - eb.x * w.y) / k, u = (rd.z * w.x - rd.x * w.y) / k; if (t < 300.0 || t > 9000.0 || u < 0.0 || u > 3900.0) return vec4(0.0);
+  float y = ro.y + rd.y * t - uTPos.y, U = u / 650.0, i = floor(U), hs = fract(sin(i * 7.31 + 2.0) * 43.7), g = (U - i - 0.5) * 2.0;
+  float lod = log2(max(1.0, t * gPix * 0.0007 * 128.0)) + 0.7; vec3 q = vec3(u * 0.00062, y * 0.00072 - uTime * 0.003, 0.37);
+  float b1 = textureLod(uStormN, q, lod).b, b2 = textureLod(uStormN, q * 3.1 + 0.2, lod + 1.2).b, side = sign(dot(uSunDir.xz, eb)), bx = textureLod(uStormN, q + vec3(0.045 * side, 0.05, 0.0), lod).b;
+  float top = uCell.y + 60.0 + (mix(1500.0, 330.0, min(1.0, U / 6.0)) * (0.75 + 0.5 * hs)) * sqrt(max(0.0, 1.0 - 0.75 * g * g)) + (b1 - 0.5) * 620.0 + (b2 - 0.5) * 220.0;
+  float a = smoothstep(0.0, 60.0, top - y) * smoothstep(uCell.y - 10.0, uCell.y + 50.0, y + (b1 - 0.5) * 90.0) * smoothstep(3900.0, 3000.0, u) * smoothstep(0.0, 650.0, u + (b1 - 0.5) * 500.0);
+  float lit = clamp(0.26 + (b1 - bx) * 1.5 + (b2 - 0.5) * 0.45 + 0.5 * smoothstep(uCell.y, top, y) + 0.12 * side * g, 0.0, 1.0);
+  vec3 col = mix(uCloudDark * 0.9 + uZenith * 0.12, uCloudLight * 0.85 + uHorizon * 0.22, lit);
+  return vec4(mix(col, haze(vec3(rd.x, 0.05, rd.z)), 1.0 - exp(-t * 0.00021)), a * uBands.w);
+}
+/** Where a ray meets the clear slot at the height of the base, 0..1. */
+float slotAt(vec3 ro, vec3 rd){
+  if (rd.y < 0.02 || uForm.y < 0.02) return 0.0; float t = (uCell.y + 130.0 + uTPos.y - ro.y) / rd.y; vec2 d = ro.xz + rd.xz * t - uTPos.xz - uTTop; float r = length(d);
+  return r > uCell.z * 2.2 ? 0.0 : smoothstep(30.0, -70.0, slot(d, r, texture(uNoise3, vec3(turn(d, uTime * 0.058) * 0.00071, 0.6)).r));
 }
 
 // The anvil, a mile and a half up: smooth streaks near the storm, hanging mammatus pouches further out, open sky past its edge.
@@ -474,7 +550,7 @@ float curtain(vec3 ro, vec3 rd, float R, float spin, bool far, float maxT){
   vec2 c = uTPos.xz + uTTop * 0.6, o = ro.xz - c; float a = dot(rd.xz, rd.xz), b = dot(o, rd.xz), q = b * b - a * (dot(o, o) - R * R); if (q < 0.0) return 0.0;
   float t = (-b + (far ? 1.0 : -1.0) * sqrt(q)) / a; if (t < 0.0 || t > maxT) return 0.0;
   vec3 p = ro + rd * t; float y = (p.y - uTPos.y) / uCell.y; if (y > 1.05) return 0.0;
-  vec2 d = (p.xz - c) / R; float th = atan(d.y, d.x) - y * 0.35, hook = smoothstep(-0.55, 0.75, dot(d, uRainDir));
+  vec2 d = (p.xz - c) / R; float th = atan(d.y, d.x) - y * 0.35, hook = smoothstep(-0.55, 0.75, dot(d, uRainDir)); hook = max(hook, uBands.y * smoothstep(-0.35, 0.7, dot(d, turn(uRainDir, -1.35))));
   // Whole turns, so the seam behind the storm stays closed.
   float w = th * 0.15915494, m = texture(uNoise3, vec3(w * 2.0 + uTime * spin, 0.21, uTime * 0.012)).r, s = texture(uNoise3, vec3(w * 14.0 + uTime * spin * 7.0, y * 0.9 + uTime * 0.55, 0.63)).r;
   // Seen from inside the ring its pattern is squeezed into a hard line, so there it goes by direction alone.
@@ -501,7 +577,7 @@ void main(){
   vec3 L = f.rgb;
   float T = f.a, solid = 1.0 - f.a;
   // A veil of rain passes in front of it now and then.
-  if (uRain > 0.01 && uEye < 0.01){ float v = curtain(uCam, rd, uCell.x * 1.5, 0.035, false, maxT) * uRain * 0.2; vec3 rc = haze(vec3(rd.x, 0.05, rd.z)) * 0.8 + uCloudLight * 0.12; L = mix(L, rc, v); T *= 1.0 - v; }
+  if (uRain > 0.01 && uEye < 0.01){ float v = curtain(uCam, rd, uCell.x * 1.5, 0.035, false, maxT) * uRain * (0.12 + 0.5 * uBands.y * uBands.y); vec3 rc = haze(vec3(rd.x, 0.05, rd.z)) * 0.8 + uCloudLight * 0.12; L = mix(L, rc, v); T *= 1.0 - v; }
   // Wrapped in rain: sheets of it, thicker with distance, until the funnel is a darker patch that comes and goes.
   if (uVeil > 0.01){
     float az = atan(rd.x, rd.z), n = texture(uNoise3, vec3(az * 2.2 + uTime * 0.03, rd.y * 0.5 + uTime * 0.05, uTime * 0.05)).r, st = texture(uNoise3, vec3(az * 13.0 + rd.y * 2.0, rd.y * 0.8 + uTime * 0.8, 0.4)).r;
@@ -513,11 +589,14 @@ void main(){
       vec4 cl = clouds(uCam, rd, j);
       vec3 bg = haze(rd);
       if (cl.a > 0.02){
-        float tD; vec4 an = anvil(uCam, rd), dk = deck(uCam, rd, tD); bg = mix(mix(bg, an.rgb, an.a), dk.rgb, dk.a);
+        float tD; vec4 an = anvil(uCam, rd), dk = deck(uCam, rd, tD); bg = mix(bg, an.rgb, an.a); { vec4 fk = flank(uCam, rd); bg = mix(bg, fk.rgb, fk.a); }
+        // Clear air behind the notch.
+        bg = mix(bg, haze(vec3(rd.x, 0.12, rd.z)) * 1.12 + uHorizon * 0.12, 0.62 * slotAt(uCam, rd));
+        bg = mix(bg, dk.rgb, dk.a);
         if (uRain > 0.01){
           if (uEye < 0.99){ vec4 rc = rainCore(uCam, rd, tD); bg = mix(bg, rc.rgb, rc.a * (1.0 - uEye)); }
           // Thinner curtains nearer in, swinging round the back of the wall cloud.
-          if (uEye < 0.01){ float v = clamp(curtain(uCam, rd, uCell.x * 1.25, 0.05, true, 1e9) * 0.75 + curtain(uCam, rd, uCell.x * 2.1, 0.03, true, 1e9) * 0.6, 0.0, 0.92) * uRain; bg = mix(bg, uCloudDark * 1.7 + uHorizon * 0.13 + uZenith * 0.1, v); }
+          if (uEye < 0.01){ float v = clamp(curtain(uCam, rd, uCell.x * 1.25, 0.05, true, 1e9) * 0.75 + curtain(uCam, rd, uCell.x * 2.1, 0.03, true, 1e9) * 0.6, 0.0, 0.92) * min(1.0, uRain * (0.6 + 0.9 * uBands.y)); bg = mix(bg, uCloudDark * 1.7 + uHorizon * 0.13 + uZenith * 0.1, v); }
         }
       }
       if (uGlow.w > 0.001){ vec2 q = normalize(uGlow.xz - uCam.xz); bg += vec3(0.6, 0.66, 1.0) * uGlow.w * 0.22 * pow(max(0.0, dot(normalize(rd.xz), q)), 14.0) * smoothstep(0.7, 0.0, rd.y); }

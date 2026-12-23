@@ -9,6 +9,7 @@ const MOVED: Record<string, string> = {
   backup_11: 'stuck', title_01: 'boost', hit_06: 'mail', night_01: 'dark', night_02: 'lit', trailer_02: 'towoff', shot_01: 'film', shot_03: 'lost', cow_01: 'caught', cow_02: 'caught', cow_03: 'missed',
   probe_01: 'planted', probe_02: 'gotit', probe_03: 'missit', wedge_01: 'new_wedge',
 };
+const HOME = /\bMulch\b/;
 const GROUPS = new Map<string, Line[]>();
 for (const l of LINES.values()) {
   const g = MOVED[l.id] ?? l.id.replace(/_\d+$/, '');
@@ -64,6 +65,8 @@ export class Voice {
     }
     return p;
   }
+  /** Set when this is not Mulch County, so nobody says it is. */
+  away = false;
   /** Fetches the next line of every group up front so the first one is not late. */
   preload() {
     if (!this.s.ctx) return;
@@ -72,10 +75,11 @@ export class Voice {
   /** The line a group will say next: one never heard before if there is any, otherwise one from the third heard longest ago. */
   private ready(group: string) {
     const had = this.next.get(group);
-    if (had) return had;
+    if (had && !(this.away && HOME.test(had.text))) return had;
     let list = GROUPS.get(group) ?? (LINES.has(group) ? [LINES.get(group)!] : []);
     // Never caption a line that has no recording.
     if (this.known.size) list = list.filter((l) => this.known.has(l.id));
+    if (this.away) list = list.filter((l) => !HOME.test(l.text));
     if (!list.length) return null;
     const at = (l: Line) => this.heard[l.id] ?? 0;
     const fresh = list.filter((l) => !at(l));
@@ -100,6 +104,11 @@ export class Voice {
       if (this.bufs.size <= 90) break;
       if (!keep.has(id) && id !== l.id && !this.queue.some((q) => q.id === id)) this.bufs.delete(id);
     }
+  }
+
+  /** Whether there is anything to say about this. */
+  has(group: string) {
+    return !!this.ready(group);
   }
 
   /** Says a line from a group. Higher priority interrupts. Returns false if it stayed quiet. */
@@ -129,7 +138,7 @@ export class Voice {
   /** Someone calls on the radio and he answers. The pair heard longest ago goes first. */
   call(cooldown: number) {
     if (this.speaking || this.now - (this.last.get('call') ?? -12) < cooldown) return false;
-    const ok = CALLS.filter((c) => c.every((k) => LINES.has(k) && (!this.known.size || this.known.has(k))));
+    const ok = CALLS.filter((c) => c.every((k) => LINES.has(k) && !(this.away && HOME.test(LINES.get(k)!.text)) && (!this.known.size || this.known.has(k))));
     if (!ok.length) return false;
     const at = (c: string[]) => this.heard[c[0]] ?? 0;
     const low = Math.min(...ok.map(at));
@@ -140,7 +149,7 @@ export class Voice {
   }
   /** Plays specific lines back to back, over everything else. */
   sequence(ids: string[], pri = 9) {
-    const ls = ids.map((i) => LINES.get(i)).filter((l): l is Line => !!l);
+    const ls = ids.map((i) => LINES.get(i)).filter((l): l is Line => !!l && !(this.away && HOME.test(l.text)));
     this.queue = ls.slice(1);
     for (const l of ls.slice(1)) if (this.s.ctx) void this.load(l.id);
     if (ls[0]) void this.play(ls[0], pri);

@@ -3,6 +3,8 @@ import type { Save, Upgrade } from '../core/save';
 import { store } from '../core/save';
 import type { Result } from '../game/game';
 import { ALL, ENDLESS, FREE, Mission, MISSIONS } from '../game/missions';
+import { FORMS } from '../storm/forms';
+import { PLACE_IDS, PLACES } from '../world/places';
 import { PAINTS } from '../vehicle/hero';
 import { fmt } from './hud';
 
@@ -28,7 +30,8 @@ const TOUCH = '<p class="say">Hold Back up with your right thumb to speed up and
 
 export interface MenuHost {
   save: Save;
-  play(m: Mission): void;
+  /** With `stay`, wherever we are now will do. */
+  play(m: Mission, stay?: boolean): void;
   resume(): void;
   quit(): void;
   cashOut(): void;
@@ -141,16 +144,21 @@ export class Menu {
 
   pick(m = this.sel) {
     this.sel = m;
-    const b = this.h.save.best;
+    const s0 = this.h.save, b = s0.best;
     const med = (q: Mission) => (q.kind === 'free' ? '' : `<span class="medals">${[1, 2, 3].map((i) => shield(i, (b[q.id]?.medal ?? 0) >= i)).join('')}</span>`);
     const s = m.silver;
     const list = ALL.map((q) => `<button class="exit" data-do="sel" data-k="${q.id}" data-id="${q.id}" aria-pressed="${q === m}"${q === m ? ' data-first' : ''}><span class="n">${q === ENDLESS ? 'Loop' : 'Exit'}<b>${q.exit}</b></span><span>${q.title}</span>${med(q)}</button>`).join('');
     this.show('pick', `<div class="screen pick"><div class="top"><h2>Choose a mission</h2><button class="plain" data-do="back">Back to title</button></div><div class="exits">${list}</div>
-<div class="sign detail"><h3>${m.title}</h3><p>${m.blurb}${(b[m.id] || this.h.save.runs[m.id]) && m.kind !== 'free' ? ' The road, the weather and the trouble change every time.' : ''}</p><dl><dt>Goal</dt><dd>${m.goal}</dd>${m.kind === 'free' ? '' : `<dt>Silver</dt><dd>${fmt(s)} points</dd><dt>Gold</dt><dd>${fmt(m.gold)} points</dd><dt>Your best</dt><dd>${b[m.id] ? `${fmt(b[m.id].score)}, ${MEDAL[b[m.id].medal].toLowerCase()}` : 'Not played yet'}</dd>`}</dl><button class="go" data-do="go" data-k="go">${m.kind === 'free' ? 'Start chasing' : 'Start backing up'}</button></div></div>`, () => this.title(), {
+<div class="sign detail"><h3>${m.title}</h3><p>${m.blurb}${(b[m.id] || this.h.save.runs[m.id]) && m.kind !== 'free' ? ' The road, the weather and the trouble change every time.' : ''}</p><dl><dt>Goal</dt><dd>${m.goal}</dd>${m.kind === 'free' ? '' : `<dt>Silver</dt><dd>${fmt(s)} points</dd><dt>Gold</dt><dd>${fmt(m.gold)} points</dd><dt>Your best</dt><dd>${b[m.id] ? `${fmt(b[m.id].score)}, ${MEDAL[b[m.id].medal].toLowerCase()}` : 'Not played yet'}</dd>`}</dl><div class="set where"><label for="pl">Place</label><select id="pl" data-k="pl"><option value="">Surprise me</option>${PLACE_IDS.map((k) => `<option value="${k}"${s0.place === k ? ' selected' : ''}>${PLACES[k].name}</option>`).join('')}</select><label for="fm">Storm</label><select id="fm" data-k="fm"><option value="">Surprise me</option>${Object.entries(FORMS).map(([k, f]) => `<option value="${k}"${s0.form === k ? ' selected' : ''}>${f.name}</option>`).join('')}</select></div><p class="about">${s0.place in PLACES ? PLACES[s0.place as keyof typeof PLACES].about : `The first time is in ${PLACES[m.place].name}. After that it could be anywhere.`}</p><button class="go" data-do="go" data-k="go">${m.kind === 'free' ? 'Start chasing' : 'Start backing up'}</button></div></div>`, () => this.title(), {
       back: () => this.title(), go: () => this.begin(this.sel), sel: (e) => {
         const q = ALL.find((x) => x.id === e.dataset.id)!;
         this.pick(q);
       },
+    });
+    for (const [id, k] of [['pl', 'place'], ['fm', 'form']] as const) this.root.querySelector<HTMLSelectElement>(`#${id}`)!.addEventListener('change', (e) => {
+      s0[k] = (e.target as HTMLSelectElement).value;
+      store(s0);
+      this.pick(m);
     });
     // On a narrow screen the details sit below the list.
     if (matchMedia('(max-width: 700px)').matches && document.activeElement instanceof HTMLElement && document.activeElement.dataset.id) this.root.querySelector('.detail')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
@@ -226,7 +234,7 @@ ${inGame ? '' : `<label for="q">Graphics</label><select id="q">${['low', 'medium
     const open = m.kind === 'free' || m.kind === 'endless';
     this.show('pause', `<div class="screen over"><div class="sign"><h2>Rest area</h2><p class="say">${m.title}. ${m.goal}.</p><div class="lanes">
 ${[['resume', 'Keep going'], ...(open ? [['cash', m.kind === 'free' ? 'End the chase and get paid' : 'End the run and keep the score']] : []), ['again', 'Restart'], ['set', 'Settings and controls'], ['quit', 'Quit to title']].map(([k, t], i) => `<button class="lane" data-do="${k}" data-k="${k}"${i ? '' : ' data-first'}>${DOWN}<span>${t}</span></button>`).join('')}</div></div></div>`, () => this.h.resume(), {
-      resume: () => this.h.resume(), again: () => this.h.play(m), quit: () => this.h.quit(), cash: () => this.h.cashOut(), set: () => this.settings(() => this.pause(m), true),
+      resume: () => this.h.resume(), again: () => this.h.play(m, true), quit: () => this.h.quit(), cash: () => this.h.cashOut(), set: () => this.settings(() => this.pause(m), true),
     });
   }
 
@@ -243,7 +251,7 @@ ${[['resume', 'Keep going'], ...(open ? [['cash', m.kind === 'free' ? 'End the c
     const goal = r.medal >= 3 ? '' : r.medal === 2 ? `${fmt(m.gold)} for gold` : `${fmt(m.silver)} for silver`;
     this.show('result', `<div class="screen over"><div class="sign${good ? '' : ' red'}"><h2>${head}</h2><p class="say">${say}</p>${m.kind !== 'free' && r.medal ? `<div class="award">${shield(r.medal, true)}<span>${MEDAL[r.medal]}${goal ? `<br><small style="font-weight:500;font-size:16px">${goal}</small>` : ''}</span></div>` : ''}<dl class="tally">${rows.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl>
 <div class="row">${nx ? `<button class="go" data-do="next" data-first>${nx === ENDLESS ? 'Play endless' : `Next: exit ${nx.exit}`}</button><button class="plain" data-do="again">Play again</button>` : `<button class="go" data-do="again" data-first>${good ? 'Go again' : 'Try again'}</button>`}<button class="plain" data-do="pick">Missions</button><button class="plain" data-do="garage">Garage</button></div></div></div>`, () => this.h.quit(), {
-      next: () => this.h.play(nx!), again: () => this.h.play(m), pick: () => {
+      next: () => this.h.play(nx!), again: () => this.h.play(m, !good), pick: () => {
         this.h.quit();
         this.pick(nx && nx !== ENDLESS ? nx : m);
       }, garage: () => {

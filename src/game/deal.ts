@@ -1,13 +1,15 @@
 import { clamp, Rng } from '../core/math';
 import type { Save } from '../core/save';
+import { FORMS, type FormId } from '../storm/forms';
 import type { MoodId } from '../storm/moods';
+import { PLACE_IDS, type PlaceId } from '../world/places';
 import type { ShapeId } from '../storm/tornado';
 import type { CarKind } from '../vehicle/cars';
 import type { Kind, Mission } from './missions';
 
 /** Where a run happens. With `goal`, it ends at a place, so the start may not slide about. */
-export interface Route { road: string; s: number; dir: 1 | -1; goal?: string; from: string }
-export type EventId = 'flying' | 'herd' | 'block' | 'semi' | 'rush' | 'crates' | 'lines' | 'bolts' | 'core' | 'wrap' | 'gone' | 'twin';
+export interface Route { road: string; s: number; dir: 1 | -1; goal?: string }
+export type EventId = 'flying' | 'herd' | 'block' | 'semi' | 'rush' | 'crates' | 'lines' | 'bolts' | 'core' | 'wrap' | 'gone' | 'twin' | 'rfd';
 export type SideId = 'near' | 'fast' | 'close' | 'grab' | 'loud' | 'smash' | 'honk' | 'clean' | 'quiet' | 'road' | 'shiny';
 export interface Side { id: SideId; text: string; need: number; /** Holds until the end instead of being ticked off. */ keep?: boolean }
 
@@ -19,7 +21,9 @@ export interface Deal {
   moods: MoodId[];
   events: EventId[];
   side: Side | null;
-  /** What the opening title says is different this time. */
+  place: PlaceId;
+  form: FormId;
+  /** What the opening title says is different this time, after the road and the kind of storm. */
   note: string;
   cars?: CarKind[];
   newRoad: boolean;
@@ -28,21 +32,21 @@ export interface Deal {
 const line = 'Back up to the county line';
 /** Stretches of Loop 44 without a hairpin, each at least 2.5 km. */
 const LOOP: Route[] = [
-  { road: 'loop', s: 900, dir: 1, from: 'Loop 44, east side', goal: line }, { road: 'loop', s: 3700, dir: -1, from: 'Loop 44, southeast', goal: line }, { road: 'loop', s: 5250, dir: -1, from: 'Loop 44, south side', goal: line },
-  { road: 'loop', s: 8700, dir: 1, from: 'Loop 44, west side', goal: line }, { road: 'loop', s: 11600, dir: -1, from: 'Loop 44, northwest', goal: line }, { road: 'loop', s: 16300, dir: -1, from: 'Loop 44, northeast', goal: line },
+  { road: 'loop', s: 900, dir: 1, goal: line }, { road: 'loop', s: 3700, dir: -1, goal: line }, { road: 'loop', s: 5250, dir: -1, goal: line },
+  { road: 'loop', s: 8700, dir: 1, goal: line }, { road: 'loop', s: 11600, dir: -1, goal: line }, { road: 'loop', s: 16300, dir: -1, goal: line },
 ];
 const gas = 'Back up to the gas station', main = 'Back up to Main Street';
-const ROUTES: Record<string, Route[]> = {
-  backup: [{ road: 'hwy9', s: 5810, dir: -1, from: 'Highway 9, from the east', goal: gas }, { road: 'cr140', s: 1206, dir: 1, from: 'County Road 140, from the north', goal: main }, { road: 'cr140', s: 5506, dir: -1, from: 'County Road 140, from the south', goal: main }, LOOP[0], LOOP[3], LOOP[4]],
-  shot: [...LOOP, { road: 'hwy9', s: 300, dir: 1, from: 'Highway 9, west end' }, { road: 'cr140', s: 6300, dir: -1, from: 'County Road 140, south end' }],
-  cows: [{ road: 'cr140', s: 5900, dir: -1, from: 'County Road 140, south end' }, { road: 'hwy9', s: 300, dir: 1, from: 'Highway 9, west end' }, { road: 'hwy9', s: 6300, dir: -1, from: 'Highway 9, east end' }, LOOP[1], LOOP[3], LOOP[5]],
-  trailer: [{ road: 'stump', s: 2270, dir: -1, from: 'Stump Grinder Road, the other way' }, { road: 'whip', s: 120, dir: 1, from: 'Whipper Snipper Way' }, { road: 'whip', s: 2200, dir: -1, from: 'Whipper Snipper Way, from the far end' }, { road: 'edger', s: 110, dir: 1, from: 'Edger Lane' }, { road: 'mulch', s: 120, dir: 1, from: 'Old Mulch Trail' }, { road: 'mulch', s: 2600, dir: -1, from: 'Old Mulch Trail, from the far end' }],
-  probes: [...LOOP, { road: 'cr140', s: 300, dir: 1, from: 'County Road 140, north end' }, { road: 'hwy9', s: 6300, dir: -1, from: 'Highway 9, east end' }],
-  convoy: [LOOP[0], LOOP[1], LOOP[2], LOOP[3], LOOP[4], { road: 'hwy9', s: 300, dir: 1, from: 'Highway 9, west end' }],
-  night: [{ road: 'cr140', s: 300, dir: 1, from: 'County Road 140, north end' }, { road: 'hwy9', s: 300, dir: 1, from: 'Highway 9, west end' }, { road: 'hwy9', s: 6300, dir: -1, from: 'Highway 9, east end' }, LOOP[1], LOOP[3], LOOP[5]],
-  finale: [{ road: 'hwy9', s: 5524, dir: -1, from: 'Highway 9, from the east' }, { road: 'cr140', s: 1010, dir: 1, from: 'County Road 140, from the north' }, { road: 'cr140', s: 5700, dir: -1, from: 'County Road 140, from the south' }],
+export const ROUTES: Record<string, Route[]> = {
+  backup: [{ road: 'hwy9', s: 5810, dir: -1, goal: gas }, { road: 'cr140', s: 1206, dir: 1, goal: main }, { road: 'cr140', s: 5506, dir: -1, goal: main }, LOOP[0], LOOP[3], LOOP[4]],
+  shot: [...LOOP, { road: 'hwy9', s: 300, dir: 1 }, { road: 'cr140', s: 6300, dir: -1 }],
+  cows: [{ road: 'cr140', s: 5900, dir: -1 }, { road: 'hwy9', s: 300, dir: 1 }, { road: 'hwy9', s: 6300, dir: -1 }, LOOP[1], LOOP[3], LOOP[5]],
+  trailer: [{ road: 'stump', s: 2270, dir: -1 }, { road: 'whip', s: 120, dir: 1 }, { road: 'whip', s: 2200, dir: -1 }, { road: 'edger', s: 110, dir: 1 }, { road: 'mulch', s: 120, dir: 1 }, { road: 'mulch', s: 2600, dir: -1 }],
+  probes: [...LOOP, { road: 'cr140', s: 300, dir: 1 }, { road: 'hwy9', s: 6300, dir: -1 }],
+  convoy: [LOOP[0], LOOP[1], LOOP[2], LOOP[3], LOOP[4], { road: 'hwy9', s: 300, dir: 1 }],
+  night: [{ road: 'cr140', s: 300, dir: 1 }, { road: 'hwy9', s: 300, dir: 1 }, { road: 'hwy9', s: 6300, dir: -1 }, LOOP[1], LOOP[3], LOOP[5]],
+  finale: [{ road: 'hwy9', s: 5524, dir: -1 }, { road: 'cr140', s: 1010, dir: 1 }, { road: 'cr140', s: 5700, dir: -1 }],
   endless: LOOP,
-  free: [...LOOP, { road: 'hwy9', s: 700, dir: 1, from: 'Highway 9, west end' }, { road: 'cr140', s: 900, dir: 1, from: 'County Road 140, north end' }, { road: 'cr140', s: 5800, dir: -1, from: 'County Road 140, south end' }, { road: 'mulch', s: 900, dir: 1, from: 'Old Mulch Trail' }],
+  free: [...LOOP, { road: 'hwy9', s: 700, dir: 1 }, { road: 'cr140', s: 900, dir: 1 }, { road: 'cr140', s: 5800, dir: -1 }, { road: 'mulch', s: 900, dir: 1 }],
 };
 const DAY: MoodId[] = ['supercell', 'steel', 'golden', 'dusk', 'dawn', 'dust', 'green'];
 const MOOD: Record<string, MoodId[]> = { night: ['night'], shot: ['golden', 'dusk', 'dawn', 'supercell', 'steel'], free: [...DAY, 'night'], backup: [...DAY, 'night'] };
@@ -54,13 +58,13 @@ export const SKY: Record<MoodId, { name: string; rain: number; hail: number }> =
 const DARK: { name: string; set: Partial<Mission> }[] = [
   { name: 'pitch black and pouring', set: { rain: 1, hail: 0.1, bolts: 3.2 } }, { name: 'dry lightning', set: { rain: 0.05, hail: 0, bolts: 1.7 } }, { name: 'hail after dark', set: { rain: 0.6, hail: 0.6, bolts: 3 } }, { name: 'drizzle, hardly any lightning', set: { rain: 0.4, hail: 0, bolts: 6 } },
 ];
-const ROAD: EventId[] = ['flying', 'herd', 'block', 'semi', 'rush', 'crates'], AIR: EventId[] = ['bolts', 'core', 'wrap', 'gone', 'twin'];
+const ROAD: EventId[] = ['flying', 'herd', 'block', 'semi', 'rush', 'crates'], AIR: EventId[] = ['bolts', 'core', 'wrap', 'gone', 'twin', 'rfd'];
 const EVENTS: Record<Kind, EventId[]> = {
-  reach: [...ROAD, 'lines', ...AIR], convoy: ['flying', 'herd', 'semi', 'crates', 'lines', ...AIR], endless: [...ROAD, 'lines', ...AIR], finale: [...ROAD, 'lines', 'bolts', 'core', 'wrap', 'twin'],
+  reach: [...ROAD, 'lines', ...AIR], convoy: ['flying', 'herd', 'semi', 'crates', 'lines', ...AIR], endless: [...ROAD, 'lines', ...AIR], finale: [...ROAD, 'lines', 'bolts', 'core', 'wrap', 'twin', 'rfd'],
   // The view is the job, so nothing may hide the storm.
-  film: [...ROAD, 'lines', 'bolts', 'core', 'twin'], probes: [...ROAD, 'lines', 'bolts', 'core', 'wrap', 'twin'],
+  film: [...ROAD, 'lines', 'bolts', 'core', 'twin', 'rfd'], probes: [...ROAD, 'lines', 'bolts', 'core', 'wrap', 'twin', 'rfd'],
   // Enough is falling already, and the trailer cannot swerve.
-  cows: ['block', 'rush', 'crates', 'lines', 'bolts', 'core', 'wrap', 'twin'], trailer: AIR, free: ['flying', 'herd', 'semi', 'lines', 'bolts', 'core', 'twin'],
+  cows: ['block', 'rush', 'crates', 'lines', 'bolts', 'core', 'wrap', 'twin', 'rfd'], trailer: AIR, free: ['flying', 'herd', 'semi', 'lines', 'bolts', 'core', 'twin', 'rfd'],
 };
 const SIDES: Side[] = [
   { id: 'near', text: 'Thread 4 near misses', need: 4 }, { id: 'fast', text: 'Hit 70 mph in reverse', need: 70 }, { id: 'close', text: 'Spend 12 seconds within 200 ft of it', need: 12 }, { id: 'grab', text: 'Grab 3 things off the road', need: 3 },
@@ -75,13 +79,17 @@ const CARS: { name: string; k: number; cars?: CarKind[] }[] = [
 ];
 const THIN: ShapeId[] = ['cone', 'stovepipe', 'trunk', 'drill', 'rope', 'needle', 'landspout', 'aloft'];
 
-export interface Want { route?: number; mood?: MoodId; events?: EventId[]; side?: SideId; seed?: number }
+/** How a storm of each kind likes its sky, and the jobs it would spoil: rain hides the view, and so do trees. */
+const FORM_IDS = Object.keys(FORMS) as FormId[];
+const BAD_SKY: Partial<Record<FormId, MoodId[]>> = { hp: ['golden', 'dust'], lp: ['green'] };
+
+export interface Want { place?: PlaceId; form?: FormId; route?: number; mood?: MoodId; events?: EventId[]; side?: SideId; seed?: number }
 
 /**
  * The first time through is the mission as written. After that the road, the sky, the storm, the traffic, the surprises and the side job are
  * drawn again, and whatever turned up lately goes to the bottom of the pile.
  */
-export function deal(m: Mission, save: Save, want: Want = {}): Deal {
+export function deal(m: Mission, save: Save, want: Want = {}, stay?: PlaceId): Deal {
   const log = (save.runs[m.id] ??= { n: save.best[m.id] ? 1 : 0, last: [] });
   const r = new Rng(want.seed ?? Math.floor(Math.random() * 2 ** 31));
   const n = log.n++;
@@ -106,7 +114,7 @@ export function deal(m: Mission, save: Save, want: Want = {}): Deal {
   };
   let kind = '';
   const first = n === 0 && !Object.keys(want).length;
-  const home: Route = { road: m.road, s: m.s, dir: m.dir, goal: m.goal, from: '' };
+  const home: Route = { road: m.road, s: m.s, dir: m.dir, goal: m.goal };
   const routes = [home, ...(ROUTES[m.id] ?? [])];
   const rk = (q: Route) => `${q.road}${q.s}`;
   // The usual road is only one of many, and never the second one in a row.
@@ -116,6 +124,10 @@ export function deal(m: Mission, save: Save, want: Want = {}): Deal {
   const sky = MOOD[m.id] ?? DAY;
   const mood = want.mood ?? (first ? m.mood : draw('sky', sky, String)[0]);
   if (first) used.push(`sky:${mood}`);
+  // The player may have picked a place or a storm. A retry stays where it was.
+  const place = want.place ?? (PLACE_IDS.includes(save.place as PlaceId) ? (save.place as PlaceId) : stay ?? (first ? m.place : draw('place', PLACE_IDS.filter((q) => m.kind !== 'film' || q !== 'pines'), String)[0]));
+  const form = want.form ?? (save.form in FORMS ? (save.form as FormId) : first ? m.form : draw('form', FORM_IDS.filter((q) => !BAD_SKY[q]?.includes(mood) && (m.kind !== 'film' || q !== 'hp')), String)[0]);
+  for (const [k, v] of [['place', place], ['form', form]]) if (!used.includes(`${k}:${v}`)) used.push(`${k}:${v}`);
   const events = want.events ?? draw('ev', EVENTS[m.kind], String, m.kind === 'endless' || m.kind === 'free' ? 8 : 3);
   const side = m.kind === 'free' ? null : want.side ? SIDES.find((q) => q.id === want.side)! : draw('side', SIDES.filter((q) => !SIDE_NOT[m.kind]?.includes(q.id)), (q) => q.id)[0];
   const jam = m.traffic + m.oncoming > 0 && !first ? draw('cars', CARS, (q) => q.name)[0] : CARS[0];
@@ -142,9 +154,10 @@ export function deal(m: Mission, save: Save, want: Want = {}): Deal {
     }
     for (const k of ['traffic', 'oncoming', 'parked'] as const) out[k] = Math.max(0, m[k] * jam.k * r.range(0.75, 1.25));
   }
+  if (form !== 'classic' && m.kind !== 'film') out.rain = clamp(Math.max(out.rain * FORMS[form].rain, FORMS[form].wet * 0.55), 0, 1);
   log.last = [...used, ...log.last.filter((q) => !used.includes(q))].slice(0, 60);
-  const note = first ? '' : [route.from || m.kind === 'free' ? route.from : '', kind || SKY[mood].name, jam.name].filter(Boolean).slice(0, 3).join(', ');
-  return { m: out, n, moods: shuffle(DAY.concat('night')).filter((q) => q !== mood), events: shuffle(events), side, note: note && note[0].toUpperCase() + note.slice(1), cars: jam.cars, newRoad: !first && route !== home };
+  const note = first ? '' : [kind || SKY[mood].name, jam.name].filter(Boolean).join(', ');
+  return { m: out, place, form, n, moods: shuffle(DAY.concat('night')).filter((q) => q !== mood), events: shuffle(events), side, note, cars: jam.cars, newRoad: !first && route !== home };
 }
 /** The mission exactly as written, with nothing thrown in. For tests that measure one thing. */
-export const plain = (m: Mission): Deal => ({ m: { ...m, from: m }, n: 0, moods: ['golden', 'green', 'steel', 'night', 'supercell'], events: [], side: null, note: '', newRoad: false });
+export const plain = (m: Mission, want: Want = {}): Deal => ({ m: { ...m, from: m }, place: want.place ?? 'mulch', form: want.form ?? 'classic', n: 0, moods: ['golden', 'green', 'steel', 'night', 'supercell'], events: [], side: null, note: '', newRoad: false });

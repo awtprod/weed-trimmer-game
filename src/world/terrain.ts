@@ -85,7 +85,7 @@ vec3 transformed = vec3(gp.x, hr.x, gp.y);
 vW = vec3(wp.x, hr.x, wp.y); vRoad = hr.y;`);
       s.fragmentShader = s.fragmentShader
         .replace('#include <common>', `#include <common>\nprecision highp sampler3D;\n${GLSL_LAND}\n${GLSL_STORM}\n${GLSL_SURF}
-uniform sampler3D uNoise3; uniform float uWet; varying vec3 vW; varying float vRoad; float gRough; float gPud; vec3 gN;
+uniform sampler3D uNoise3; uniform float uWet; uniform vec3 uPal[23]; uniform vec4 uVeg; varying vec3 vW; varying float vRoad; float gRough; float gPud; vec3 gN;
 vec2 gdx, gdy; const mat2 TURN = mat2(0.79, 0.61, -0.61, 0.79);
 // Two rotated samples at unrelated scales break up the repeat. Only fetched where the layer shows.
 void lay(vec2 p, float L, float sc, float k, out vec3 c, out vec4 nr){
@@ -95,13 +95,13 @@ void lay(vec2 p, float L, float sc, float k, out vec3 c, out vec4 nr){
 vec3 fieldCol(int t, vec2 p, float dir, float n, float n2, float fine, float dist){
   float row = dir > 0.5 ? p.x : p.y;
   float near = clamp(1.0 - dist / 160.0, 0.0, 1.0);
-  if (t == 0) return mix(vec3(0.125, 0.155, 0.045), vec3(0.23, 0.215, 0.085), n2) * (0.65 + 0.6 * fine);
-  if (t == 1) return mix(vec3(0.40, 0.285, 0.105), vec3(0.52, 0.385, 0.15), n) * (0.7 + 0.45 * fine) * (1.0 - 0.22 * near * step(0.5, fract(row / 0.9)));
-  if (t == 2) return mix(vec3(0.105, 0.145, 0.04), vec3(0.17, 0.20, 0.06), n) * (0.6 + 0.6 * fine) * (0.72 + 0.38 * smoothstep(0.2, 0.5, abs(fract(row / 1.6) - 0.5)) );
-  if (t == 3) { float f = abs(fract(row / 1.1) - 0.5) * 2.0; return mix(vec3(0.15, 0.072, 0.042), vec3(0.27, 0.135, 0.078), mix(0.5, f, 0.35 + 0.65 * near)) * (0.65 + 0.55 * fine); }
-  if (t == 4) return mix(vec3(0.33, 0.29, 0.12), vec3(0.42, 0.35, 0.165), n) * (0.7 + 0.5 * fine) * (0.86 + 0.2 * step(0.5, fract(row / 7.0)));
+  if (t == 0) return mix(uPal[0], uPal[1], n2) * (0.65 + 0.6 * fine);
+  if (t == 1) return mix(uPal[2], uPal[3], n) * (0.7 + 0.45 * fine) * (1.0 - 0.22 * near * step(0.5, fract(row / 0.9)));
+  if (t == 2) return mix(uPal[4], uPal[5], n) * (0.6 + 0.6 * fine) * (0.72 + 0.38 * smoothstep(0.2, 0.5, abs(fract(row / 1.6) - 0.5)) );
+  if (t == 3) { float f = abs(fract(row / 1.1) - 0.5) * 2.0; return mix(uPal[6], uPal[7], mix(0.5, f, 0.35 + 0.65 * near)) * (0.65 + 0.55 * fine); }
+  if (t == 4) return mix(uPal[8], uPal[9], n) * (0.7 + 0.5 * fine) * (0.86 + 0.2 * step(0.5, fract(row / 7.0)));
   // Mown once, then left: dead thatch showing through the green.
-  return mix(mix(vec3(0.12, 0.155, 0.05), vec3(0.19, 0.20, 0.075), n), vec3(0.31, 0.255, 0.13), 0.7 * smoothstep(0.42, 0.72, fine * 0.65 + n * 0.45)) * (0.72 + 0.5 * fine);
+  return mix(mix(uPal[10], uPal[11], n), uPal[12], 0.7 * smoothstep(0.42, 0.72, fine * 0.65 + n * 0.45)) * (0.72 + 0.5 * fine);
 }`)
         .replace('#include <map_fragment>', `
 float dist = length(vViewPosition);
@@ -128,12 +128,21 @@ float k1 = det ? texture(uNoise3, vec3(p * 0.047, 0.22)).r : 0.5;
 vec3 pc = vec3(1.0), t3; vec4 pn = vec4(0.0, 0.0, 0.6, 0.5), t4;
 if (det) { lay(p, LA, 2.7, k1, pc, pn); float m0 = fine * 0.55 + n * 0.45; if (m0 > 0.36) { lay(p + 7.3, LB, 2.3, k1, t3, t4); float mb = smoothstep(0.42, 0.6, m0 + (t4.w - pn.w) * 0.22); pc = mix(pc, t3, mb); pn = mix(pn, t4, mb); } float df = smoothstep(150.0, 220.0, dist); pc = mix(pc, vec3(1.0), df); }
 col *= mix(vec3(1.0), pc, 0.9);
-vec3 dc = vec3(1.0); vec4 dn = vec4(0.0, 0.0, 0.6, 0.5); if (det && (ld.b > 0.2 || ld.g > 0.01 || uTR.w > 0.0 && length(p - uTPos.xz) < uTR.x * 3.0 + 40.0)) lay(p, ${Tex.Dirt}.0, 3.1, k1, dc, dn);
-vec3 dirtC = mix(vec3(0.24, 0.125, 0.075), vec3(0.34, 0.20, 0.125), fine) * dc;
+vec3 dc = vec3(1.0); vec4 dn = vec4(0.0, 0.0, 0.6, 0.5); if (det && (uVeg.z > 0.01 || ld.b > 0.2 || ld.g > 0.01 || uTR.w > 0.0 && length(p - uTPos.xz) < uTR.x * 3.0 + 40.0)) lay(p, ${Tex.Dirt}.0, 3.1, k1, dc, dn);
+vec3 dirtC = mix(uPal[13], uPal[14], fine) * dc;
 float d1 = smoothstep(0.55, 0.95, ld.b + (fine - 0.5) * 0.5 + (dn.w - 0.5) * 0.2), d2 = clamp(ld.g * 1.4 * (0.5 + fine), 0.0, 1.0);
 col = mix(col, dirtC * 0.72, d1);
 col = mix(col, dirtC * 1.05 + 0.03, d2);
 pn = mix(pn, dn, max(d1, d2));
+// Where it is too steep for grass the rock shows, in bands.
+if (uVeg.z > 0.01){
+  float stp = length(heightAt4(p).zw), rk = uVeg.z * smoothstep(uVeg.w, uVeg.w + 0.22, stp + (fine - 0.5) * 0.28 + (n - 0.5) * 0.2);
+  if (rk > 0.01){
+    float by = vW.y + (n - 0.5) * 5.0, b1 = texture(uNoise3, vec3(0.31, by * 0.041, 0.7)).r, b2 = texture(uNoise3, vec3(0.77, by * 0.17, 0.2)).r, gul = texture(uNoise3, vec3(p * 0.055, by * 0.012)).r;
+    vec3 rc = mix(uPal[15], uPal[16], smoothstep(0.36, 0.62, b1 * 0.62 + b2 * 0.38)); rc *= (0.72 + 0.5 * smoothstep(0.35, 0.62, gul)) * (0.78 + 0.4 * fine) * mix(vec3(1.0), dc, det ? 0.6 : 0.0);
+    col = mix(col, rc, rk); pn = mix(pn, dn, rk);
+  }
+}
 vec3 gc = vec3(1.0); vec4 gn = vec4(0.0, 0.0, 0.6, 0.5); if (det && vRoad < 5.0) lay(p, ${Tex.Gravel}.0, 2.1, k1, gc, gn);
 float sh = 1.0 - smoothstep(0.2, 2.6, vRoad + (fine - 0.5) * 2.4 + (0.5 - gn.w) * 1.1);
 col = mix(col, vec3(0.25, 0.215, 0.175) * gc, sh); pn = mix(pn, gn, sh);
@@ -207,7 +216,7 @@ export function buildRoads(land: Land, surf: Surfaces) {
       .replace('#include <common>', '#include <common>\nattribute vec4 aRoad; attribute vec2 aTan; varying vec4 vRoad; varying vec3 vW; varying vec2 vTan;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRoad = aRoad; vW = position; vTan = aTan;');
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', `#include <common>\nprecision highp sampler3D; uniform sampler3D uNoise3; uniform float uWet; varying vec4 vRoad; varying vec3 vW; varying vec2 vTan; float gR; float gPud; vec2 gNx; uniform vec3 uSunDir;
+      .replace('#include <common>', `#include <common>\nprecision highp sampler3D; uniform sampler3D uNoise3; uniform float uWet; uniform vec3 uPal[23]; varying vec4 vRoad; varying vec3 vW; varying vec2 vTan; float gR; float gPud; vec2 gNx; uniform vec3 uSunDir;
 ${GLSL_SURF}
 ${GLSL_WORN}
 float crk(vec2 p, float w){ // edges of warped cells
@@ -241,7 +250,7 @@ if (kind == 1) {
   }
   float grit = clamp(0.75 * crown + 1.05 * bank + 0.5 * exp(-sq((t2 - 2.0) * 1.5)) + (mid - 0.5) * 1.3 + (n - 0.5) * 0.8 - bare * 0.75, 0.0, 1.0);
   // Red clay, darker where it stays damp, paler and smoother where it is packed.
-  vec3 clay = mix(vec3(0.27, 0.142, 0.085), vec3(0.40, 0.255, 0.165), clamp(big * 0.9 + mid * 0.5 - 0.2, 0.0, 1.0));
+  vec3 clay = mix(uPal[13] * 1.13, uPal[14] * 1.23, clamp(big * 0.9 + mid * 0.5 - 0.2, 0.0, 1.0));
   col = clay * mix(tc, vec3(dot(tc, vec3(0.33))), 0.3) * mix(1.0, 1.22, bare * smoothstep(0.3, 0.6, mid));
   vec2 gp = p / 1.55, gq = mat2(0.6, 0.8, -0.8, 0.6) * p / 0.83; vec3 gv = sCol(gp, ${Tex.Gravel}.0); vec4 gn = sNrm(gp, ${Tex.Gravel}.0);
   if (rdist < 45.0){ float k = 0.5 * smoothstep(45.0, 20.0, rdist); vec4 g2 = sNrm(gq, ${Tex.Gravel}.0); gv = mix(gv, sCol(gq, ${Tex.Gravel}.0), k); gn = mix(gn, g2, k); }

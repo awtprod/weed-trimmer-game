@@ -4,6 +4,8 @@ import { U } from '../storm/shared';
 import { Debris, windAt } from './debris';
 import { Forest, Grass, Tree } from './flora';
 import * as Kit from './kit';
+import * as Marks from './marks';
+import { paletteOf, Place, PlaceId, PLACES } from './places';
 import { Field, Land } from './land';
 import { BUILDINGS, Panel, panelsOf } from './panels';
 import { Builder, Collider, Part, PartField, partMaterial, Structure } from './parts';
@@ -12,7 +14,7 @@ import { BILLBOARDS, SHOPS, Sign, Signs } from './signs';
 import { Orbit } from './orbit';
 import { Verge } from './verge';
 import { buildRiver, buildRoads, TerrainMesh } from './terrain';
-import { bakeSurfaces, Tex } from './textures';
+import { bakeSurfaces, Surfaces, Tex } from './textures';
 
 export interface BreakEvent { kind: string; x: number; y: number; z: number; by: 'storm' | 'car' }
 interface Span { a: Structure; b: Structure; start: number; n: number; on: boolean }
@@ -30,18 +32,26 @@ export const WIRE_VIEW = { value: new THREE.Vector2(1280, 720) };
 /** The whole of Mulch County: ground, roads, everything built on it, and how it comes apart. */
 export class World {
   readonly scene = new THREE.Scene();
-  readonly land = new Land();
-  readonly forest: Forest;
-  readonly debris: Debris;
-  readonly signs = new Signs();
-  readonly structures: Structure[] = [];
-  readonly colliders = new SpatialHash<Collider>(24);
+  /** Where all of this is. */
+  place!: Place;
+  land!: Land;
+  forest!: Forest;
+  debris!: Debris;
+  signs!: Signs;
+  structures: Structure[] = [];
+  colliders = new SpatialHash<Collider>(24);
   onBreak: (e: BreakEvent) => void = () => {};
-  private field: PartField;
-  private terrain: TerrainMesh;
-  private grass: Grass;
-  private verge: Verge;
+  private field!: PartField;
+  private terrain!: TerrainMesh;
+  private grass!: Grass;
+  private verge!: Verge;
   private orbit: Orbit;
+  private readonly surf: Surfaces;
+  private readonly mat: THREE.Material;
+  /** Everything that belongs to one location, and what the last one left to be thrown away once this one has been drawn. */
+  private all = new THREE.Group();
+  private old: THREE.Group | null = null;
+  private waste: THREE.Texture[] = [];
   private near = new SpatialHash<Structure>(64);
   private treeHash = new SpatialHash<Tree>(48);
   private buildings = new SpatialHash<Structure>(24);
@@ -57,30 +67,86 @@ export class World {
   private spansOf = new Map<Structure, Span[]>();
   private brokenSpans: Span[] = [];
   private wakeT = 0;
+  private waited = 0;
   destroyed = 0;
   /** Gas station on Highway 9 where the first mission ends, and other named places. */
-  readonly places: Record<string, { x: number; z: number }> = {};
+  places: Record<string, { x: number; z: number }> = {};
 
-  constructor(renderer: THREE.WebGLRenderer, grassDensity: number, texSize: number, detail: number) {
-    this.forest = new Forest(detail);
-    const surf = bakeSurfaces(renderer, texSize);
-    const mat = partMaterial(surf);
-    this.field = new PartField(mat);
+  constructor(private renderer: THREE.WebGLRenderer, private grassDensity: number, texSize: number, private detail: number, first: PlaceId = 'mulch') {
+    this.surf = bakeSurfaces(renderer, texSize);
+    this.mat = partMaterial(this.surf);
+    this.orbit = new Orbit(this.surf, detail);
+    this.scene.add(this.orbit.group);
+    this.load(first);
+  }
+
+  /** Builds a location in place of the last one. Takes a second or two. */
+  load(id: PlaceId) {
+    this.sweep();
+    if (this.place) {
+      this.old = this.all;
+      this.waste = [this.land.heightTex, this.land.landTex, this.signs.tex];
+    }
+    this.waited = 0;
+    this.place = PLACES[id];
+    this.structures = [];
+    this.colliders = new SpatialHash<Collider>(24);
+    this.near = new SpatialHash<Structure>(64);
+    this.treeHash = new SpatialHash<Tree>(48);
+    this.buildings = new SpatialHash<Structure>(24);
+    this.seen.clear();
+    this.falling = [];
+    this.signAt.clear();
+    this.occupied = [];
+    this.spans = [];
+    this.spansOf.clear();
+    this.brokenSpans = [];
+    this.wireBackup.clear();
+    this.destroyed = 0;
+    this.signs = new Signs();
+    this.land = new Land(this.place);
+    this.forest = new Forest(this.detail);
+    this.field = new PartField(this.mat);
     this.town();
     this.farms();
+    this.landmarks();
     this.roadside();
     this.vegetation();
     this.land.commit();
     this.field.build();
-    this.forest.build(renderer);
+    this.forest.build(this.renderer);
     this.signs.build();
     this.buildWires();
-    this.terrain = new TerrainMesh(this.land, surf);
-    this.grass = new Grass(this.land, grassDensity);
-    this.verge = new Verge(this.land, Math.min(1.4, grassDensity));
-    this.orbit = new Orbit(surf, detail);
-    this.debris = new Debris(this.land, mat, this.forest.farGeo, this.forest.mats);
-    this.scene.add(this.terrain.group, buildRoads(this.land, surf), buildRiver(this.land), this.field.group, this.forest.group, this.signs.mesh, this.grass.group, this.verge.group, this.orbit.group, this.debris.group, this.wires);
+    this.terrain = new TerrainMesh(this.land, this.surf);
+    this.grass = new Grass(this.land, this.grassDensity);
+    this.verge = new Verge(this.land, Math.min(1.4, this.grassDensity));
+    this.debris = new Debris(this.land, this.mat, this.forest.farGeo, this.forest.mats);
+    paletteOf(this.place.pal).forEach((c, i) => U.uPal.value[i].set(...c));
+    U.uGrow.value = [...this.place.grow];
+    U.uVeg.value.set(...this.place.veg);
+    if (this.old) this.scene.remove(this.old);
+    this.all = new THREE.Group();
+    this.all.add(this.terrain.group, buildRoads(this.land, this.surf), buildRiver(this.land), this.field.group, this.forest.group, this.signs.mesh, this.grass.group, this.verge.group, this.debris.group, this.wires);
+    this.scene.add(this.all);
+  }
+  /** Frees the last location. Its shaders are the same as this one's, so this waits until they are in use again. */
+  sweep() {
+    const old = this.old;
+    if (!old) return;
+    this.old = null;
+    for (const t of this.waste) t.dispose();
+    const kept = new Set<unknown>([this.mat]);
+    old.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      m.geometry.dispose();
+      for (const q of [m.material, m.customDepthMaterial].flat()) {
+        if (!q || kept.has(q)) continue;
+        kept.add(q);
+        q.dispose();
+      }
+      if ((m as unknown as THREE.InstancedMesh).isInstancedMesh) (m as unknown as THREE.InstancedMesh).dispose();
+    });
   }
 
   get partCount() {
@@ -105,7 +171,7 @@ export class World {
   }
 
   private town() {
-    const r = new Rng(2024);
+    const r = new Rng(2024 + this.place.id.length * 13 * (this.place.id === 'mulch' ? 0 : 1)), east = this.place.flip[0];
     const L = this.land;
     const f = this.field;
     const gy = (x: number, z: number) => L.terrain(x, z);
@@ -123,7 +189,7 @@ export class World {
           const rot = side > 0 ? Math.PI : 0;
           const s = this.reg(Kit.shop(f, r, cx, y, z, rot, w - 0.15, d), 10);
           const [name, bg, fg] = SHOPS[si++ % SHOPS.length];
-          this.signAt.set(s, this.signs.shop(cx, y + 3.95, side * 12.05, rot, name, bg, fg, Math.min(w - 1.2, 8)));
+          this.signAt.set(s, this.signs.shop(cx, y + 3.95, side * 12.05, rot, name.replace('Mulch', this.place.town), bg, fg, Math.min(w - 1.2, 8)));
           x += w;
         }
       }
@@ -168,12 +234,12 @@ export class World {
         }
     this.reg(Kit.church(f, -60, gy(-60, 62), 66, 0), 18);
     this.reg(Kit.waterTower(f, -182, gy(-182, -62), -62), 10);
-    this.signs.shop(-182 + 6.98, gy(-182, -62) + 29.3, -62, Math.PI / 2, 'MULCH', '#cfe3e0', '#9c2f26', 8.4);
-    this.signs.shop(-182, gy(-182, -62) + 29.3, -62 + 6.98, 0, 'MULCH', '#cfe3e0', '#9c2f26', 8.4);
+    this.signs.shop(-182 + 6.98, gy(-182, -62) + 29.3, -62, Math.PI / 2, this.place.town.toUpperCase(), '#cfe3e0', '#9c2f26', 8.4);
+    this.signs.shop(-182, gy(-182, -62) + 29.3, -62 + 6.98, 0, this.place.town.toUpperCase(), '#cfe3e0', '#9c2f26', 8.4);
     this.reg(Kit.elevator(f, 330, gy(330, 78), 78, 0.05), 34);
-    this.reg(Kit.gasStation(f, 306, gy(306, -34), -36, 0), 24);
-    this.land.paint(306, -34, 21, Field.Yard, 0.8);
-    this.places.gas = { x: 306, z: -30 };
+    this.reg(Kit.gasStation(f, 306 * east, gy(306 * east, -34), -36, 0), 24);
+    this.land.paint(306 * east, -34, 21, Field.Yard, 0.8);
+    this.places.gas = { x: 306 * east, z: -30 };
     this.places.town = { x: 0, z: 0 };
     // Trailer park on the west edge.
     for (let i = 0; i < 12; i++) {
@@ -237,7 +303,7 @@ export class World {
     const r = new Rng(77);
     const roads = this.land.roads.roads.filter((q) => q.kind !== 'street');
     let made = 0;
-    for (let i = 0; i < 700 && made < 46; i++) {
+    for (let i = 0; i < 900 && made < this.place.farms; i++) {
       const road = r.pick(roads);
       const s = r.pick(road.samples);
       const side = r.chance(0.5) ? 1 : -1;
@@ -248,6 +314,60 @@ export class World {
       if (this.land.roads.riverAt(x, z, 110).dist < 95) continue;
       this.farm(x, z, r, s);
       if (!made) this.places.farm = { x, z };
+      made++;
+    }
+  }
+
+  /** What you would know the place by: turbines, pumpjacks, sprinklers, windmills, bins. */
+  private landmarks() {
+    const r = new Rng(611), L = this.land, f = this.field, M = this.place.marks, roads = L.roads.roads.filter((q) => q.kind !== 'street');
+    /** Tries for `n` spots between `a` and `b` metres from a road, with `pad` metres clear all round. */
+    const spots = (n: number, a: number, b: number, pad: number, put: (x: number, z: number, face: number) => boolean | void) => {
+      for (let i = 0, made = 0; i < n * 14 && made < n; i++) {
+        const road = r.pick(roads), s = r.pick(road.samples), side = r.chance(0.5) ? 1 : -1, off = road.half + r.range(a, b), x = s.x - s.tz * off * side, z = s.z + s.tx * off * side;
+        if (Math.max(Math.abs(x), Math.abs(z)) < 460 || !this.free(x, z, pad) || !this.clearOfRoad(x, z, a * 0.8) || L.roads.riverAt(x, z, 60).dist < 34) continue;
+        if (put(x, z, Math.atan2(s.x - x, s.z - z)) !== false) made++;
+      }
+    };
+    const level = (x: number, z: number, d: number) => Math.max(...[[d, 0], [-d, 0], [0, d], [0, -d]].map(([a, b]) => Math.abs(L.terrain(x + a, z + b) - L.terrain(x, z)))) < d * 0.3;
+    // Wind farms stand in ragged lines, all facing the same way.
+    spots(M.turbine ?? 0, 75, 420, 120, (x, z) => { this.reg(Marks.turbine(f, x, L.terrain(x, z) - 0.3, z, 0.7 + r.range(-0.08, 0.08), r.range(0, 2.09)), 26); });
+    spots(M.pump ?? 0, 24, 120, 16, (x, z, face) => {
+      if (!level(x, z, 7)) return false;
+      const y = L.flatten(x, z, 9);
+      L.paint(x, z, 11, Field.Yard, 0.8);
+      this.reg(Marks.pumpjack(f, x, y, z, face + r.range(-0.7, 0.7), r.range(-0.24, 0.24), r.pick(['#3f5a4c', '#8a3a24', '#37383a', '#4a5b6b'])), 9);
+      if (r.chance(0.3)) this.reg(Marks.battery(f, x + 17, L.terrain(x + 17, z + 5), z + 5, r.range(0, 3)), 10);
+      return true;
+    });
+    spots(M.tank ?? 0, 26, 130, 14, (x, z) => {
+      if (!level(x, z, 6)) return false;
+      const y = L.flatten(x, z, 8);
+      this.reg(Marks.stockTank(f, x, y, z), 6);
+      this.reg(Kit.windmill(f, x + 6.5, y, z + 2, r.range(0, 6)), 4);
+      return true;
+    });
+    spots(M.silo ?? 0, 40, 120, 34, (x, z, face) => {
+      const n = r.int(3, 5), y = L.flatten(x, z, 24), c = Math.cos(face), s = Math.sin(face);
+      L.paint(x, z, 26, Field.Yard, 0.7);
+      for (let i = 0; i < n; i++) { const q = (i - (n - 1) / 2) * 7.4; this.reg(Kit.silo(f, r, x + c * q, y, z - s * q), 5); }
+      this.occupied.push({ x, z, r: 30 });
+    });
+    spots(M.cotton ?? 0, 16, 60, 14, (x, z, face) => {
+      if (!level(x, z, 7)) return false;
+      this.reg(Marks.cotton(f, r, x, (a, b) => L.terrain(a, b), z, face + Math.PI / 2), 9);
+      return true;
+    });
+    // Sprinklers stretch from the middle of a round field to its edge, wherever they were when the power went.
+    if (M.pivot) for (let cx = -4, made = 0; cx < 4 && made < M.pivot; cx++) for (let cz = -4; cz < 4; cz++) {
+      const [sx, sz] = this.place.size, x = (cx + 0.5) * sx, z = (cz + 0.5) * sz;
+      if (Math.max(Math.abs(x), Math.abs(z)) > HALF - 90 || L.fieldAt(x, z).type === Field.Pasture || Math.hypot(x, z) < 560) continue;
+      const a = hash2(cx, cz + 5) * 6.28, S = 47;
+      for (let i = 0; i < 8; i++) {
+        const x0 = x + Math.sin(a) * S * i, z0 = z + Math.cos(a) * S * i, x1 = x0 + Math.sin(a) * S, z1 = z0 + Math.cos(a) * S;
+        if (![0, 0.33, 0.66, 1].every((k) => this.clearOfRoad(x0 + (x1 - x0) * k, z0 + (z1 - z0) * k, 9) && this.free(x0 + (x1 - x0) * k, z0 + (z1 - z0) * k, 4))) break;
+        this.reg(Marks.pivotSpan(f, x0, L.terrain(x0, z0), z0, a, S, L.terrain(x1, z1), i === 0));
+      }
       made++;
     }
   }
@@ -285,10 +405,15 @@ export class World {
       for (let i = 2; i < ss.length - 2; i++) {
         if (inTown(i)) continue;
         for (const side of [-1, 1]) {
-          if (noise2(i * 0.021 + road.order * 9, side * 5 + 40) < 0.5) continue;
+          const lay = noise2(i * 0.021 + road.order * 9, side * 5 + 40);
+          if (lay < this.place.fence) continue;
           const p = at(i, side * (road.half + 11));
           if (!clear(p, 6) || L.roads.riverAt(p.x, p.z).dist < 22) continue;
-          this.reg(Kit.fence(f, p.x, L.terrain(p.x, p.z), p.z, heading(i), false));
+          // Where the ground is all limestone, so are half the fences.
+          if (this.place.marks.stone && noise2(i * 0.011 + 90, road.order * 5 + side) > 0.45) {
+            const q = at(i + 1, side * (road.half + 11)), y = L.terrain(p.x, p.z);
+            this.reg(Marks.stoneWall(f, r, (p.x + q.x) / 2, y, (p.z + q.z) / 2, heading(i), L.terrain(q.x, q.z) - y));
+          } else this.reg(Kit.fence(f, p.x, L.terrain(p.x, p.z), p.z, heading(i), false));
         }
       }
       // Bridge parapets, and guard rails on sharp bends.
@@ -324,7 +449,7 @@ export class World {
         else if (cv > 0.007) s = this.signs.diamond(p.x, y + 2.1, p.z, rot, ['Curve', 'behind you']);
         else {
           const k = r.next();
-          s = k < 0.4 ? this.signs.speed(p.x, y + 2.1, p.z, rot, r.pick(speeds)) : k < 0.55 ? this.signs.speed(p.x, y + 2.1, p.z, rot, '65', 'REVERSE LIMIT') : k < 0.8 ? this.signs.highway(p.x, y + 2.1, p.z, rot, [road.name]) : this.signs.highway(p.x, y + 2.1, p.z, rot, r.pick([['Mulch', '6 miles'], ['Next shelter', '14 miles'], ['Rest area', 'closed'], ['Adopt a highway', 'Earl']]), k < 0.9 ? '#00664b' : '#1d4f8c');
+          s = k < 0.4 ? this.signs.speed(p.x, y + 2.1, p.z, rot, r.pick(speeds)) : k < 0.55 ? this.signs.speed(p.x, y + 2.1, p.z, rot, '65', 'REVERSE LIMIT') : k < 0.8 ? this.signs.highway(p.x, y + 2.1, p.z, rot, [road.name]) : this.signs.highway(p.x, y + 2.1, p.z, rot, r.pick([[this.place.town, '6 miles'], ['Next shelter', '14 miles'], ['Rest area', 'closed'], ['Adopt a highway', 'Earl']]), k < 0.9 ? '#00664b' : '#1d4f8c');
         }
         b.box(0, 1.1, -0.08, 0.09, 2.6, 0.09, Tex.Corrugated, '#9ba09c', { hold: 42 });
         b.collide(0, 0, 0.15, 0, 2.5, 40);
@@ -344,7 +469,7 @@ export class World {
           b.box(0, 3.35, 0.3, 11, 0.1, 0.9, Tex.BarnWood, '#77685a', { hold: 40 });
           for (const q of [-3.5, 0, 3.5]) b.box(q, 3.55, 1, 0.3, 0.16, 0.2, Tex.Plain, '#fff2cf', { hold: 36, emis: 0.8 });
           b.collide(0, 0, 4.6, 0.3, 8, 5000);
-          this.signAt.set(this.reg(b.st, 12), this.signs.billboard(p.x, y + 6, p.z, rot, BILLBOARDS[bi++ % BILLBOARDS.length]));
+          this.signAt.set(this.reg(b.st, 12), this.signs.billboard(p.x, y + 6, p.z, rot, (({ big, ...q }) => ({ ...q, big: big.replace('Mulch', this.place.name) }))(BILLBOARDS[bi++ % BILLBOARDS.length])));
         }
       // Mailboxes near farm drives.
       for (let i = 30; i < ss.length - 30; i += r.int(70, 160)) {
@@ -358,12 +483,12 @@ export class World {
       const b = new Builder(f, 'sign', x, y, z, rot, 2);
       for (const q of [-1.2, 1.2]) b.box(q, 1.2, -0.08, 0.1, 2.8, 0.1, Tex.Corrugated, '#9ba09c', { hold: 42 });
       b.collide(0, 0, 1.4, 0.15, 3, 80);
-      this.signAt.set(this.reg(b.st), this.signs.highway(x, y + 2.3, z, rot, ['Mulch', 'Population 1,204', 'and holding'], '#00664b', '#f4f4ee', 1.5));
+      this.signAt.set(this.reg(b.st), this.signs.highway(x, y + 2.3, z, rot, [this.place.town, `Population ${this.place.people}`, 'and holding'], '#00664b', '#f4f4ee', 1.5));
     }
   }
 
   private vegetation() {
-    const r = new Rng(31);
+    const r = new Rng(31), T = this.place.trees;
     const L = this.land;
     const plant = (x: number, z: number, kind: number, s: number) => {
       if (!this.clearOfRoad(x, z, 6.5) || !this.free(x, z, 4)) return;
@@ -371,7 +496,7 @@ export class World {
     };
     // Cottonwoods follow the creek.
     for (const v of L.roads.river)
-      for (let k = 0; k < 2; k++) {
+      for (let k = r.chance(T.creek % 1) ? Math.ceil(T.creek) : Math.floor(T.creek); k > 0; k--) {
         const a = r.range(0, 6.28);
         const d = v.w * 1.9 + r.range(3, 24);
         const x = v.x + Math.cos(a) * d;
@@ -379,7 +504,7 @@ export class World {
         if (L.roads.riverAt(x, z).dist > v.w * 1.7) plant(x, z, r.pick([1, 1, 0, 3]), r.range(0.7, 1.35));
       }
     // Shelterbelts between fields.
-    for (let i = 0; i < 95; i++) {
+    for (let i = 0; i < T.belts; i++) {
       const x0 = r.range(-HALF + 100, HALF - 100);
       const z0 = r.range(-HALF + 100, HALF - 100);
       if (Math.max(Math.abs(x0), Math.abs(z0)) < 420) continue;
@@ -388,15 +513,25 @@ export class World {
       const kind = r.pick([2, 0, 1]);
       for (let k = 0; k < n; k++) plant(x0 + (along ? k * 7.5 : r.range(-1.5, 1.5)), z0 + (along ? r.range(-1.5, 1.5) : k * 7.5), r.chance(0.85) ? kind : 3, r.range(0.65, 1.1));
     }
-    for (let i = 0; i < 900; i++) plant(r.range(-HALF + 60, HALF - 60), r.range(-HALF + 60, HALF - 60), r.pick([0, 0, 2, 3]), r.range(0.6, 1.2));
+    for (let i = 0; i < T.lone; i++) plant(r.range(-HALF + 60, HALF - 60), r.range(-HALF + 60, HALF - 60), r.pick(T.kinds), r.range(...T.size));
+    // Woods, thick near the roads and thinner out where they are only a dark line.
+    if (T.woods) for (let x = -HALF + 80; x < HALF - 80; x += 9) for (let z = -HALF + 80; z < HALF - 80; z += 9) {
+      const h = hash2(Math.round(x * 3), Math.round(z * 3)), wood = noise2(x / 260 + 14, z / 260 + 71);
+      if (h > T.woods * 2 * (wood > 0.36 ? 1 : 0.08) || Math.max(Math.abs(x), Math.abs(z)) < 420) continue;
+      const near = L.roads.nearest(x, z, 130);
+      if (h > T.woods * (!near ? 0.12 : near.dist < 48 ? 2 : 0.75) * (wood > 0.36 ? 1 : 0.08)) continue;
+      if (near && near.dist < near.road.half + 13) continue;
+      const jx = x + (hash2(z, x) - 0.5) * 8, jz = z + (hash2(x + 9, z) - 0.5) * 8;
+      if (L.field(jx, jz) !== Field.Corn && L.roads.riverAt(jx, jz).dist > 22) plant(jx, jz, T.kinds[Math.floor(hash2(x + 5, z + 5) * T.kinds.length)], T.size[0] + (T.size[1] - T.size[0]) * hash2(x, z + 31));
+    }
     // Loose groves near the highways, so the drive always has something to pass.
     for (const road of L.roads.roads)
       if (road.kind !== 'street')
         for (const s of road.samples)
-          if (r.chance(0.055)) {
+          if (r.chance(T.roadside)) {
             const side = r.chance(0.5) ? 1 : -1;
             const off = r.range(16, 44);
-            plant(s.x - s.tz * off * side, s.z + s.tx * off * side, r.pick([0, 0, 1, 2, 3]), r.range(0.6, 1.15));
+            plant(s.x - s.tz * off * side, s.z + s.tx * off * side, this.place.id === 'mulch' ? r.pick([0, 0, 1, 2, 3]) : r.pick(T.kinds), r.range(...T.size));
           }
     // Scrub: along fence lines and ditches, at the feet of trees, and beside houses.
     for (const t of [...this.forest.trees]) if (t.kind !== 3 && r.chance(0.3)) for (let k = r.int(1, 3); k > 0; k--) {
@@ -406,10 +541,15 @@ export class World {
     for (const road of L.roads.roads)
       if (road.kind !== 'street')
         for (const s of road.samples)
-          if (r.chance(0.11)) {
+          if (r.chance(0.11 * T.brush)) {
             const side = r.chance(0.5) ? 1 : -1, off = road.half + r.range(6, 13), x = s.x - s.tz * off * side, z = s.z + s.tx * off * side;
             if (this.clearOfRoad(x, z, 5) && this.free(x, z, 2)) this.forest.plant(x, L.terrain(x, z) - 0.05, z, 4, r.range(0.35, 1.05), r.range(0, 6.28));
           }
+    // Mesquite, sage and yucca out on the open range.
+    if (T.brush > 1) for (let i = 0; i < 1500 * (T.brush - 1); i++) {
+      const s = r.pick(r.pick(L.roads.roads).samples), a = r.range(0, 6.28), d = 18 + 170 * r.next() ** 1.5, x = s.x + Math.cos(a) * d, z = s.z + Math.sin(a) * d;
+      if (Math.max(Math.abs(x), Math.abs(z)) > 340 && Math.max(Math.abs(x), Math.abs(z)) < HALF - 60 && L.field(x, z) === Field.Pasture && this.clearOfRoad(x, z, 9) && this.free(x, z, 3)) this.forest.plant(x, L.terrain(x, z) - 0.05, z, 4, r.range(0.5, 1.45), r.range(0, 6.28));
+    }
     for (const t of this.forest.trees) if (t.kind !== 4) this.treeHash.add(t.x, t.z, t);
     // Bales in cut fields.
     for (let x = -HALF + 80; x < HALF - 80; x += 27)
@@ -763,6 +903,7 @@ void main(){ vec4 a = viewMatrix * vec4(aA, 1.0), b = viewMatrix * vec4(aB, 1.0)
   }
 
   update(dt: number, cam: THREE.Vector3, dir: THREE.Vector3, viewDist: number, frustum?: THREE.Frustum) {
+    if (this.old && ++this.waited > 4) this.sweep();
     this.storm(dt);
     this.debris.update(dt);
     this.terrain.update(cam);

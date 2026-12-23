@@ -86,7 +86,7 @@ export class Grass {
       s.uniforms.uLand = { value: land.landTex };
       s.uniforms.uCam = uCam;
       s.vertexShader = s.vertexShader
-        .replace('#include <common>', `#include <common>\n${GLSL_LAND}\n${GLSL_STORM}\nattribute vec4 aRnd; attribute vec2 aT; uniform vec2 uCam; varying vec3 vCol; varying float vTip;`)
+        .replace('#include <common>', `#include <common>\n${GLSL_LAND}\n${GLSL_STORM}\nattribute vec4 aRnd; attribute vec2 aT; uniform vec2 uCam; uniform vec3 uPal[23]; uniform float uGrow[6]; uniform vec4 uVeg; varying vec3 vCol; varying float vTip;`)
         .replace('#include <begin_vertex>', `
 const float S = ${span.toFixed(1)};
 const float T = ${tileSize.toFixed(4)};
@@ -101,18 +101,21 @@ int ty = int(ld.r * 255.0 + 0.5);
 float d = distance(wp, uCam) / (S * 0.5);
 float keep = ty == 3 ? 0.0 : step(d, 0.55 + 0.45 * rnd.w) * smoothstep(0.3, 1.1, hr.y - rnd.z * 1.1) * (1.0 - smoothstep(0.35, 0.6, ld.b)) * (1.0 - step(0.3, ld.g));
 if (ty == 2) keep *= step(rnd.w, 0.86);
+if (ty == 0) keep *= step(rnd.y, uVeg.x);
+if (uVeg.z > 0.01) keep *= step(length(heightAt4(wp).zw), uVeg.w + 0.08);
 if (keep < 0.01) { vCol = vec3(0.0); vTip = 0.0; gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
 float H = 0.34; vec3 c0 = vec3(0.10, 0.125, 0.04), c1 = vec3(0.25, 0.27, 0.10); float wd = 1.0;
 float dry = smoothstep(0.35, 0.75, sin(wp.x * 0.021 + 1.3 * sin(wp.y * 0.017)) * sin(wp.y * 0.026 + 1.1 * sin(wp.x * 0.013)) * 0.5 + 0.5 + (rnd.z - 0.5) * 0.3);
-if (ty == 0) { H = 0.30 + 0.38 * rnd.z; c1 = mix(vec3(0.21, 0.27, 0.085), vec3(0.43, 0.37, 0.17), rnd.w * rnd.z * 1.6); }
-else if (ty == 1) { H = 0.92 + 0.14 * rnd.z; c0 = vec3(0.23, 0.165, 0.065); c1 = vec3(0.70, 0.52, 0.225) * (0.85 + 0.3 * rnd.w); wd = 1.25; }
-else if (ty == 2) { H = 1.75 + 0.55 * rnd.z; c0 = vec3(0.028, 0.042, 0.014); c1 = mix(vec3(0.095, 0.145, 0.042), vec3(0.17, 0.205, 0.065), rnd.w * rnd.w); wd = 3.0;
+if (ty == 0) { H = 0.30 + 0.38 * rnd.z; c0 = uPal[17] * 0.48; c1 = mix(uPal[17], uPal[18], rnd.w * rnd.z * 1.6); }
+else if (ty == 1) { H = 0.92 + 0.14 * rnd.z; c0 = vec3(0.23, 0.165, 0.065); c1 = uPal[20] * (0.85 + 0.3 * rnd.w); wd = 1.25; }
+else if (ty == 2) { H = 1.75 + 0.55 * rnd.z; c0 = vec3(0.028, 0.042, 0.014); c1 = mix(uPal[21] * vec3(0.56, 0.70, 0.65), uPal[21], rnd.w * rnd.w); wd = 3.0;
   // Planted in rows, with leaves that arch out from the stalk.
   float rw = ld.a > 0.5 ? wp.x : wp.y; float snap = (floor(rw / 0.95) + 0.5) * 0.95 - rw + (rnd.x - 0.5) * 0.2; if (ld.a > 0.5) { wp.x += snap; lp.x += snap; } else { wp.y += snap; lp.y += snap; } }
 else if (ty == 4) { H = 0.13; c0 = vec3(0.25, 0.2, 0.09); c1 = vec3(0.47, 0.40, 0.19); }
-else { H = 0.13 + 0.10 * rnd.z + 0.16 * smoothstep(4.0, 8.0, hr.y); c1 = vec3(0.21, 0.225, 0.088); }
-if (ty == 0 || ty == 5) { c1 = mix(c1, vec3(0.40, 0.335, 0.165), dry * 0.75 * rnd.w); H *= 0.8 + 0.5 * dry; }
-if (rnd.w > 0.985 && ty == 0) { c1 = rnd.x > 0.5 ? vec3(0.75, 0.6, 0.12) : vec3(0.66, 0.62, 0.68); H *= 1.25; }
+else { H = 0.13 + 0.10 * rnd.z + 0.16 * smoothstep(4.0, 8.0, hr.y); c0 = uPal[22] * 0.52; c1 = uPal[22]; }
+H *= uGrow[ty];
+if (ty == 0 || ty == 5) { c1 = mix(c1, uPal[19], dry * 0.75 * rnd.w); H *= 0.8 + 0.5 * dry; }
+if (rnd.w > 1.0 - uVeg.y && ty == 0) { c1 = rnd.x > 0.5 ? vec3(0.75, 0.6, 0.12) : vec3(0.66, 0.62, 0.68); H *= 1.25; }
 float a = rnd.z * 6.283;
 vec3 q = position; q.xz *= wd; q.xz = mat2(cos(a), -sin(a), sin(a), cos(a)) * q.xz;
 if (ty == 1) q.xz *= 1.0 + 0.9 * smoothstep(0.72, 0.86, aT.x) * (1.0 - smoothstep(0.98, 1.0, aT.x));
@@ -217,6 +220,7 @@ const DITHER = 'float spk(){ return fract(52.9829189 * fract(dot(gl_FragCoord.xy
 export interface Tree { x: number; y: number; z: number; s: number; rot: number; kind: number; model: number; alive: boolean }
 
 /** Trees at three levels of detail: full mesh, thin mesh, and pictures of the full mesh from eight sides. */
+let pictures: { col: THREE.Texture; nrm: THREE.Texture } | null = null;
 export class Forest {
   readonly group = new THREE.Group();
   readonly trees: Tree[] = [];
@@ -268,7 +272,6 @@ export class Forest {
       this.farGeo.push(geo(m.lods[1]));
       this.mats.push(this.leafMaterial(m, this.mats.length));
     }
-    file = null;
   }
 
   private leafMaterial(md: Model, k: number) {
@@ -335,6 +338,8 @@ if (vLeaf.x > 0.5) {
 
   /** Photographs every model from eight sides, so far trees cost two triangles each. */
   private bake(r: THREE.WebGLRenderer) {
+    // The trees are the same everywhere, so once is enough.
+    if (pictures) return pictures;
     const N = this.models.length;
     const mk = () => {
       const rt = new THREE.WebGLArrayRenderTarget(CELL * 4, CELL * 2, N, { depthBuffer: true });
@@ -394,7 +399,7 @@ if (vLeaf.x > 0.5) {
     r.setRenderTarget(null);
     r.setClearColor(old, oa);
     r.autoClear = ac;
-    return { col: col.texture, nrm: nrm.texture };
+    return (pictures = { col: col.texture, nrm: nrm.texture });
   }
 
   build(r: THREE.WebGLRenderer) {

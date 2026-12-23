@@ -10,7 +10,7 @@ float sceneZ(){ float d = texture2D(uDepthTex, gl_FragCoord.xy / uRes).r; return
 `;
 const PROJ = /* glsl */ `uniform mat4 projectionMatrix; float projZ(float d){ return -projectionMatrix[3][2] / (d * 2.0 - 1.0 + projectionMatrix[2][2]); }`;
 
-const stormU = () => ({ uTime: U.uTime, uTPos: U.uTPos, uTTop: U.uTTop, uTR: U.uTR, uTShape: U.uTShape, uTRot: U.uTRot, uTV: U.uTV, uSub: U.uSub, uWind: U.uWind, uTMove: U.uTMove, uCell: U.uCell });
+const stormU = () => ({ uTime: U.uTime, uTPos: U.uTPos, uTTop: U.uTTop, uTR: U.uTR, uTShape: U.uTShape, uTRot: U.uTRot, uTV: U.uTV, uSub: U.uSub, uWind: U.uWind, uGust: U.uGust, uTMove: U.uTMove, uCell: U.uCell });
 const litU = () => ({ uHorizon: U.uHorizon, uCloudLight: U.uCloudLight, uFlash: U.uFlash, uDust: U.uDust, uCloudDark: U.uCloudDark, uGlow: U.uGlow });
 
 function quads(n: number, seed: number) {
@@ -379,8 +379,8 @@ void main(){ if (vZ < sceneZ()) discard; float d = length(vec2(vP.x, vP.y - clam
       const dx = p.x - tw.x, dz = p.z - tw.z;
       const r = Math.hypot(dx, dz) + 1;
       const sw = (U.uTR.value.w * 1100 * p.wind) / (r + 30);
-      p.vx = p.vx * k + ((dz / r) * sw - (dx / r) * sw * 0.7 + U.uWind.value.x * p.wind * 0.5) * dt;
-      p.vz = p.vz * k + ((-dx / r) * sw - (dz / r) * sw * 0.7 + U.uWind.value.y * p.wind * 0.5) * dt;
+      p.vx = p.vx * k + ((dz / r) * sw - (dx / r) * sw * 0.7 + (U.uWind.value.x + U.uGust.value.x * 2) * p.wind * 0.5) * dt;
+      p.vz = p.vz * k + ((-dx / r) * sw - (dz / r) * sw * 0.7 + (U.uWind.value.y + U.uGust.value.y * 2) * p.wind * 0.5) * dt;
       p.vy = p.vy * k - p.g * dt;
       p.x += p.vx * dt;
       p.y += p.vy * dt;

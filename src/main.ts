@@ -6,7 +6,7 @@ import { loadAssets } from './core/assets';
 import { Input } from './core/input';
 import { firstVisit, load, Quality, store } from './core/save';
 import { FaceCam } from './game/facecam';
-import { ALL } from './game/missions';
+import { ALL, MISSIONS } from './game/missions';
 import { Game, Phase } from './game/game';
 import { View, ViewOpts } from './render/pipeline';
 import { Weather } from './storm/fx';
@@ -17,6 +17,7 @@ import { Hud } from './ui/hud';
 import { Menu } from './ui/menu';
 import { loadSurfaces, SURFACE_FILES } from './world/textures';
 import { loadTrees } from './world/flora';
+import { PLACE_IDS, PlaceId, PLACES } from './world/places';
 import { WIRE_VIEW, World } from './world/world';
 
 interface Tier { tex: number; trees: number; grass: number; shadow: number; fx: number; dist: number; ratio: number; pipEvery: number; main: ViewOpts; pip: ViewOpts }
@@ -78,8 +79,11 @@ async function main() {
     $('boot-msg').textContent = 'The truck did not finish downloading. Check your connection and reload the page.';
     return;
   }
-  await boot('Building Mulch County', 0.55);
-  const world = new World(r, tier.grass, tier.tex, tier.trees);
+  const manual = import.meta.env.DEV && new URLSearchParams(location.search).has('manual');
+  // Start where the next mission is, so the first drive is a short one.
+  const first = MISSIONS.find((m) => !save.runs[m.id]?.n && !(save.best[m.id]?.medal > 0)), at = manual ? 'mulch' : ((save.place in PLACES ? save.place : first?.place ?? PLACE_IDS[Math.floor(Math.random() * PLACE_IDS.length)]) as PlaceId);
+  await boot(`Building ${PLACES[at].name}`, 0.55);
+  const world = new World(r, tier.grass, tier.tex, tier.trees, at);
   await boot('Starting the truck', 0.75);
   const light = new Lighting(world.scene, tier.shadow);
   const wx = new Weather(world, tier.fx);
@@ -90,25 +94,37 @@ async function main() {
   const voice = new Voice(snd);
   const hud = new Hud($('hud'), input);
   const face = new FaceCam();
-  const manual = import.meta.env.DEV && new URLSearchParams(location.search).has('manual');
   const game = new Game(world, light, wx, snd, music, voice, input, hud, face, save);
   game.vary = !manual;
   const view = new View(r, { ...tier.main });
   const pip = new View(r, tier.pip);
   const cam2 = new View(r, { direct: true, samples: Math.min(2, tier.main.samples), skySteps: 0, funnelSteps: 0, atmosScale: 0, bloomLevels: 0 });
   let held: Phase = 'play';
+  let last = performance.now();
 
   const menu = new Menu($('menu'), {
     save,
-    play(m) {
+    async play(m, stay) {
       snd.start();
       snd.suspend(false);
       snd.applyVolumes();
       voice.preload();
       menu.close();
+      const go = game.plan(m, stay);
+      if (go.place !== world.place.id && !manual) {
+        // Building a place holds everything up for a second or two, so put the sign up first.
+        $('boot').classList.remove('gone');
+        await boot(`Driving to ${PLACES[go.place].name}`, 0.35);
+        await new Promise((f) => setTimeout(f, 260));
+      }
       $('hud').hidden = false;
       layout();
-      game.start(m);
+      game.start(m, go);
+      if ($('boot').classList.contains('gone')) return;
+      draw(1 / 60);
+      $('boot-bar').style.width = '100%';
+      last = performance.now();
+      $('boot').classList.add('gone');
     },
     resume() {
       menu.close();
@@ -275,11 +291,12 @@ async function main() {
   $('boot').classList.add('gone');
   menu.title();
 
-  let last = performance.now();
   let sum = 0, cnt = 0, calm = 0;
+  last = performance.now();
   const tick = (now: number) => {
     if (!manual) requestAnimationFrame(tick);
-    const raw = (now - last) / 1000;
+    // Building a place moves the clock past this frame's own start, so never let time run backwards.
+    const raw = Math.max(0, (now - last) / 1000);
     last = now;
     const dt = Math.min(0.05, raw);
     menu.poll();

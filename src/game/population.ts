@@ -76,6 +76,8 @@ export interface Car {
   yaw: number;
   /** Thrown by the storm at a marked spot: start, end, clock and flight time. */
   fly: { x0: number; y0: number; z0: number; x: number; z: number; t: number; T: number } | null;
+  /** Picked up: angle and distance round the middle of the tornado, height above the ground there, how high it will go, and how long it has been up. */
+  ride: { a: number; r: number; h: number; top: number; t: number } | null;
 }
 
 const PAINT = ['#7d8589', '#b3b6b2', '#5a1512', '#182c44', '#1d1f20', '#d2d0c6', '#6b5a3c', '#1f3b2e', '#8c3f16'];
@@ -127,7 +129,7 @@ export class Traffic {
     this.group.add(group);
     return {
       group, shell, panes, wheels, casters, shadow: true, model, kind, on: false, state: 'drive', odds: luck(1500), skid: false, road: null, s: 0, lane: 1, dir: 1, speed: 0, cruise: 20, heading: 0,
-      p: new THREE.Vector3(), v: new THREE.Vector3(), q: new THREE.Quaternion(), w: new THREE.Vector3(), spin: 0, passed: false, hitT: 0, yaw: 0, fly: null,
+      p: new THREE.Vector3(), v: new THREE.Vector3(), q: new THREE.Quaternion(), w: new THREE.Vector3(), spin: 0, passed: false, hitT: 0, yaw: 0, fly: null, ride: null,
     };
   }
 
@@ -135,7 +137,7 @@ export class Traffic {
   clear() {
     for (const c of this.cars) {
       c.on = false;
-      c.fly = null;
+      c.fly = c.ride = null;
       c.group.visible = false;
     }
   }
@@ -145,7 +147,7 @@ export class Traffic {
 
   drop(c: Car) {
     c.on = false;
-    c.fly = null;
+    c.fly = c.ride = null;
     c.group.visible = false;
   }
 
@@ -172,7 +174,7 @@ export class Traffic {
     c.yaw = 0;
     c.odds = luck(c.model.mass);
     c.skid = false;
-    c.fly = null;
+    c.fly = c.ride = null;
     c.v.set(0, 0, 0);
     c.w.set(0, 0, 0);
     this.follow(c, 0);
@@ -218,6 +220,77 @@ export class Traffic {
     // It leans on its springs, five degrees at most, rocking with the gusts.
     const lean = Math.sin(off) * Math.min(0.087, 0.05 * (push / grip)) * (1 + 0.3 * Math.sin(c.p.x + c.hitT * 11));
     c.q.setFromAxisAngle(_up, c.heading).multiply(_q.setFromAxisAngle(_v.set(1, 0, 0), -nose)).multiply(_q.setFromAxisAngle(_v.set(0, 0, 1), side - lean));
+  }
+
+  /**
+   * The core has it. It goes round with the wind and up, higher in a stronger tornado and lower the heavier it is, then gets thrown clear.
+   * Real ones mostly tumble along the ground and only the strongest fly like this: see "what is wrong on purpose" in docs/physics.md.
+   */
+  private lift(c: Car) {
+    const tp = U.uTPos.value, dx = c.p.x - tp.x, dz = c.p.z - tp.z, light = clamp((1600 / c.model.mass) ** 0.35, 0.45, 1);
+    c.state = 'loose';
+    c.skid = false;
+    c.fly = null;
+    c.ride = { a: Math.atan2(dz, dx), r: Math.hypot(dx, dz), h: Math.max(0.2, c.p.y - tp.y), top: (6 + clamp((U.uTV.value.y - 48) / 32, 0.12, 1.1) * (45 + Math.random() * 65)) * light, t: 0 };
+    c.w.set(Math.random() - 0.5, (Math.random() - 0.5) * 0.7, Math.random() - 0.5).normalize().multiplyScalar(1.5 + Math.random() * 2);
+    if (c.panes) c.panes.visible = false;
+    this.onLift(c);
+  }
+  private carry(c: Car, truck: Truck, dt: number) {
+    const q = c.ride!, tp = U.uTPos.value, top = U.uTTop.value, R = U.uTR.value, rc = R.x * 1.4 + 12;
+    q.t += dt;
+    const go = Math.min(1, q.t * 0.9), left = clamp((q.top - q.h) / 14, 0, 1), light = clamp((1600 / c.model.mass) ** 0.3, 0.55, 1);
+    const round = U.uTV.value.y * 0.62 * light * (0.35 + 0.65 * go), up = (3 + 15 * go) * light * left;
+    q.h += up * dt;
+    q.r = damp(q.r, 0.86 * (rc + 0.22 * q.h), 0.8, dt);
+    q.a -= (round / Math.max(6, q.r)) * dt;
+    const k = Math.pow(clamp(q.h / R.z, 0, 1), 1.1), ca = Math.cos(q.a), sa = Math.sin(q.a);
+    c.p.set(tp.x + top.x * k + ca * q.r, 0, tp.z + top.y * k + sa * q.r);
+    c.p.y = Math.max(tp.y, this.world.land.ground(c.p.x, c.p.z)) + q.h;
+    c.v.set(sa * round + U.uTMove.value.x, up, -ca * round + U.uTMove.value.y);
+    const w = c.w.length();
+    c.q.premultiply(_q.setFromAxisAngle(_w.copy(c.w).divideScalar(w), w * (0.5 + go) * dt)).normalize();
+    if (R.w < 0.35) return void (c.ride = null);
+    if (left > 0.12 || q.t < 2.2) return;
+    // It lets go where the throw will not land on the truck, or on the road it still has to use.
+    const T = Math.sqrt((2 * q.h) / 9.8), x = c.p.x + (c.v.x + ca * 7) * T * 0.9, z = c.p.z + (c.v.z + sa * 7) * T * 0.9;
+    const away = Math.hypot(x - truck.p.x, z - truck.p.z), out = Math.hypot(x - tp.x, z - tp.z) > Math.hypot(truck.p.x - tp.x, truck.p.z - tp.z) - 25;
+    if (q.t < 16 && (away < 45 || (out && this.world.land.roads.nearest(x, z, 16)))) return;
+    c.ride = null;
+    c.v.x += ca * 7;
+    c.v.z += sa * 7;
+    c.v.y = 2;
+  }
+  onLift: (c: Car) => void = () => {};
+
+  /** How far along a line you can see before a vehicle is in the way, 0..1. */
+  sight(a: THREE.Vector3, b: THREE.Vector3, pad = 0.3) {
+    let best = 1;
+    for (const c of this.cars) {
+      if (!c.on || c.ride || Math.hypot(c.p.x - a.x, c.p.z - a.z) > a.distanceTo(b) + c.model.len) continue;
+      best = Math.min(best, this.through(c, a, b, pad));
+    }
+    return best;
+  }
+  /** Where a line enters a vehicle's box, 0..1, or 2 if it misses. */
+  private through(c: Car, a: THREE.Vector3, b: THREE.Vector3, pad: number) {
+    _q.copy(c.q).invert();
+    const o = _v.copy(a).sub(c.p).applyQuaternion(_q), e = _w.copy(b).sub(a).applyQuaternion(_q);
+    let t0 = 0, t1 = 1;
+    for (const [p, d, lo, hi] of [[o.x, e.x, -c.model.wid - pad, c.model.wid + pad], [o.y, e.y, -0.2, c.model.hgt + pad], [o.z, e.z, -c.model.len / 2 - pad, c.model.len / 2 + pad]]) {
+      if (Math.abs(d) < 1e-6) {
+        if (p < lo || p > hi) return 2;
+        continue;
+      }
+      const u = (lo - p) / d, v = (hi - p) / d;
+      t0 = Math.max(t0, Math.min(u, v));
+      t1 = Math.min(t1, Math.max(u, v));
+    }
+    return t0 <= t1 ? t0 : 2;
+  }
+  /** Nothing is ever seen from the inside: whatever still ends up round the camera is not drawn. */
+  clearLens(at: THREE.Vector3) {
+    for (const c of this.cars) if (c.on) c.group.visible = this.through(c, at, at, 0.32) === 2;
   }
 
   private curbT = 0;
@@ -306,7 +379,8 @@ export class Traffic {
           c.w.set(0, 0, 0);
           if (c.panes && Math.random() < 0.6) c.panes.visible = false;
         }
-      } else if (c.fly) {
+      } else if (c.ride) this.carry(c, truck, dt);
+      else if (c.fly) {
         // A fixed arc, so the mark on the road never lies.
         const f = c.fly, g = this.world.land.ground(f.x, f.z) + 0.3;
         f.t += dt;
@@ -323,9 +397,22 @@ export class Traffic {
           this.onCrash(c);
         }
       } else if (c.skid) this.slide(c, dt);
-      else tumble(c, this.world, dt, clamp(5.5 / c.model.mass, 0.001, 0.005), 0.9, 2.2, 0.6);
+      else {
+        const fall = c.v.y;
+        tumble(c, this.world, dt, clamp(5.5 / c.model.mass, 0.001, 0.005), 0.9, 2.2, 0.6);
+        // Down from a height, hard.
+        if (fall < -9 && c.v.y >= 0) {
+          this.crumple(c, c.p.x + (Math.random() - 0.5) * 2, c.p.z + (Math.random() - 0.5) * 2, -0.7, -0.7, 1.1);
+          this.onCrash(c);
+        }
+      }
+      // Nothing the core goes over stays where it was.
+      if (!c.ride && !c.fly && U.uTR.value.w > 0.6 && c.p.y < U.uTPos.value.y + 14) {
+        const tp = U.uTPos.value, rc = U.uTR.value.x * 1.4 + 12;
+        if (Math.hypot(c.p.x - tp.x, c.p.z - tp.z) < rc * 0.8) this.lift(c);
+      }
 
-      this.contact(c, truck, s, co);
+      if (!c.ride) this.contact(c, truck, s, co);
       if (!c.passed && c.state !== 'parked' && d < 4.6 && Math.abs(truck.long) > 9 && c.hitT < -1) {
         c.passed = true;
         this.onNearMiss(c);
@@ -385,7 +472,7 @@ export class Traffic {
   private contact(c: Car, truck: Truck, s: number, co: number) {
     if (Math.abs(c.p.y - truck.p.y) > 2.4) return;
     _v.set(0, 0, 1).applyQuaternion(c.q);
-    const n = c.model.len > 8 ? 5 : 3;
+    const n = c.model.len > 8 ? 12 : 3;
     const r = c.model.wid * 0.98;
     for (let i = 0; i < n; i++) {
       const k = ((i / (n - 1)) * 2 - 1) * (c.model.len / 2 - r);

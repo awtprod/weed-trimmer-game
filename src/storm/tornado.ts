@@ -1,6 +1,7 @@
 import { clamp, damp, lerp, TAU } from '../core/math';
 import type { Road } from '../world/roads';
 import type { World } from '../world/world';
+import { build, FORM_KEYS, Form, FormId, FORMS } from './forms';
 import { U } from './shared';
 
 /**
@@ -67,6 +68,10 @@ export class Tornado {
   onTwin: () => void = () => {};
   /** The shape it is, or is turning into. */
   id: ShapeId = 'cone';
+  /** The parent storm: what kind it is or is turning into, and its build right now. */
+  kind: FormId = 'classic';
+  form: Form = { ...FORMS.classic };
+  toward: Form = { ...FORMS.classic };
   private life: Life | null = null;
   private lifeI = 0;
   private lifeT = 0;
@@ -102,6 +107,13 @@ export class Tornado {
     this.life = null;
     this.twin.t = this.twin.k = this.dip = 0;
     for (const q of this.subs) q.t = q.k = 0;
+    this.write(0);
+  }
+  /** Makes the parent storm this kind: at once, or over the next minute. */
+  become(kind: FormId, now = true, plain = false) {
+    this.kind = kind;
+    this.toward = plain ? { ...FORMS[kind] } : build(kind);
+    if (now) this.form = { ...this.toward };
     this.write(0);
   }
   morph(shape: ShapeId) {
@@ -171,6 +183,7 @@ export class Tornado {
     this.seen.z = truck.z;
     this.strength = damp(this.strength, this.want, 0.7, dt);
     this.age(dt);
+    { const q = 1 - Math.exp(-0.05 * dt); for (const f of FORM_KEYS) this.form[f] = lerp(this.form[f], this.toward[f], q); }
     const was = this.core;
     const k = 1 - Math.exp(-0.3 * dt);
     for (const f of ['r0', 'r1', 'h', 'tip', 'rope', 'debris', 'dh', 'power', 'ground', 'sub', 'spin'] as const) this.shape[f] = lerp(this.shape[f], this.target[f], k);
@@ -308,8 +321,13 @@ export class Tornado {
     const V = U.uTV.value;
     V.set(s.tip, this.peak, damp(V.z, dying ? -1 : 1 + 0.4 * calm * Math.cos(t * 0.26 - 0.5), 1.2, dt), 0);
     this.swirl(dt, rc0, s.sub * this.strength);
-    U.uCell.value.set(wall * (1 + 0.07 * Math.sin(t * 0.19)), h + 165 + 16 * Math.sin(t * 0.11 + 2), 780 + wall, 620 + 130 * Math.sin(t * 0.15));
-    const lean = Math.max(60, (wall + 620 - d) * 0.6) * clamp((d - 15) / 90, 0, 1) * (1 - eye);
+    const F = this.form, wc = wall * (1 + 0.07 * Math.sin(t * 0.19)) * (1 - 0.4 * F.smooth);
+    U.uCell.value.set(wc, h + 165 + F.base + 16 * Math.sin(t * 0.11 + 2), (780 + wall) * F.wide, (620 + 130 * Math.sin(t * 0.15)) * (1 - 0.45 * F.smooth));
+    U.uForm.value.set(F.smooth, F.cut * calm * (0.86 + 0.14 * Math.sin(t * 0.13 + 1)), F.twist, F.deck);
+    U.uTower.value.set(Math.max(F.r, wc + 45) * (1 + 0.03 * Math.sin(t * 0.17)), F.flare, F.plate, F.lip);
+    U.uBands.value.set(F.arm, F.hook, F.hail, F.flank);
+    U.uCurve.value = F.curve;
+    const lean = Math.max(60, (wall + 620 - d) * (0.6 + 0.24 * F.smooth)) * clamp((d - 15) / 90, 0, 1) * (1 - eye);
     const tx = ax * lean + clamp(-vx * 1.5, -50, 50) + Math.sin(this.t * 0.31) * 46 + Math.sin(this.t * 0.77) * 14;
     const tz = az * lean + clamp(-vz * 1.5, -50, 50) + Math.cos(this.t * 0.27) * 46 + Math.cos(this.t * 0.69) * 14;
     U.uTTop.value.x = dt ? damp(U.uTTop.value.x, tx, 0.7, dt) : tx;

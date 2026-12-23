@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import type { Music, Sound } from '../audio/engine';
 import type { Voice } from '../audio/voice';
 import type { Action, Input } from '../core/input';
+import { FORMS, type FormId } from '../storm/forms';
+import { PLACES, type PlaceId } from '../world/places';
 import { lerp, clamp, damp, sat, TAU, wrapAngle } from '../core/math';
 import { Save, store } from '../core/save';
 import type { Weather } from '../storm/fx';
@@ -143,6 +145,8 @@ export class Game {
   private rocket: { mesh: THREE.Group; v: number; t: number } | null = null;
   private freeT = 0;
   private filmed = 0;
+  /** Storms so far in an open chase. */
+  private freed = 0;
   private acc = 0;
   private steerIn = 0;
   private holdT = 0;
@@ -183,6 +187,13 @@ export class Game {
       this.wx.burst('spark', 34, c.p.x, c.p.y + 0.5, c.p.z, 9, 5);
     };
 
+    this.traffic.onLift = (c) => {
+      const d = c.p.distanceTo(this.truck.p);
+      if (d > 420 || this.phase !== 'play') return;
+      this.snd.crash(clamp(0.75 - d / 420, 0.1, 0.6), 'metal');
+      this.wx.burst('dust', 14, c.p.x, c.p.y + 0.5, c.p.z, 7, 6, 0, 0, 2.4);
+      if (d < 220) this.voice.say('loft', 3, 14);
+    };
     this.truck.onHit = (h) => this.hit(h.speed, h.x, h.y, h.z, h.nx, h.nz, h.kind, h.soft);
     this.traffic.onHit = (c, sp) => {
       this.hit(sp, (c.p.x + this.truck.p.x) / 2, this.truck.p.y, (c.p.z + this.truck.p.z) / 2, 0, 0, 'car', false);
@@ -329,20 +340,52 @@ export class Game {
     this.hero.setPaint(PAINTS.find((p) => p.id === this.save.paint) ?? PAINTS[0]);
   }
 
-  start(asked: Mission) {
+  /** Draws the next go at a mission: where, in what weather, with what trouble. With `stay` it does not move to another place. */
+  plan(asked: Mission, stay = false): Deal {
+    const m = asked.from ?? asked;
+    return this.vary ? deal(m, this.save, this.want, stay ? this.world.place.id : undefined) : plain(m, this.want);
+  }
+
+  /** Goes to a place. Everything the last one had is put away first. */
+  private travel(id: PlaceId) {
+    if (id !== this.world.place.id) this.world.load(id);
+    const [a, b] = PLACES[id].pal.dirt, [c, d] = PLACES.mulch.pal.dirt, w = (k: number) => ((a[k] + b[k]) / (c[k] + d[k])) ** 0.8;
+    this.light.soil.setRGB(w(0), w(1), w(2));
+    this.voice.away = id !== 'mulch';
+  }
+  /** Sets the kind of parent storm, and the rain and anvil that go with it. */
+  private brew(id: FormId, now = true) {
+    this.tornado.become(id, now, !this.vary);
+    const f = this.tornado.toward;
+    this.light.form = { rain: f.rain, wet: f.wet, anvil: f.anvil };
+  }
+  /** Where a stretch of road is, as a chaser would say it. */
+  private whence(road: Road, s: number) {
+    const p = this.world.land.roads.at(road, s), side = ['east', 'southeast', 'south', 'southwest', 'west', 'northwest', 'north', 'northeast'][(Math.round(Math.atan2(p.z, p.x) / (Math.PI / 4)) + 8) % 8];
+    return road.kind === 'dirt' ? road.name : `${road.name}, ${side} ${road.closed ? 'side' : 'end'}`;
+  }
+
+  start(asked: Mission, planned?: Deal) {
     this.clean();
-    const written = asked.from ?? asked;
-    const go = (this.dealt = this.vary ? deal(written, this.save, this.want) : plain(written)), m = go.m;
+    const go = (this.dealt = planned ?? this.plan(asked)), m = go.m;
     store(this.save);
+    this.travel(go.place);
     this.mission = m;
     this.phase = 'play';
     this.road = this.world.road(m.road);
+    const N = this.world.land.roads, town = this.world.place.town;
+    // Distances along the road are written for home. The same bend is a little nearer or further here.
+    const s0 = N.here(this.road, m.s), s1 = N.here(this.road, m.s + m.dir * m.length);
+    m.s = s0;
+    m.length = Math.abs(s1 - s0);
+    m.goal = m.goal.replace('Mulch', town);
     this.applyUpgrades();
     const a = this.world.land.roads.at(this.road, m.s);
     const head = m.reverseOnly ? Math.atan2(-a.tx * m.dir, -a.tz * m.dir) : Math.atan2(a.tx * m.dir, a.tz * m.dir);
     // Our side of the road, seen in the direction of travel.
     const off = (m.dir * this.road.half) / 2;
     this.truck.reset(a.x - a.tz * off, a.z + a.tx * off, head);
+    this.brew(go.form);
     this.camYaw = head;
     this.camPos.copy(this.truck.p);
     this.camY = this.truck.p.y + 2.35;
@@ -391,7 +434,7 @@ export class Game {
     this.ui.reset();
     this.openT = this.save.shake ? 0 : 9;
     this.slowT = this.slowAt = 0;
-    this.ui.card(this.save.shake ? { tag: `Exit ${m.exit}`, title: m.title, note: go.note } : null);
+    this.ui.card(this.save.shake ? { tag: `Exit ${m.exit}, ${this.world.place.name}`, title: m.title, note: go.n || go.newRoad ? `${this.whence(this.road, m.s)}. ${[this.tornado.form.name, go.note].filter(Boolean).join(', ')}` : `${this.world.place.region}. ${this.tornado.form.name}` } : null);
     for (let i = 0; i < 3; i++) this.chat('idle');
   }
 
@@ -399,10 +442,19 @@ export class Game {
   private opening(m: Mission, go: Deal) {
     const v = this.voice, job = m.intro.filter((l) => /^(m\d|free)_/.test(l)), radio = job.find((l) => !l.includes('weed')), him = job.find((l) => l.includes('weed'));
     const sky = { dust: 'in_dust', dusk: 'in_dusk', dawn: 'in_dawn', night: 'in_night', green: 'in_green' }[m.mood as string];
-    const notes = [go.newRoad ? 'in_road' : '', go.newRoad ? 'in_road_dana' : '', sky ?? '', sky ?? '', 'again', 'dana_again'].filter(Boolean);
+    const kind = `in_${go.form}`, place = `in_${go.place}`;
+    // The kind of storm and the place get a word more often than the rest, since they are what changed most.
+    const notes = [kind, kind, place, place, go.newRoad ? 'in_road' : '', go.newRoad ? 'in_road_dana' : '', sky ?? '', sky ?? '', 'again', 'dana_again'].filter((k) => k && v.has(k));
     const a = notes[Math.floor(Math.random() * notes.length)], dana = a.includes('dana');
     const b = dana ? him ?? 'backup' : radio;
     return (dana ? [a, b] : [b, a]).filter((l): l is string => !!l).map((l) => v.pick(l));
+  }
+
+  /** Some other kind of storm than the one overhead, unless the player asked for just the one. */
+  private another(): FormId {
+    if (this.save.form in FORMS || !this.vary) return this.tornado.kind;
+    const l = (Object.keys(FORMS) as FormId[]).filter((k) => k !== this.tornado.kind);
+    return l[Math.floor(Math.random() * l.length)];
   }
 
   private endS() {
@@ -430,7 +482,7 @@ export class Game {
     }
     Object.assign(this, {
       t: 0, prog: 0, feet: 0, score: 0, mult: 1, near: 0, top: 0, scream: 1, viewers: 4, peak: 4, caughtT: 0, endT: 0, reason: '', stillT: 0, pinT: 0, camK: 1, fwdT: 0, gearT: 0, far: 0, hold: 0, help: 0, edgeT: 0, chatT: 2, spawnT: 0, drops: [], probes: [], probeHits: 0, probeStock: 9,
-      roof: [], missed: 0, cue: null, sway: { x: 0, z: 0, vx: 0, vz: 0, lx: 0, lz: 0 }, dropT: 5, endless: 0, stage: 0, strain: 0, strainV: 0, insideT: 0, rocket: null, freeT: 0, filmed: 0, crack: 0, trauma: 0, hitAt: -9, holdT: 0,
+      roof: [], missed: 0, cue: null, sway: { x: 0, z: 0, vx: 0, vz: 0, lx: 0, lz: 0 }, dropT: 5, endless: 0, stage: 0, strain: 0, strainV: 0, insideT: 0, rocket: null, freeT: 0, filmed: 0, freed: 0, crack: 0, trauma: 0, hitAt: -9, holdT: 0,
     });
     this.hud.balance = null;
     U.uEye.value = 0;
@@ -446,11 +498,14 @@ export class Game {
     this.applyUpgrades();
     this.mission = MISSIONS[0];
     this.road = this.world.road('hwy9');
-    const a = this.world.land.roads.at(this.road, 1330);
+    const s = this.world.land.roads.here(this.road, 1330);
+    this.travel(this.world.place.id);
+    const a = this.world.land.roads.at(this.road, s);
     const head = Math.atan2(-a.tx, -a.tz);
     this.truck.reset(a.x - a.tz * 2.4, a.z + a.tx * 2.4, head);
     this.light.set('supercell');
-    const q = this.world.land.roads.at(this.road, 1020);
+    const q = this.world.land.roads.at(this.road, s - 310);
+    this.brew(this.tornado.kind);
     Object.assign(this.tornado.seen, { x: this.truck.p.x, z: this.truck.p.z });
     this.tornado.place(q.x, q.z, 'stovepipe', 1);
     this.tornado.aim = { x: q.x, z: q.z, v: 0 };
@@ -468,7 +523,7 @@ export class Game {
       return;
     }
     if (a === 'restart' && this.phase === 'play') {
-      this.start(this.mission);
+      this.start(this.mission, this.plan(this.mission, true));
       return;
     }
     if (this.phase !== 'play') return;
@@ -787,6 +842,7 @@ export class Game {
       }
     }
     this.camera(dt, gap);
+    this.traffic.clearLens(this.cam.position);
     this.tyres(dt);
     this.readouts(dt, gap, storm, near);
   }
@@ -884,6 +940,7 @@ export class Game {
         const mood = this.dealt.moods[(lv - 1) % this.dealt.moods.length];
         // Swap the light on a lightning strike so the cut is hidden by the flash.
         this.wx.strike(this.cam.position, this.camYaw, 700);
+        this.brew(this.another());
         this.light.set(mood);
         Object.assign(m, { mood, rain: SKY[mood].rain, hail: SKY[mood].hail, bolts: mood === 'night' ? 3.5 : 9 });
         this.wx.rainAmount = m.rain;
@@ -1199,6 +1256,8 @@ export class Game {
         t.place(x, z, shape, 0);
         t.live({ arc: ([['cone', 'bowl', 'wedge', 'multi', 'rope'], ['stovepipe', 'multi', 'cone', 'trunk'], ['trunk', 'drill', 'cone', 'bowl', 'trunk'], ['landspout', 'dusty', 'bowl', 'multi', 'needle']] as ShapeId[][])[Math.floor(Math.random() * 4)], hold: 20, twins: 0.35 }, 18);
         t.want = 1;
+        // The last one has rained itself out. This one is a different storm.
+        if (this.freed++) this.brew(this.another(), false);
         t.wander = true;
         t.heading = Math.atan2(this.truck.p.x - x, this.truck.p.z - z) + (Math.random() - 0.5) * 0.8;
         this.freeT = 110 + Math.random() * 70;
@@ -1216,7 +1275,7 @@ export class Game {
     h.big = `$${fmt(this.filmed)}`;
     h.hint = t.want < 0.5 ? 'Nothing on the ground yet.' : framed && gap < 650 ? (this.truck.long < -3 ? 'Filming in reverse pays double.' : 'Filming. Back up to double it.') : 'Point the nose at the storm to film it.';
     const g = this.world.places.gas;
-    if (this.truck.health < 60) h.hint = 'Stop at the gas station in Mulch to fix the truck.';
+    if (this.truck.health < 60) h.hint = `Stop at the gas station in ${this.world.place.town} to fix the truck.`;
     if (Math.hypot(this.truck.p.x - g.x, this.truck.p.z - g.z) < 27 && this.truck.speed < 2 && this.truck.health < 100) {
       this.truck.health = Math.min(100, this.truck.health + dt * 22);
       if (this.truck.health >= 100) {
@@ -1556,18 +1615,22 @@ export class Game {
   }
 
   private nook = NOOKS[0];
+  /** How far along a line you can see before a building or a vehicle is in the way. */
+  private sight(a: THREE.Vector3, b: THREE.Vector3, pad = 0.3) {
+    return Math.min(this.world.sight(a, b, pad), this.traffic.sight(a, b, pad));
+  }
 
   /** Pulls the camera in, and up, when a wall or roof would come between it and the truck. */
   private clearView(dt: number, x: number, y: number, z: number) {
     const tr = this.truck;
     const eye = _s.set(tr.p.x, tr.p.y + 1.25, tr.p.z);
-    const free = this.world.sight(eye, _v.set(x, y, z));
+    const free = this.sight(eye, _v.set(x, y, z));
     this.camK = free < this.camK ? damp(this.camK, free, 16, dt) : damp(this.camK, free, 2.2, dt);
     const k = sat(this.camK);
     const near = Math.max(k, 0.3);
     _v.set(tr.p.x + (x - tr.p.x) * near, y + (1 - k) * 3.4, tr.p.z + (z - tr.p.z) * near);
     // Whatever the easing says, never end up on the far side of something solid.
-    const hard = this.world.sight(eye, _v);
+    const hard = this.sight(eye, _v);
     if (hard < 1) _v.sub(eye).multiplyScalar(Math.max(0, hard - 0.03)).add(eye);
     // In a tight room, sit just above the roof rack instead of inside the cab.
     const back = Math.hypot(_v.x - eye.x, _v.z - eye.z);
@@ -1577,7 +1640,7 @@ export class Game {
       const spot = (turn: number, up: number) => {
         const c = Math.cos(turn), n = Math.sin(turn);
         _v.set(tr.p.x + (ux * c + uz * n) * 1.9, tr.p.y + up, tr.p.z + (uz * c - ux * n) * 1.9);
-        return this.world.sight(eye, _v, 0.2);
+        return this.sight(eye, _v, 0.2);
       };
       // Keep to the last clear spot while it lasts, so the view does not hop about; otherwise look round, then higher.
       let best = spot(this.nook[0], this.nook[1]), pick = this.nook;
@@ -1624,7 +1687,7 @@ export class Game {
       this.camPos.lerp(_v.set(tr.p.x + Math.sin(a) * 7.5, tr.p.y + 1.5, tr.p.z + Math.cos(a) * 7.5), 1 - Math.exp(-2.4 * dt));
       this.camPos.y = Math.max(this.camPos.y, this.world.land.ground(this.camPos.x, this.camPos.z) + 0.5);
       cam.position.copy(this.camPos);
-      { const e = _s.set(tr.p.x, tr.p.y + 1.25, tr.p.z), k = this.world.sight(e, cam.position); if (k < 1) cam.position.sub(e).multiplyScalar(Math.max(0.05, k - 0.03)).add(e); }
+      { const e = _s.set(tr.p.x, tr.p.y + 1.25, tr.p.z), k = this.sight(e, cam.position); if (k < 1) cam.position.sub(e).multiplyScalar(Math.max(0.05, k - 0.03)).add(e); }
       cam.lookAt(tr.p.x, tr.p.y + 0.6, tr.p.z);
       fov = 52;
     } else if (this.mode === 'cab') {
@@ -1666,7 +1729,7 @@ export class Game {
       const at = _s.set(tr.p.x + c * lx + s * lz, 0, tr.p.z - s * lx + c * lz);
       at.y = Math.max(tr.p.y - 0.15, this.world.land.ground(at.x, at.z) + 0.42) + this.openT * 0.05;
       // Anything solid in the way ends the shot there and then.
-      const shut = this.world.sight(_u.set(tr.p.x, tr.p.y + 1.25, tr.p.z), at) < 1;
+      const shut = this.sight(_u.set(tr.p.x, tr.p.y + 1.25, tr.p.z), at) < 1;
       if (shut) this.openT = OPEN;
       _q1.copy(cam.quaternion);
       const to = cam.position.clone();
@@ -1693,6 +1756,11 @@ export class Game {
     const p = this.pipCam;
     this.hero.root.updateMatrixWorld(true);
     p.position.set(0, front ? 1.75 : 1.5, front ? 0.9 : -2.9).applyMatrix4(this.hero.root.matrixWorld);
+    // Backed right up against something tall, the mirror stays on our side of it.
+    if (!front && !this.trailer.on) {
+      const e = _s.set(0, 1.5, -1.9).applyMatrix4(this.hero.root.matrixWorld), k = this.traffic.sight(e, p.position, 0.3);
+      if (k < 1) p.position.sub(e).multiplyScalar(k).add(e);
+    }
     if (this.trailer.on && !front) p.position.set(0, 2.1, -2.75).applyMatrix4(this.trailer.group.matrixWorld);
     const dir = this.trailer.on && !front ? _v.set(-Math.sin(this.trailer.group.rotation.y), -0.24, -Math.cos(this.trailer.group.rotation.y)) : _v.set(0, front ? 0.12 : -0.13, front ? 1 : -1).transformDirection(this.hero.root.matrixWorld);
     p.lookAt(dir.add(p.position));

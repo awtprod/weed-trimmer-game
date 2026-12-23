@@ -1,6 +1,7 @@
 // Points a free camera at the storm, a road or flying debris, several views per run, on one sheet.
 // node tools/view.mjs <sheet> <view> [view…]   view = mission:shape:gap:yaw:pitch:fov[:height[:side[:road,s]]]
-// yaw is degrees away from the tornado (positive = right), gap is metres from the camera to its edge. SIZE=960x540, Q=high|medium|low, MOOD=name.
+// yaw is degrees away from the tornado (positive = right), gap is metres from the camera to its edge. SIZE=960x540, Q=high|medium|low.
+// A mission may be written mission@form@mood@place, as in shot@mothership@golden@caprock, to choose the kind of parent storm, the light and the location.
 import { chromium } from 'playwright-core';
 import { execFileSync } from 'node:child_process';
 const [name = 'view', ...views] = process.argv.slice(2);
@@ -14,13 +15,14 @@ await p.addInitScript((q) => localStorage.setItem('back-up-save', JSON.stringify
 await p.goto('http://127.0.0.1:5199/?manual'); await p.waitForFunction(() => window.bu, null, { timeout: 60000 });
 const files = [];
 for (const [i, v] of views.entries()) {
-  const [mission, shape, gap, yaw, pitch, fov, up = 2.2, side = 0, at = ''] = v.split(':');
-  const ms = await p.evaluate(({ mission, shape, gap, yaw, pitch, fov, up, side, at}) => {
-    const g = bu.game, V = bu.THREE.Vector3, L = bu.world.land, D = Math.PI / 180;
-    bu.menu.h.play(bu.missions.find((x) => x.id === mission)); g.openT = 9; bu.scale = 1; document.getElementById('hud').hidden = true; document.getElementById('menu').style.display = 'none';
+  const [[mission, form = 'classic', mood = '', place = ''], shape, gap, yaw, pitch, fov, up = 2.2, side = 0, at = ''] = v.split(':').map((q, i) => (i ? q : q.split('@')));
+  const ms = await p.evaluate(({ mission, form, mood, place, shape, gap, yaw, pitch, fov, up, side, at}) => {
+    const g = bu.game, V = bu.THREE.Vector3, D = Math.PI / 180;
+    const t0 = performance.now(), had = bu.world.place.id; g.want = { place: place || 'mulch' };
+    bu.menu.h.play(bu.missions.find((x) => x.id === mission)); const made = had === bu.world.place.id ? 0 : performance.now() - t0, L = bu.world.land; g.openT = 9; bu.scale = 1; document.getElementById('hud').hidden = true; document.getElementById('menu').style.display = 'none';
     bu.input.poll = () => Object.assign(bu.input, { back: 0, steer: 0, brake: 1, boost: false });
     g.tornado.live(null); g.tornado.chase = null; g.tornado.wander = false; g.tornado.want = g.tornado.strength = 1; g.wx.boltEvery = 0; g.tornado.split = () => {}; g.tornado.flicker = 1e9; g.wx.strike = () => {};
-    g.tornado.morph(shape); for (const k of ['r0', 'r1', 'h', 'tip', 'rope', 'debris', 'dh', 'power', 'ground', 'sub', 'spin']) g.tornado.shape[k] = g.tornado.target[k];
+    g.tornado.become(form, true, true); if (mood) bu.light.set(mood); bu.light.form = { rain: g.tornado.form.rain, wet: g.tornado.form.wet, anvil: g.tornado.form.anvil }; g.tornado.morph(shape); for (const k of ['r0', 'r1', 'h', 'tip', 'rope', 'debris', 'dh', 'power', 'ground', 'sub', 'spin']) g.tornado.shape[k] = g.tornado.target[k];
     let f = g.truck.forward(new V()), o = g.truck.p.clone();
     if (at) { const [id, s] = at.split(','), r = L.roads.get(id), q = L.roads.at(r, +s); o.set(q.x, q.y, q.z); f = new V(q.tx, 0, q.tz).normalize(); g.truck.p.set(q.x - q.tx * 30, q.y + 1.2, q.z - q.tz * 30); }
     const d = gap + g.tornado.core, tick = () => { g.tornado.x = o.x + f.x * d; g.tornado.z = o.z + f.z * d; g.tornado.aim = { x: g.tornado.x, z: g.tornado.z, v: 0 }; g.tornado.speed = 0; if (g.phase !== "play") return; g.truck.health = 100; g.update(1 / 60); bu.U.uTime.value += 1 / 60; bu.world.debris.update(1 / 60); };
@@ -29,9 +31,9 @@ for (const [i, v] of views.entries()) {
     g.cine = false; if (g.phase === 'play') g.phase = 'paused';
     const px = new Uint8Array(4), rd = () => bu.r.getContext().readPixels(0, 0, 1, 1, 6408, 5121, px);
     for (let k = 0; k < 16; k++) { bu.U.uTime.value += 1 / 60; cam(); bu.draw(1 / 60); } rd();
-    const t = performance.now(); for (let k = 0; k < 6; k++) { cam(); bu.draw(1 / 60); } rd(); return (performance.now() - t) / 6;
-  }, { mission, shape, gap: +gap, yaw: +yaw, pitch: +pitch, fov: +fov, up: +up, side: +side, at });
-  files.push(`tools/shots/${name}-${i}.png`); await p.screenshot({ path: files.at(-1) }); console.log(v, ms.toFixed(1), 'ms');
+    const t = performance.now(); for (let k = 0; k < 6; k++) { cam(); bu.draw(1 / 60); } rd(); return [(performance.now() - t) / 6, made, bu.world.partCount, bu.world.structures.length];
+  }, { mission, form, mood, place, shape, gap: +gap, yaw: +yaw, pitch: +pitch, fov: +fov, up: +up, side: +side, at });
+  files.push(`tools/shots/${name}-${i}.png`); await p.screenshot({ path: files.at(-1) }); console.log(v, ms[0].toFixed(1), 'ms', ms[1] ? `built in ${ms[1].toFixed(0)} ms` : '', ms[2], 'parts', ms[3], 'things');
 }
 await b.close();
 const c = files.length < 2 ? 1 : 2, W = Math.min(960, width);

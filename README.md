@@ -8,6 +8,10 @@ A browser game about reversing away from tornadoes while storm chaser Weed Trimm
 |---|---|
 | ![A wedge tornado under a dark green storm](docs/wedge.jpg) | ![Five cows on a mattress on the roof of the truck](docs/cows.jpg) |
 
+Eight places, from the Texas Caprock to the Iowa corn, and six kinds of supercell. Every mission starts in its own and moves on after that, or you pick:
+
+![The eight places, each under a different kind of storm](docs/places.jpg)
+
 ## Run it
 
     npm ci
@@ -25,6 +29,8 @@ Needs WebGL 2. If it runs slowly it lowers its own resolution; Settings has four
 | `src/game/missions.ts` | The eight missions, endless and open chase: goals, storm, traffic, medal scores |
 | `src/storm/` | Tornado movement, cloud and funnel ray-marcher, rain, hail, lightning, light moods |
 | `src/world/` | Terrain, roads, buildings, crops, trees, wires, and how they break |
+| `src/world/places.ts` | The eight locations: ground, roads, crops, trees, colours, landmarks |
+| `src/storm/forms.ts` | The kinds of parent storm |
 | `src/vehicle/` | Truck physics and model, traffic, trailer |
 | `src/audio/` | Engine and storm sound, music, voice director |
 | `tools/art/` | Scripts that build every file in `public/models/` and `public/tex/` |
@@ -72,6 +78,9 @@ These drive the real game in Chrome with a GPU. Start the dev server first.
     node tools/wreck.mjs                        # what crashes cost and do to the bodywork, in pictures
     node tools/scraps.mjs                       # torn-off pieces have to land on the ground
     node tools/daylight.mjs                     # the light in each kind of weather, facing the sun and away from it
+    node tools/carloft.mjs cone                 # cars and a semi taken by the storm, and the camera when you hit a semi
+    node tools/places.mjs                       # builds every location: time, bends, grades, memory
+    node tools/tour.mjs                         # picking a place and a storm, the drive there, the opening card
     node tools/loft.mjs                         # the tornado taking the truck and the radar trailer, in pictures
     node tools/tow.mjs full,some,off            # radar trailer: straight line, speed, folding, and whether clumsy drivers get it there
     node tools/spin.mjs                         # which way the tornado and the cloud above it turn; they must match

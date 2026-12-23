@@ -79,6 +79,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--yellow); ou
 .paint i { height: 32px; border-radius: 6px; border: 2px solid var(--white); } .paint[aria-pressed='true'] i { border-color: var(--green); }
 .set { display: grid; grid-template-columns: 1fr minmax(120px, 170px); gap: 12px 20px; align-items: center; font-size: 18px; font-weight: 600; }
 .credits { font-size: 17px; } .credits ul { list-style: none; margin: 12px 0 0; padding: 0; } .credits li { padding: 5px 0; } .credits a { color: inherit; text-underline-offset: 3px; } .shop .top .plain + .plain { margin-left: 0; }
+.detail .where { margin: 0 0 10px; grid-template-columns: auto minmax(0, 1fr); font-size: 17px; } .detail .where select { width: 100%; min-height: 40px; } .detail .about { font-size: 17px; margin: 0 0 20px; min-height: 2.7em; }
 .set input[type='range'] { width: 100%; accent-color: var(--yellow); }
 .set select { font: inherit; padding: 7px 10px 4px; border-radius: 7px; border: 0; background: var(--white); color: var(--ink); }
 .set input[type='checkbox'] { width: 22px; height: 22px; accent-color: var(--yellow); justify-self: start; }

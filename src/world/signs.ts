@@ -164,8 +164,9 @@ export class Signs {
     return this.put(c, x, y, z, w, (w * 60) / 384, rot);
   }
 
+  tex!: THREE.Texture;
   build() {
-    const tex = new THREE.CanvasTexture(this.canvas);
+    const tex = (this.tex = new THREE.CanvasTexture(this.canvas));
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 8;
     const geo = new THREE.BoxGeometry(1, 1, 0.05);

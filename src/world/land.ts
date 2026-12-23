@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { clamp, fbm2, hash2, lerp, noise2, sat, smooth } from '../core/math';
+import { clamp, hash2, lerp, noise2, sat, smooth } from '../core/math';
+import { Place } from './places';
 import { HALF, RoadNet, WORLD } from './roads';
 
 /** Terrain heights on a 4 m grid plus a land-use map. Everything that touches the ground asks this class. */
@@ -21,8 +22,8 @@ export class Land {
   readonly landTex: THREE.DataTexture;
   private readonly landData = new Uint8Array(MAP * MAP * 4);
 
-  constructor() {
-    this.roads = new RoadNet(Land.raw);
+  constructor(readonly place: Place) {
+    this.roads = new RoadNet((x, z) => this.raw(x, z), place);
     this.buildHeights();
     this.pack();
     this.heightTex = new THREE.DataTexture(this.packed, GRID, GRID, THREE.RGBAFormat, THREE.HalfFloatType);
@@ -34,18 +35,16 @@ export class Land {
     this.landTex.needsUpdate = true;
   }
 
-  static raw(x: number, z: number) {
-    const f = 1 / 900;
-    let y = (fbm2(x * f + 11, z * f + 5, 4) - 0.5) * 58;
-    y += (fbm2(x / 160 + 90, z / 160 + 40, 3) - 0.5) * 4.5;
-    const town = 1 - smooth(330, 720, Math.hypot(x, z));
-    return lerp(y, 2, town);
+  /** The lie of the land before roads and bluffs. Level where the town is. */
+  raw(x: number, z: number) {
+    return lerp(this.place.base(x, z), 2, 1 - smooth(330, 720, Math.hypot(x, z)));
   }
 
   private buildHeights() {
     const near = this.roads;
     for (let j = 0; j < GRID; j++)
-      for (let i = 0; i < GRID; i++) this.h[j * GRID + i] = Land.raw(i * CELL - HALF, j * CELL - HALF);
+      for (let i = 0; i < GRID; i++) this.h[j * GRID + i] = this.raw(i * CELL - HALF, j * CELL - HALF);
+    this.raise();
     // River channel.
     for (const r of near.river)
       this.stamp(r.x, r.z, 46, (d, y) => {
@@ -90,6 +89,30 @@ export class Land {
     }
   }
 
+  /** Bluffs, dunes and terraces, standing back from every road and from the creek. */
+  private raise() {
+    const { relief } = this.place;
+    if (!relief) return;
+    // How far off the nearest road or creek is, spread out over a coarse grid.
+    const S = 4, N = GRID / S, C = CELL * S, d = new Float32Array(N * N).fill(1e6);
+    const dot = (x: number, z: number, r: number) => {
+      const i = Math.round((x + HALF) / C), j = Math.round((z + HALF) / C);
+      if (i >= 0 && j >= 0 && i < N && j < N) d[j * N + i] = Math.min(d[j * N + i], r);
+    };
+    for (const r of this.roads.roads) for (const s of r.samples) dot(s.x, s.z, 0);
+    for (const r of this.roads.river) dot(r.x, r.z, 20);
+    const see = (k: number, i: number, j: number, w: number) => { if (i >= 0 && j >= 0 && i < N && j < N && d[j * N + i] + w * C < d[k]) d[k] = d[j * N + i] + w * C; };
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const k = j * N + i; see(k, i - 1, j, 1); see(k, i, j - 1, 1); see(k, i - 1, j - 1, 1.414); see(k, i + 1, j - 1, 1.414); }
+    for (let j = N - 1; j >= 0; j--) for (let i = N - 1; i >= 0; i--) { const k = j * N + i; see(k, i + 1, j, 1); see(k, i, j + 1, 1); see(k, i + 1, j + 1, 1.414); see(k, i - 1, j + 1, 1.414); }
+    for (let j = 0; j < GRID; j++)
+      for (let i = 0; i < GRID; i++) {
+        const u = Math.min(N - 1.001, i / S), v = Math.min(N - 1.001, j / S), a = Math.floor(u), b = Math.floor(v), q = b * N + a, fu = u - a, fv = v - b;
+        const near = lerp(lerp(d[q], d[q + 1], fu), lerp(d[q + N], d[q + N + 1], fu), fv), x = i * CELL - HALF, z = j * CELL - HALF;
+        const k = smooth(42, 150, near) * smooth(560, 900, Math.hypot(x, z));
+        if (k > 0.001) this.h[j * GRID + i] += k * relief(x, z, this.h[j * GRID + i]);
+      }
+  }
+
   private pack() {
     const toHalf = THREE.DataUtils.toHalfFloat;
     const inv2C = 1 / (2 * CELL);
@@ -116,7 +139,7 @@ export class Land {
   }
 
   riverY(x: number, z: number) {
-    return Land.raw(x, z) - 3.6;
+    return this.raw(x, z) - 3.6;
   }
 
   private stamp(x: number, z: number, R: number, f: (d: number, y: number) => number) {
@@ -170,13 +193,19 @@ export class Land {
   }
 
   /** Field layout: warped rectangles that follow the section lines. */
-  static fieldAt(x: number, z: number): { type: Field; dir: number; id: number } {
+  fieldAt(x: number, z: number): { type: Field; dir: number; id: number } {
+    const { fields: F, size: [sx, sz], pivots } = this.place;
+    if (pivots) {
+      // Round irrigated fields inside square sections, with whatever grows on its own in the corners.
+      const cx = Math.floor(x / sx), cz = Math.floor(z / sz), h = hash2(cx * 3 + 7, cz * 5 + 1), r = Math.hypot(x - (cx + 0.5) * sx, z - (cz + 0.5) * sz);
+      if (h < 0.55) return r < sx * 0.485 ? { type: h < 0.2 ? Field.Corn : h < 0.42 ? Field.Wheat : h < 0.48 ? Field.Plowed : Field.Cut, dir: h > 0.3 ? 1 : 0, id: h } : { type: Field.Pasture, dir: 0, id: h };
+    }
     const wx = x + (noise2(x / 420, z / 420 + 50) - 0.5) * 60;
     const wz = z + (noise2(x / 420 + 80, z / 420) - 0.5) * 60;
-    const cx = Math.floor(wx / 330);
-    const cz = Math.floor(wz / 240 + (cx & 1) * 0.5);
+    const cx = Math.floor(wx / sx);
+    const cz = Math.floor(wz / sz + (cx & 1) * 0.5);
     const h = hash2(cx * 3 + 7, cz * 5 + 1);
-    const type = h < 0.36 ? Field.Pasture : h < 0.64 ? Field.Wheat : h < 0.75 ? Field.Corn : h < 0.87 ? Field.Plowed : Field.Cut;
+    const type = h < F[0] ? Field.Pasture : h < F[0] + F[1] ? Field.Wheat : h < F[0] + F[1] + F[2] ? Field.Corn : h < F[0] + F[1] + F[2] + F[3] ? Field.Plowed : Field.Cut;
     return { type, dir: hash2(cx, cz + 77) > 0.5 ? 1 : 0, id: h };
   }
 
@@ -186,7 +215,7 @@ export class Land {
       for (let i = 0; i < MAP; i++) {
         const x = (i + 0.5) * px - HALF;
         const z = (j + 0.5) * px - HALF;
-        const f = Land.fieldAt(x, z);
+        const f = this.fieldAt(x, z);
         const k = (j * MAP + i) * 4;
         let type = f.type;
         const town = Math.max(Math.abs(x), Math.abs(z)) < 300;

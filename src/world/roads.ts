@@ -1,4 +1,5 @@
 import { clamp, lerp, noise2, smooth, SpatialHash } from '../core/math';
+import { Place, shift } from './places';
 
 export const WORLD = 6144;
 export const HALF = WORLD / 2;
@@ -27,6 +28,9 @@ export interface Road {
   length: number;
   samples: RoadSample[];
   order: number;
+  /** Arc length at each control point here, and on the home map, so a place named by its distance along the road can be found on both. */
+  knots: number[];
+  home: number[];
 }
 export interface RoadHit {
   road: Road;
@@ -75,6 +79,57 @@ function catmull(p: number[][], closed: boolean, step: number) {
   }
   return { pts: out, length: total };
 }
+const nearestOf = (l: RoadSample[], p: number[]) => l.reduce((a, b) => (Math.hypot(b.x - p[0], b.z - p[1]) < Math.hypot(a.x - p[0], a.z - p[1]) ? b : a));
+/** Opens out any bend tighter than `r` metres, the way a road crew would, and spaces the points evenly again. */
+function ease(pts: number[][], closed: boolean, r: number, step: number) {
+  const n = closed ? pts.length - 1 : pts.length, W = 5;
+  let p = pts.slice(0, n).map((q) => [...q]);
+  const at = (i: number) => p[closed ? (i + n) % n : clamp(i, 0, n - 1)];
+  for (let it = 0; it < 500; it++) {
+    const tight: number[] = [];
+    let worst = 0;
+    for (let i = 0; i < n; i++) {
+      const a = at(i - W), b = at(i), c = at(i + W), ux = b[0] - a[0], uz = b[1] - a[1], vx = c[0] - b[0], vz = c[1] - b[1], l = Math.hypot(ux, uz) + Math.hypot(vx, vz);
+      const k = l > 1 && (closed || (i >= W && i < n - W)) ? (Math.abs(Math.atan2(ux * vz - uz * vx, ux * vx + uz * vz)) * 2) / l : 0;
+      worst = Math.max(worst, k);
+      tight.push(clamp(k * r - 0.82, 0, 0.5));
+    }
+    if (worst < 1 / r) break;
+    const near = tight.map((_, i) => { let m = 0; for (let j = -14; j <= 14; j++) m = Math.max(m, (tight[closed ? (i + j + n) % n : clamp(i + j, 0, n - 1)] ?? 0) * (1 - Math.abs(j) / 15)); return m; });
+    p = p.map((q, i) => {
+      if (!near[i] || (!closed && (i < 2 || i > n - 3))) return q;
+      const a = at(i - 8), c = at(i + 8), k = near[i];
+      return [q[0] + ((a[0] + c[0]) / 2 - q[0]) * k, q[1] + ((a[1] + c[1]) / 2 - q[1]) * k];
+    });
+  }
+  if (closed) p.push([...p[0]]);
+  const run = [0];
+  for (let i = 1; i < p.length; i++) run.push(run[i - 1] + Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]));
+  const length = run[run.length - 1], count = Math.round(length / step), out: number[][] = [];
+  for (let k = 0, i = 1; k <= count; k++) {
+    const s = (k / count) * length;
+    while (i < p.length - 1 && run[i] < s) i++;
+    const t = clamp((s - run[i - 1]) / (run[i] - run[i - 1] || 1), 0, 1);
+    out.push([lerp(p[i - 1][0], p[i][0], t), lerp(p[i - 1][1], p[i][1], t)]);
+  }
+  return { pts: out, length };
+}
+/** Arc length of the curve at each control point. */
+function lengths(p: number[][], closed: boolean) {
+  const n = p.length, out = [0], fine = p.length, at = (i: number) => (closed ? p[((i % n) + n) % n] : p[clamp(i, 0, n - 1)]);
+  for (let i = 0; i < (closed ? fine : fine - 1); i++) {
+    const [a, b, c, d] = [at(i - 1), at(i), at(i + 1), at(i + 2)];
+    let l = 0, px = b[0], pz = b[1];
+    for (let k = 1; k <= 60; k++) {
+      const t = k / 60, f = (j: number) => 0.5 * (2 * b[j] + (c[j] - a[j]) * t + (2 * a[j] - 5 * b[j] + 4 * c[j] - d[j]) * t * t + (3 * b[j] - a[j] - 3 * c[j] + d[j]) * t * t * t), x = f(0), z = f(1);
+      l += Math.hypot(x - px, z - pz);
+      px = x;
+      pz = z;
+    }
+    out.push(out[i] + l);
+  }
+  return out;
+}
 
 export class RoadNet {
   roads: Road[] = [];
@@ -83,31 +138,35 @@ export class RoadNet {
   private hash = new SpatialHash<RoadSample>(32);
   private riverHash = new SpatialHash<{ x: number; z: number; w: number }>(64);
 
-  constructor(rawHeight: (x: number, z: number) => number) {
+  constructor(rawHeight: (x: number, z: number) => number, private place: Place) {
+    const N = place.roads;
     // Loop 44: a closed circuit, home of the endless mode.
-    const loop: number[][] = [];
+    const loop: number[][] = [], ring: number[][] = [];
     for (let i = 0; i < 34; i++) {
       const a = (i / 34) * Math.PI * 2;
       const r = 1960 + (noise2(i * 0.93 + 3, 7.7, 0) - 0.5) * 900 + (i % 2 ? 95 : -95);
       loop.push([Math.cos(a) * r, Math.sin(a) * r]);
+      // Out where the roads follow the section lines the loop is a square with its corners rounded off.
+      const c = Math.abs(Math.cos(a)), n = Math.abs(Math.sin(a)), q = 1960 + (r - 1960) * place.ragged, R = lerp(q, (q * 0.93) / (c ** 5 + n ** 5) ** 0.2, place.square);
+      ring.push([Math.cos(a) * R, Math.sin(a) * R]);
     }
-    this.add('loop', 'Loop 44', 'highway', 4.6, loop, true);
-    this.add('hwy9', 'Highway 9', 'highway', 5, [
+    this.add('loop', N.loop, 'highway', 4.6, loop, true, ring);
+    this.add('hwy9', N.hwy9, 'highway', 5, [
       [-2990, 420], [-2600, 300], [-2280, 480], [-1960, 250], [-1640, 60], [-1330, 240], [-1040, 180], [-760, -40], [-420, 0], [-200, 0],
       [0, 0], [200, 0], [420, 0], [700, 60], [980, -130], [1290, -210], [1560, -20], [1830, 170], [2140, 90], [2440, -160], [2720, -120], [2990, -260],
     ]);
-    this.add('cr140', 'County Road 140', 'highway', 4.2, [
+    this.add('cr140', N.cr140, 'highway', 4.2, [
       [260, -2990], [120, -2620], [330, -2260], [200, -1900], [-90, -1620], [60, -1290], [190, -980], [40, -700], [0, -420], [0, -200],
       [0, 0], [0, 200], [0, 420], [-90, 720], [-260, 1010], [-120, 1330], [130, 1600], [40, 1930], [-210, 2210], [-80, 2560], [90, 2990],
     ]);
-    this.add('stump', 'Stump Grinder Road', 'dirt', 3.6, [
+    this.add('stump', N.stump, 'dirt', 3.6, [
       [-1330, 240], [-1420, 560], [-1260, 900], [-1380, 1210], [-1110, 1420], [-760, 1360], [-430, 1240], [-190, 1140],
     ]);
-    this.add('whip', 'Whipper Snipper Way', 'dirt', 3.6, [
+    this.add('whip', N.whip, 'dirt', 3.6, [
       [980, -130], [1060, -480], [900, -760], [1090, -1090], [820, -1330], [500, -1260], [230, -1080], [150, -900],
     ]);
-    this.add('edger', 'Edger Lane', 'dirt', 3.4, [[-760, -40], [-820, -420], [-640, -760], [-790, -1100], [-520, -1350], [-60, -1500], [-70, -1600]]);
-    this.add('mulch', 'Old Mulch Trail', 'dirt', 3.4, [[1560, -20], [1500, 380], [1240, 700], [1310, 1060], [980, 1280], [560, 1180], [180, 1240], [-80, 1360]]);
+    this.add('edger', N.edger, 'dirt', 3.4, [[-760, -40], [-820, -420], [-640, -760], [-790, -1100], [-520, -1350], [-60, -1500], [-70, -1600]]);
+    this.add('mulch', N.mulch, 'dirt', 3.4, [[1560, -20], [1500, 380], [1240, 700], [1310, 1060], [980, 1280], [560, 1180], [180, 1240], [-80, 1360]]);
     // Town streets
     for (const x of [-240, -120, 120, 240]) this.add(`st${x}`, 'Side Street', 'street', 3.6, [[x, -255], [x, -80], [x, 80], [x, 255]]);
     for (const z of [-250, -125, 125, 250]) this.add(`av${z}`, 'Avenue', 'street', 3.6, [[-245, z], [-80, z], [80, z], [245, z]]);
@@ -116,7 +175,7 @@ export class RoadNet {
       [[760, -3000], [900, -2600], [700, -2200], [880, -1800], [560, -1560], [640, -1100], [540, -700], [700, -300], [560, 60], [680, 420], [880, 800], [700, 1180], [800, 1560], [620, 1960], [820, 2400], [700, 3000]],
       false, 10,
     ).pts.entries()) {
-      const r = { x: p[0], z: p[1], w: 9 + 3 * Math.sin(i * 0.13) };
+      const [x, z] = shift(place, p[0], p[1]), r = { x, z, w: 9 + 3 * Math.sin(i * 0.13) };
       this.river.push(r);
       this.riverHash.add(r.x, r.z, r);
     }
@@ -132,9 +191,49 @@ export class RoadNet {
     return r;
   }
 
-  private add(id: string, name: string, kind: RoadKind, half: number, p: number[][], closed = false) {
-    const { pts, length } = catmull(p, closed, STEP);
-    const road: Road = { id, name, kind, half, closed, length, samples: [], order: this.roads.length };
+  /** The two highways, drawn on the home map and as they run here before the shift, for roads that start on them. */
+  private trunk: { was: number[][]; now: number[][] }[] = [];
+  private add(id: string, name: string, kind: RoadKind, half: number, was: number[][], closed = false, own = was) {
+    const k = this.place.wander;
+    let p = own;
+    if (k !== 1 && (id === 'hwy9' || id === 'cr140')) {
+      p = own.map(([x, z]) => (id === 'hwy9' ? [x, z * k] : [x * k, z]));
+      this.trunk.push({ was: catmull(own, false, 8).pts, now: catmull(p, false, 8).pts });
+    } else if (kind === 'dirt') {
+      // Ends that sit on a highway follow it.
+      p = own.map((q, i) => {
+        if (i && i < own.length - 1) return q;
+        for (const t of this.trunk) {
+          let best = 0, bd = 1e9;
+          t.was.forEach((c, j) => { const d = Math.hypot(c[0] - q[0], c[1] - q[1]); if (d < bd) { bd = d; best = j; } });
+          if (bd < 90) return t.now[Math.min(t.now.length - 1, Math.round((best / (t.was.length - 1)) * (t.now.length - 1)))];
+        }
+        return q;
+      });
+    }
+    p = p.map(([x, z]) => shift(this.place, x, z));
+    let { pts, length } = catmull(p, closed, STEP), knots = lengths(p, closed);
+    if (this.place.id !== 'mulch') {
+      const w = length;
+      ({ pts, length } = ease(pts, closed, kind === 'dirt' ? 80 : 64, STEP));
+      // Where each of the points it was drawn through ended up.
+      knots = knots.map((s, j) => {
+        if (j === 0) return 0;
+        if (j === knots.length - 1) return length;
+        const q = p[j % p.length], c = Math.round(((s / w) * length) / STEP);
+        let best = c, bd = 1e9;
+        for (let i = Math.max(0, c - 40); i <= Math.min(pts.length - 1, c + 40); i++) { const d = Math.hypot(pts[i][0] - q[0], pts[i][1] - q[1]); if (d < bd) { bd = d; best = i; } }
+        return (best / (pts.length - 1)) * length;
+      });
+    }
+    // A dirt road starts on the tarmac, wherever that went.
+    if (kind === 'dirt') for (const e of [0, pts.length - 1]) for (const r of this.roads) if (r.kind === 'highway') for (const s of r.samples) {
+      const dx = s.x - pts[e][0], dz = s.z - pts[e][1];
+      if (Math.hypot(dx, dz) > 40 || s !== nearestOf(r.samples, pts[e])) continue;
+      for (let i = 0; i < 40; i++) { const q = pts[e ? e - i : i], k = (1 - i / 40) ** 2; q[0] += dx * k; q[1] += dz * k; }
+      break;
+    }
+    const road: Road = { id, name, kind, half, closed, length, samples: [], order: this.roads.length, knots, home: lengths(was, closed) };
     const n = pts.length;
     for (let i = 0; i < n; i++) {
       const a = pts[i === 0 ? (closed ? n - 2 : 0) : i - 1];
@@ -146,6 +245,15 @@ export class RoadNet {
       });
     }
     this.roads.push(road);
+  }
+
+  /** Turns a distance along a road on the home map into one here. */
+  here(road: Road, s: number) {
+    const a = road.home, b = road.knots, L = a[a.length - 1], turns = road.closed ? Math.floor(s / L) : 0;
+    s -= turns * L;
+    let i = 1;
+    while (i < a.length - 1 && a[i] < s) i++;
+    return turns * b[b.length - 1] + b[i - 1] + ((s - a[i - 1]) / (a[i] - a[i - 1])) * (b[i] - b[i - 1]);
   }
 
   riverAt(x: number, z: number, reach = 60) {

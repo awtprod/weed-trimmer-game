@@ -128,7 +128,7 @@ export class Verge {
     if (q.bridge || q.cross > 0.02) return this.pack(list);
     const n = (k: number) => { const v = k * D; return Math.floor(v) + (r.chance(v % 1) ? 1 : 0); };
     const grey = () => { const v = r.range(0.22, 0.47), w = r.range(0.7, 1); return [v * 1.06, v * (0.86 + 0.1 * w), v * (0.68 + 0.2 * w)]; };
-    const red = () => { const v = r.range(0.7, 1.15); return [0.56 * v, 0.345 * v, 0.23 * v]; };
+    const red = () => { const v = r.range(0.7, 1.15); const c = L.place.pal.dirt[1]; return [c[0] * 1.6 * v, c[1] * 1.65 * v, c[2] * 1.75 * v]; };
     const straw = () => { const v = r.range(0.75, 1.15), g = r.next(); return [(0.50 - 0.2 * g) * v, (0.42 - 0.06 * g) * v, (0.21 - 0.07 * g) * v]; };
     const side = () => (r.chance(0.5) ? 1 : -1);
     const lush = noise2(q.s * 0.021 + q.road.order * 17, 3.3), gap = noise2(q.s * 0.06, q.road.order + 9.1);

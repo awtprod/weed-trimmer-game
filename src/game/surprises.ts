@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { clamp, damp } from '../core/math';
+import { clamp, damp, smooth } from '../core/math';
+import { U } from '../storm/shared';
 import type { CarKind } from '../vehicle/cars';
 import type { Road } from '../world/roads';
 import type { Structure } from '../world/parts';
@@ -10,10 +11,12 @@ import type { Game } from './game';
 /** What the surprises may know about the run. */
 export interface Scene { road: Road; s: number; dir: 1 | -1; t: number; /** Metres of road left before the finish, or a lot. */ left: number; gap: number; onRoad: boolean }
 
+/** Seconds the downdraft lasts. */
+const RFD = 11;
 const NEEDS_ROAD: EventId[] = ['flying', 'herd', 'block', 'semi', 'rush', 'crates', 'lines'];
 const TITLE: Record<EventId, string> = {
   flying: 'Falling cars', herd: 'Cows on the road', block: 'Police roadblock', semi: 'Jackknifed truck', rush: 'Traffic coming at you', crates: 'Sponsor crates ahead', lines: 'Power lines coming down',
-  bolts: 'Lightning right on top of you', core: 'Hail core', wrap: 'Rain is wrapping it', gone: 'It lifted off', twin: 'Second tornado',
+  bolts: 'Lightning right on top of you', core: 'Hail core', wrap: 'Rain is wrapping it', gone: 'It lifted off', twin: 'Second tornado', rfd: 'Rear-flank downdraft: hold it straight',
 };
 
 /** Things that happen to a run: a different few each time, one after another, always with time to react. */
@@ -28,6 +31,9 @@ export class Surprises {
   private murk = 0;
   private hail = 0;
   private lost = 0;
+  /** The downdraft: how long it has been blowing, and the way it blows. */
+  private gust = 0;
+  private readonly blow = new THREE.Vector2();
   private readonly geo = new THREE.RingGeometry(1.9, 2.6, 40).rotateX(-Math.PI / 2);
   /** What has happened so far, for the tests. */
   readonly done: EventId[] = [];
@@ -47,7 +53,8 @@ export class Surprises {
     this.jobs = [];
     this.list = [];
     this.done.length = 0;
-    this.murk = this.hail = this.lost = 0;
+    this.murk = this.hail = this.lost = this.gust = 0;
+    U.uGust.value.set(0, 0);
     this.g.light.veil = 0;
   }
 
@@ -71,6 +78,7 @@ export class Surprises {
     if (this.murk > 0) g.wx.rainAmount = Math.max(g.wx.rainAmount, 0.95);
     else if (g.light.veil > 0.02) g.wx.rainAmount = g.mission.rain;
     if (this.hail > 0 && (this.hail -= dt) <= 0) g.wx.hailAmount = g.mission.hail;
+    if (this.gust > 0) this.surge(dt);
     if (this.lost > 0 && (this.lost -= dt) <= 0) this.back(c);
 
     this.wait -= dt;
@@ -120,7 +128,7 @@ export class Surprises {
   }
   private fits(e: EventId, c: Scene) {
     const g = this.g;
-    if (e === 'gone' || e === 'twin' || e === 'wrap') return g.tornado.want > 0.5 && this.lost <= 0;
+    if (e === 'gone' || e === 'twin' || e === 'wrap' || e === 'rfd') return g.tornado.want > 0.5 && this.lost <= 0;
     if (!NEEDS_ROAD.includes(e)) return true;
     // Everything on the road is set out this far behind the tailgate: out of sight, with seconds to spare.
     return e === 'flying' ? this.open(c, 60, 230) : e === 'lines' ? c.road.kind === 'highway' && c.onRoad : this.open(c, 170, 300);
@@ -214,8 +222,29 @@ export class Surprises {
       g.tornado.want = 0;
       this.lost = 7;
       say('ev_gone');
+    } else if (e === 'rfd') {
+      // It comes round the back of the tornado and out across the road, mostly from the side.
+      const t = g.tornado, dx = g.truck.p.x - t.x, dz = g.truck.p.z - t.z, l = Math.hypot(dx, dz) || 1;
+      this.blow.set((dx * 0.55 + dz * 0.84) / l, (dz * 0.55 - dx * 0.84) / l);
+      this.gust = RFD;
+      say('ev_rfd');
     } else if (e === 'twin') g.tornado.split(24);
     return true;
+  }
+
+  /** Dry, dusty wind that hits all at once, hangs on in gusts and lets go slowly. */
+  private surge(dt: number) {
+    const g = this.g, t = RFD - (this.gust = Math.max(0, this.gust - dt)), v = this.gust > 0 ? smooth(0.6, 1.8, t) * (1 - smooth(RFD - 3.5, RFD, t)) * (21 + 5 * Math.sin(t * 2.3) + 3 * Math.sin(t * 5.9)) : 0;
+    U.uGust.value.copy(this.blow).multiplyScalar(v);
+    if (v < 4 || g.phase !== 'play') return;
+    const p = g.truck.p, r = Math.random;
+    for (let n = v * dt * 5.5; n > 0; n--) {
+      if (n < 1 && r() > n) break;
+      // Upwind of where the truck will be, so it is blown across the view.
+      const up = 8 + r() * 26, side = (r() - 0.5) * 60, x = p.x + g.truck.v.x * 0.7 - this.blow.x * up - this.blow.y * side, z = p.z + g.truck.v.z * 0.7 - this.blow.y * up + this.blow.x * side;
+      g.wx.puff('dust', x, g.world.land.ground(x, z) + 0.3 + r() * 1.2, z, this.blow.x * v * 0.9, 0.6, this.blow.y * v * 0.9, 1.6 + r() * 1.8);
+    }
+    if (r() < dt * 3) g.shake(0.07);
   }
 
   /** The storm drops a car on the road ahead of the tailgate. The ring shows where, and it leaves the other lane open. */

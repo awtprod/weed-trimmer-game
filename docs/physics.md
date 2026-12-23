@@ -44,6 +44,14 @@ What the game uses, what was measured in the real world, and where the two diffe
 | Rolling drag | 0.02 on rolled gravel, 0.05 unpaved, 0.10 to 0.35 in a field | 0.016 road, 0.036 dirt, 0.09 grass | second-hand |
 | Bounce in a crash | 0.33 at a crawl, falling to 0.15 | Same | [12] abstract |
 
+## The parent storm
+
+| What | Real world | In the game | Source |
+|---|---|---|---|
+| Kinds of supercell | Classic: a large, flat base with heavy rain beside the updraft. Low-precipitation: a corkscrew or barber pole with little rain near it. High-precipitation: rain and hail wrap round and hide the tornado. A storm can change from one to the next | Classic, low-precip, high-precip and three smooth ones named after their looks: mothership, stack of plates, bell. Each has its own base, rain, hook, hail, anvil and flanking towers. A new storm in an open chase and each stage of the endless one is another kind | [16] second-hand; the smooth ones from photographs |
+| Rear-flank downdraft | Dry air sinks behind the storm and cuts a bright slot round the back of the wall cloud | The slot is cut out of the base on that side, counter-clockwise from the rain, deepest in a classic storm and hardly there in the other two | textbook; no source checked |
+| Downdraft surge | Peak 1-second winds of 40 m/s at two stations beside a violent tornado, the average up by 14 m/s | A gust event of 13 to 29 m/s for about eight seconds, across the road, with dust | [17] abstract, and the passage on winds |
+
 ## Rain, hail and lightning
 
 | What | Real world | In the game | Source |
@@ -64,6 +72,8 @@ What the game uses, what was measured in the real world, and where the two diffe
 - **Being picked up.** The core lifts the truck whenever it reaches you. A 4.6 tonne truck would often stay down in a weaker one.
 - **Boost** takes the engine past its limit.
 - **Everybody lives.** People dive clear and cows walk it off.
+- **Traffic in the core.** Any car, van or semi the core reaches is picked up, carried round and thrown. By the survey above even an EF5 leaves about three in ten where they stood. How high they go (14 to 110 m, semis lowest) was chosen for looks.
+- **The places.** The roads are the same ones bent and mirrored, with the ground, crops, trees and landmarks of each region around them. Hills and bluffs are the right kind of shape, not a map of anywhere.
 - **The radar trailer.** Nobody backs a trailer up at 60 mph. Its tyres slip more with speed than real ones, so it swings slowly enough to steer, and a folded trailer straightens by itself because the gearbox cannot pull forward. These numbers were chosen for play, not measured. When the tornado takes the truck, the trailer and then its dish fly as loose boxes in the same wind field, with 75% of their weight carried like the truck's; when the hitch and the dish let go is set by a timer, not by a breaking strength.
 
 ## What the tornadoes look like
@@ -89,3 +99,5 @@ The twelve shapes follow footage of real ones, mainly "Every Type of Tornado Exp
 13. Atlas and others (1973), "Doppler radar characteristics of precipitation at vertical incidence". https://doi.org/10.1029/rg011i001p00001
 14. Heymsfield and others (2018), "A Comprehensive Observational Study of Graupel and Hail Terminal Velocity, Mass Flux, and Kinetic Energy", with its later correction. https://doi.org/10.1175/jas-d-18-0035.1
 15. "High-speed video observations of positive lightning flashes to ground" (2010). https://doi.org/10.1029/2010jd014330
+16. National Weather Service and NOAA JetStream pages on supercell types. https://www.weather.gov/ama/supercell and https://www.noaa.gov/jetstream/tstrmtypes
+17. Lee, Finley, Karstens (2012), "The Bowdle, South Dakota, Cyclic Tornadic Supercell of 22 May 2010: Surface Analysis of Rear-Flank Downdraft Evolution and Multiple Internal Surges", Monthly Weather Review. https://training.weather.gov/wdtd/courses/woc/severe/storm-structures-hazards/storm-modes/anticipating-tor-motion/story_content/external_files/Lee_etal_2012.pdf

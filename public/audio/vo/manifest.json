@@ -1678,5 +1678,85 @@
  "in_road_dana_01": {
   "who": "dana",
   "dur": 4.924
+ },
+ "loft_01": {
+  "who": "weed",
+  "dur": 2.76
+ },
+ "loft_02": {
+  "who": "weed",
+  "dur": 1.847
+ },
+ "loft_03": {
+  "who": "weed",
+  "dur": 2.958
+ },
+ "loft_04": {
+  "who": "weed",
+  "dur": 2.493
+ },
+ "ev_rfd_01": {
+  "who": "weed",
+  "dur": 2.753
+ },
+ "ev_rfd_02": {
+  "who": "weed",
+  "dur": 2.318
+ },
+ "in_lp_01": {
+  "who": "weed",
+  "dur": 3.6
+ },
+ "in_hp_01": {
+  "who": "weed",
+  "dur": 3.229
+ },
+ "in_mothership_01": {
+  "who": "weed",
+  "dur": 2.32
+ },
+ "in_mothership_02": {
+  "who": "weed",
+  "dur": 4.195
+ },
+ "in_plates_01": {
+  "who": "weed",
+  "dur": 2.698
+ },
+ "in_bell_01": {
+  "who": "weed",
+  "dur": 2.066
+ },
+ "in_classic_01": {
+  "who": "weed",
+  "dur": 3.464
+ },
+ "in_caprock_01": {
+  "who": "weed",
+  "dur": 2.933
+ },
+ "in_panhandle_01": {
+  "who": "weed",
+  "dur": 2.686
+ },
+ "in_flint_01": {
+  "who": "weed",
+  "dur": 2.807
+ },
+ "in_sandhills_01": {
+  "who": "weed",
+  "dur": 2.869
+ },
+ "in_corn_01": {
+  "who": "weed",
+  "dur": 2.177
+ },
+ "in_pines_01": {
+  "who": "weed",
+  "dur": 2.632
+ },
+ "in_badlands_01": {
+  "who": "weed",
+  "dur": 2.53
  }
 }

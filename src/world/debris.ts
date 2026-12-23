@@ -23,7 +23,7 @@ export function windAt(x: number, y: number, z: number, out: THREE.Vector3) {
   const p = U.uTPos.value;
   const R = U.uTR.value;
   const V = U.uTV.value;
-  out.set(U.uWind.value.x, 0, U.uWind.value.y);
+  out.set(U.uWind.value.x + U.uGust.value.x, 0, U.uWind.value.y + U.uGust.value.y);
   if (R.w < 0.02) return out;
   const h = Math.max(0, y - p.y);
   const k = Math.pow(clamp(h / R.z, 0, 1), 1.1);

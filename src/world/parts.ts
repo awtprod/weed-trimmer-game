@@ -111,7 +111,7 @@ vec3 inside = vec3(0.0);
     vec3 q0 = dFdx(-vViewPosition), q1 = dFdy(-vViewPosition); vec2 st0 = dFdx(vSuv), st1 = dFdy(vSuv);
     vec3 q1p = cross(q1, normal), q0p = cross(normal, q0);
     vec3 T = q1p * st0.x + q0p * st1.x, B = q1p * st0.y + q0p * st1.y; float dt = max(dot(T, T), dot(B, B));
-    if (dt > 0.0) {
+    if (dt > 0.0 && (!glass || min(dot(T, T), dot(B, B)) > 0.0)) {
       if (glass) {
         vec3 v = normalize(-vViewPosition), t1 = normalize(T), b1 = normalize(B); bool shop = li == 14;
         inside = room((vSuv - 0.5) * vPane.xy, vec3(dot(v, t1), dot(v, b1), -dot(v, normal)), vPane.z, shop);
@@ -126,7 +126,9 @@ vec3 inside = vec3(0.0);
       .replace('#include <emissivemap_fragment>', `if (glass) { vec3 rv = reflect(-normalize(vViewPosition), normal); float up = (vec4(rv, 0.0) * viewMatrix).y; float fz = 0.09 + 0.91 * pow(1.0 - clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0), 4.0);
   float sw = texture(uNoise3, vec3((vec4(rv, 0.0) * viewMatrix).xz * 0.55, 0.4)).r; vec3 sky = up > 0.0 ? mix(uHorizon, mix(uCloudDark, uCloudLight, smoothstep(0.35, 0.65, sw)), smoothstep(0.02, 0.3, up)) : uHorizon * 0.18; totalEmissiveRadiance += sky * fz * 0.9; inside *= 1.0 - fz; }
 if (glass) totalEmissiveRadiance += inside * (1.0 - 0.75 * uNightLights) * 0.8 + (vEmis > 0.0 ? roomLit * vec3(1.0, 0.72, 0.38) * uNightLights * vEmis * 1.6 : vec3(0.0));
-else if (vEmis > 0.0 && li != 12 && li != 14) totalEmissiveRadiance += diffuseColor.rgb * mix(0.5, 2.2, uNightLights) * vEmis;`);
+else if (vEmis > 0.0 && li != 12 && li != 14) totalEmissiveRadiance += diffuseColor.rgb * mix(0.5, 2.2, uNightLights) * vEmis;`)
+      // The sun on a tin roof glints. Without a limit the glint overflows and burns a white hole in the picture.
+      .replace('#include <opaque_fragment>', 'outgoingLight = min(outgoingLight, vec3(2.6));\n#include <opaque_fragment>');
   };
   return m;
 }

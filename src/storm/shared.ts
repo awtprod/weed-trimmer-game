@@ -23,6 +23,14 @@ export const U = {
   uSub: { value: Array.from({ length: 6 }, () => new THREE.Vector4(0, 0, 10, 0)) },
   /** The parent storm: x wall cloud radius, y base height, z base radius, w tail cloud length */
   uCell: { value: new THREE.Vector4(240, 400, 1000, 620) },
+  /** What kind of storm it is, see forms.ts: x smooth tower 0..1, y clear slot 0..1, z screw thread 0..1, w cloud over the rain 0..1. */
+  uForm: { value: new THREE.Vector4(0, 1, 0, 1) },
+  /** The tower: x foot radius, y extra radius 600 m up, z plate height, w plate lip. */
+  uTower: { value: new THREE.Vector4(400, 400, 150, 40) },
+  /** x feeder arm, y rain hook, z hail in the core, w flanking towers, each 0..1. */
+  uBands: { value: new THREE.Vector4(0.5, 0.4, 0.3, 0.8) },
+  /** x how the tower spreads with height. */
+  uCurve: { value: 1 },
   /** Lightning inside the cloud: xz where, y how wide, w how bright. */
   uGlow: { value: new THREE.Vector4(0, 400, 0, 0) },
   /** Second funnel: xy offset of its foot, z radius, w strength. */
@@ -30,6 +38,8 @@ export const U = {
   /** 0..1, hollows out the funnel for the finale. */
   uEye: { value: 0 },
   uWind: { value: new THREE.Vector2(3, 1) },
+  /** Extra wind for a while: the storm's cold downdraft arriving. */
+  uGust: { value: new THREE.Vector2() },
   /** The tornado's own travel, m/s. */
   uTMove: { value: new THREE.Vector2() },
   uFlash: { value: 0 },
@@ -51,6 +61,10 @@ export const U = {
   uVeil: { value: 0 },
   uRainDir: { value: new THREE.Vector2(0.4, -0.9) },
   uWet: { value: 0 },
+  /** The location's colours, crop heights and grass, see places.ts. */
+  uPal: { value: Array.from({ length: 23 }, () => new THREE.Vector3(0.2, 0.2, 0.1)) },
+  uGrow: { value: [1, 1, 1, 1, 1, 1] },
+  uVeg: { value: new THREE.Vector4(1, 0.015, 0, 1) },
 };
 
 /** The funnel's centreline and radius, and the wind around it. */
@@ -64,7 +78,7 @@ uniform vec4 uTRot;
 uniform vec4 uTV;
 uniform vec4 uSub[6];
 uniform float uEye;
-uniform vec2 uWind;
+uniform vec2 uWind; uniform vec2 uGust;
 uniform vec2 uTMove;
 vec2 funnelCenter(float h){
   float t = clamp(h / uTR.z, 0.0, 1.0);
@@ -93,14 +107,14 @@ vec2 stormWind(vec2 p){
     vec2 q = d - uSub[i].xy; float l = length(q) + 0.01, x = l / uSub[i].z;
     if (x < 5.0) w += vec2(q.y, -q.x) / l * s * 0.42 * uSub[i].w * (x < 1.0 ? x / (0.25 + 0.75 * x) : exp(-(x - 1.0) * 0.5) / x);
   }
-  return uWind + w * uTR.w;
+  return uWind + uGust + w * uTR.w;
 }
 `;
 
 /** Adds the storm uniforms to a built-in material's shader. */
 export function linkStorm(shader: { uniforms: Record<string, THREE.IUniform> }) {
   Object.assign(shader.uniforms, {
-    uTime: U.uTime, uTPos: U.uTPos, uTTop: U.uTTop, uTR: U.uTR, uTShape: U.uTShape, uTRot: U.uTRot, uTV: U.uTV, uSub: U.uSub, uEye: U.uEye, uWind: U.uWind, uTMove: U.uTMove, uWet: U.uWet,
+    uTime: U.uTime, uTPos: U.uTPos, uTTop: U.uTTop, uTR: U.uTR, uTShape: U.uTShape, uTRot: U.uTRot, uTV: U.uTV, uSub: U.uSub, uEye: U.uEye, uWind: U.uWind, uGust: U.uGust, uTMove: U.uTMove, uWet: U.uWet, uPal: U.uPal, uGrow: U.uGrow, uVeg: U.uVeg,
   });
 }
 

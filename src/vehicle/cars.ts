@@ -6,7 +6,7 @@ import { Mesher } from './mesher';
 export type CarKind = 'sedan' | 'pickup' | 'suv' | 'tour' | 'police' | 'news' | 'tractor' | 'semi';
 export interface CarModel {
   body: THREE.BufferGeometry; glass: THREE.BufferGeometry | null; wheel: THREE.BufferGeometry; extra: THREE.BufferGeometry | null;
-  mat: THREE.MeshStandardMaterial; len: number; wid: number; mass: number; r: number;
+  mat: THREE.MeshStandardMaterial; len: number; wid: number; /** Roof height. */ hgt: number; mass: number; r: number;
   /** x, y, z of each hub. */
   wheels: [number, number, number][];
 }
@@ -115,7 +115,7 @@ export function buildCar(kind: CarKind, paint: string, night: { value: number })
     rad = r.wheels.reduce((q, w) => Math.max(q, w[3]), 0);
     wid = 1.2;
   }
-  return { body, glass, wheel: r.wheel, extra: e?.build() ?? null, mat, len, wid, mass: MASS[kind], r: rad, wheels };
+  return { body, glass, wheel: r.wheel, extra: e?.build() ?? null, mat, len, wid, hgt: kind === 'semi' ? 3.78 : H, mass: MASS[kind], r: rad, wheels };
 }
 
 /** For bolted-on gear: plain vertex colours, with over-bright ones glowing. */

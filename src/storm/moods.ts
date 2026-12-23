@@ -74,6 +74,10 @@ export class Lighting {
   private base = 1;
   /** 0..1: rain and murk closing in for a while, on top of the mood. */
   veil = 0;
+  /** What the kind of storm does to the sky: its share of the usual rain, the least there is, and how far the anvil reaches. */
+  form = { rain: 1, wet: 0, anvil: 1 };
+  /** The local dirt against the red dirt at home. It is what the dust is made of. */
+  readonly soil = new THREE.Color(1, 1, 1);
   /** Where the main light comes from, which is not where the sun is when cloud is in the way. */
   private from = new THREE.Vector3(0, 1, 0);
 
@@ -98,7 +102,7 @@ export class Lighting {
     U.uZenith.value.copy(lin(m.zenith));
     U.uCloudDark.value.copy(lin(m.dark));
     U.uCloudLight.value.copy(lin(m.light));
-    U.uDust.value.copy(lin(m.dust));
+    U.uDust.value.copy(lin(m.dust)).multiply(this.soil);
     U.uSunDir.value.set(...(m.sun as [number, number, number])).normalize();
     U.uSunCol.value.copy(lin(m.sunCol));
     U.uSunOut.value = m.sunOut;
@@ -129,7 +133,9 @@ export class Lighting {
     this.bolt.position.y += 160;
     U.uVeil.value = this.veil;
     U.uFog.value = this.mood.fog * (1 + this.veil * 2);
-    U.uRain.value = this.mood.rain + (1 - this.mood.rain) * this.veil;
+    const f0 = this.form, rain = Math.min(1, Math.max(this.mood.rain * f0.rain, f0.wet));
+    U.uStormR.value = this.mood.stormR * f0.anvil;
+    U.uRain.value = rain + (1 - rain) * this.veil;
     const f = U.uFlash.value;
     this.bolt.intensity = f * 1.5;
     this.hemi.intensity = this.base + f * 0.55;
