@@ -127,13 +127,13 @@ void main(){
   vec3 p = vec3(c.x + cos(ang) * R, uTPos.y + h + 1.0, c.y - sin(ang) * R);
   float a = uTime * (5.0 + aRnd.w * 9.0) + aRnd.x * 60.0;
   vec3 ax = normalize(vec3(cos(a), sin(a * 0.8), sin(a * 0.6))); vec3 ay = normalize(cross(ax, vec3(0.2, 0.9, 0.4)));
-  float s = mix(0.35, 2.6, aRnd.w * aRnd.w * aRnd.w) ;
-  float d = length(p - cameraPosition); s = max(s, d * 0.0009);
+  float s = mix(0.2, 1.5, aRnd.w * aRnd.w * aRnd.w * aRnd.w);
+  float d = length(p - cameraPosition); s = max(s, d * 0.0007);
   vec3 q = p + ax * position.x * s + ay * position.y * s * (0.25 + aRnd.z * 0.6);
   vec4 mv = viewMatrix * vec4(q, 1.0); vZ = mv.z; vQ = vec2(aRnd.z, abs(ax.y)); vS = vec4(position.xy, aRnd.xw);
   vA = uTR.w * smoothstep(0.0, 0.06, life) * smoothstep(1.0, 0.75, life) * smoothstep(1500.0, 700.0, d);
   gl_Position = projectionMatrix * mv;
-}`, `varying vec4 vS; void main(){ if (vA < 0.05 || vZ < sceneZ()) discard; vec2 e = vS.xy; float k = vS.z * 40.0; if (abs(e.x) > 0.8 + 0.2 * sin(e.y * 5.0 + k) || abs(e.y) > 0.72 + 0.28 * sin(e.x * 4.0 + k * 1.7) || e.x + e.y * sin(k) > 1.05 + 0.4 * sin(k * 3.1)) discard; vec3 c = mix(vec3(0.035, 0.03, 0.026), uDust * 0.55, vQ.x); c *= 0.25 + min(uCloudLight * 2.6, vec3(0.9)); c += uCloudLight * 0.35 * vQ.y * step(0.7, vQ.x); gl_FragColor = vec4(c + uFlash * 0.06, vA); }`, {});
+}`, `varying vec4 vS; void main(){ if (vA < 0.05 || vZ < sceneZ()) discard; vec2 e = vS.xy; float k = vS.z * 40.0; if (abs(e.x) > 0.8 + 0.2 * sin(e.y * 5.0 + k) || abs(e.y) > 0.72 + 0.28 * sin(e.x * 4.0 + k * 1.7) || e.x + e.y * sin(k) > 1.05 + 0.4 * sin(k * 3.1)) discard; vec3 c = mix(vec3(0.03, 0.027, 0.024), uDust * 0.24, vQ.x); c *= 0.25 + min(uCloudLight * 2.6, vec3(0.9)); c += uCloudLight * 0.16 * vQ.y * step(0.8, vQ.x); gl_FragColor = vec4(c + uFlash * 0.06, vA); }`, {});
 
     const soft = `
 uniform vec3 uCloudDark; uniform vec4 uGlow; varying vec4 vS; varying float vD;

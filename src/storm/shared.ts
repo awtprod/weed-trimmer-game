@@ -60,7 +60,7 @@ vec2 funnelCenter(float h){
   float t = clamp(h / uTR.z, 0.0, 1.0);
   float k = pow(t, 1.1);
   float w = sin(t * 3.14159) * uTShape.x;
-  float q = 9.0 * t - uTShape.y * 2.3;
+  float q = -9.0 * t - uTShape.y * 2.3;
   return uTPos.xz + uTTop * k + w * (vec2(sin(t * 5.0 + uTShape.y), cos(t * 4.2 + uTShape.y * 0.83)) + 0.17 * vec2(cos(q), sin(q)));
 }
 float funnelRadius(float h){

@@ -11,6 +11,7 @@ import { SHAPES, ShapeId, Tornado } from '../storm/tornado';
 import { Hero, PAINTS } from '../vehicle/hero';
 import { Mesher } from '../vehicle/mesher';
 import { BASE_SPEC, Controls, Truck } from '../vehicle/physics';
+import { Probe, THROW } from './probe';
 import { Trailer } from '../vehicle/trailer';
 import { fmt, Hud, HudState } from '../ui/hud';
 import type { Road } from '../world/roads';
@@ -37,7 +38,6 @@ const PAD_TOP = 1.95;
 const COWS_LOST = 8;
 
 interface Pickup { on: boolean; kind: 'drink' | 'wrench'; x: number; y: number; z: number; mesh: THREE.Group }
-interface Probe { x: number; z: number; min: number; done: boolean; mesh: THREE.Object3D }
 interface Drop { cow: Cow; lat: number; x0: number; z0: number; x: number; y: number; z: number; t: number; T: number; ring: THREE.Mesh }
 
 /** Fallback camera spots for tight places: turn round the truck, height above it. */
@@ -105,6 +105,7 @@ export class Game {
   private pickups: Pickup[] = [];
   private probes: Probe[] = [];
   private probeHits = 0;
+  private marked = false;
   private probeStock = 9;
   private drops: Drop[] = [];
   private roof: Cow[] = [];
@@ -312,6 +313,7 @@ export class Game {
     this.wx.hailAmount = m.hail;
     this.wx.boltEvery = m.bolts;
     this.hero.pad.visible = m.kind === 'cows';
+    this.hero.load(m.kind === 'probes' ? this.probeStock : 0);
     if (m.kind === 'trailer') {
       this.trailer.attach(this.truck);
     } else this.trailer.detach();
@@ -344,7 +346,8 @@ export class Game {
 
   private clean() {
     for (const d of this.drops) this.world.scene.remove(d.ring);
-    for (const p of this.probes) this.world.scene.remove(p.mesh);
+    for (const p of this.probes) p.remove();
+    this.hero.load(0);
     if (this.rocket) this.world.scene.remove(this.rocket.mesh);
     this.world.restore();
     this.traffic.clear();
@@ -651,6 +654,7 @@ export class Game {
       this.fillRoad(false);
       this.collect(dt);
     }
+    for (const p of this.probes) p.update(dt, this.cam.position);
     this.tornado.update(dt, { x: tr.p.x, z: tr.p.z, v: tr.speed, s: near && near.road === m0 && near.dist < 24 ? near.s : null });
     this.traffic.update(dt, tr);
     this.roofCows(dt);
@@ -915,26 +919,31 @@ export class Game {
       this.ui.pop('Too close to the last probe', '#ffb3a6');
       return;
     }
-    const f = tr.forward(_v);
-    const x = tr.p.x + f.x * 4;
-    const z = tr.p.z + f.z * 4;
-    const m = new Mesher().cyl(0, 0.16, 0, 0.62, 0.32, '#ee6a1c', [0, 0, 0], 0.4, 20).cyl(0, 0.36, 0, 0.4, 0.1, '#f4f2ea', [0, 0, 0], 0.18, 20).cyl(0, 0.75, 0, 0.02, 0.8, '#dddddd').ball(0, 1.16, 0, 0.07, 0.07, 0.07, '#ff3020');
-    for (let i = 0; i < 6; i++) m.ball(Math.cos(i * 1.047) * 0.52, 0.22, Math.sin(i * 1.047) * 0.52, 0.06, 0.06, 0.06, '#15181a', 8);
-    const mesh = new THREE.Mesh(m.build(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, emissive: '#ff5a1c', emissiveIntensity: 0.25 }));
-    mesh.scale.setScalar(1.35);
-    mesh.position.set(x, this.world.land.ground(x, z), z);
-    mesh.castShadow = true;
-    this.world.scene.add(mesh);
-    this.probes.push({ x, z, min: 1e9, done: false, mesh });
+    // Off the roof rack and over the side, so the truck is never between you and it.
+    const f = tr.forward(_v), side = this.probeStock % 2 ? 1 : -1;
+    // It leaves with the truck's own speed, so it sails along beside you before it lands.
+    const x = tr.p.x + tr.v.x * THROW + f.x * 4.5 + f.z * 3.1 * side, z = tr.p.z + tr.v.z * THROW + f.z * 4.5 - f.x * 3.1 * side;
+    const p = new Probe(_s.set(0, 2.1, -1.5).applyMatrix4(this.hero.root.matrixWorld).clone(), x, this.world.land.ground(x, z), z);
+    p.onLand = () => {
+      this.snd.clunk();
+      this.wx.burst('dust', 14, x, this.world.land.ground(x, z) + 0.2, z, 2.6, 1.4, 0, 0, 1.2);
+    };
+    this.world.scene.add(p.mesh);
+    this.probes.push(p);
     this.probeStock--;
+    this.hero.load(this.probeStock);
     this.snd.clunk();
+    this.ui.pop('Probe away', '#ff8a3c');
     this.voice.say('planted', 4, 4);
   }
   private probeRules(gap: number) {
     const h = this.hud;
     h.big = `${this.probeHits} of 5`;
     h.progress = this.probeHits / 5;
-    h.hint = `${this.input.usingTouch ? 'Tap Use' : 'Press E'} to drop one in its path. ${this.probeStock} left.`;
+    // While one is waiting, say how far the storm still has to come.
+    const wait = this.probes.filter((p) => !p.done).map((p) => Math.hypot(p.x - this.tornado.x, p.z - this.tornado.z) - this.tornado.shape.r0 - 10);
+    const key = this.input.usingTouch ? 'Tap Use' : 'Press E';
+    h.hint = wait.length ? `The storm is ${fmt(Math.max(0, Math.round((Math.min(...wait) * 3.28) / 10) * 10))} ft from your probe.${this.probeStock ? ` ${key} to throw another, ${this.probeStock} left.` : ''}` : `${key} to throw a probe in its path. ${this.probeStock} left on the roof.`;
     const R = this.tornado.shape.r0 + 10;
     for (const p of this.probes) {
       if (p.done) continue;
@@ -942,7 +951,7 @@ export class Game {
       p.min = Math.min(p.min, d);
       if (d < R) {
         p.done = true;
-        p.mesh.visible = false;
+        p.burst();
         this.probeHits++;
         const pts = Math.round(1100 + clamp(260 - gap, 0, 220) * 5);
         this.score += pts;
@@ -1552,6 +1561,15 @@ export class Game {
     h.steer = tr.steer;
     h.viewers = this.viewers;
     this.ui.update(dt, h, this.voice.level);
+    if (this.probes.length || this.marked) {
+      this.cam.updateMatrixWorld();
+      const list = this.phase !== 'play' ? [] : this.probes.filter((p) => p.landed && !p.done).flatMap((p) => {
+        const v = p.top(_v).project(this.cam);
+        return v.z < 1 && Math.abs(v.x) < 0.98 && Math.abs(v.y) < 0.95 ? [{ x: v.x * 0.5 + 0.5, y: 0.5 - v.y * 0.5, text: `Probe ${fmt(Math.round((p.mesh.position.distanceTo(tr.p) * 3.28) / 10) * 10)} ft` }] : [];
+      });
+      this.marked = list.length > 0;
+      this.ui.marks(list);
+    }
     this.acc += dt;
     if (this.acc > 0.05) {
       this.acc = 0;
@@ -1560,7 +1578,7 @@ export class Game {
       let goal: { x: number; z: number } | null = null;
       if (this.finish.visible) goal = this.finish.position;
       else if (this.drops[0]) goal = this.drops[0];
-      this.ui.radar(this.world, tr.p.x, tr.p.z, view, this.mode !== 'road', { x: this.tornado.x, z: this.tornado.z, k: this.tornado.strength, r: this.tornado.core }, this.traffic.cars.filter((c) => c.on).map((c) => ({ x: c.p.x, z: c.p.z, c: c.kind === 'police' ? '#7db4ff' : '#ff8a5c' })), m.kind === 'free' ? this.world.places.gas : goal, this.time);
+      this.ui.radar(this.world, tr.p.x, tr.p.z, view, this.mode !== 'road', { x: this.tornado.x, z: this.tornado.z, k: this.tornado.strength, r: this.tornado.core }, this.traffic.cars.filter((c) => c.on).map((c) => ({ x: c.p.x, z: c.p.z, c: c.kind === 'police' ? '#7db4ff' : '#ff8a5c' })).concat(this.probes.filter((p) => !p.done).map((p) => ({ x: p.x, z: p.z, c: '#ffd21f' }))), m.kind === 'free' ? this.world.places.gas : goal, this.time);
       this.hero.drawRadar(this.time, { x: this.tornado.x - tr.p.x, z: this.tornado.z - tr.p.z }, this.tornado.strength);
     }
   }

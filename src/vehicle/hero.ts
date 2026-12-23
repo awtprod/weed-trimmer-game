@@ -3,6 +3,7 @@ import { clamp, damp, Rng } from '../core/math';
 import { Person } from '../chars/person';
 import { part } from '../core/assets';
 import { U } from '../storm/shared';
+import { drum } from '../game/probe';
 import { Mesher } from './mesher';
 import { Truck, TRUCK } from './physics';
 
@@ -82,6 +83,8 @@ export class Hero {
   private backLamp: THREE.SpotLight;
   private freshener = new THREE.Group();
   readonly pad: THREE.Mesh;
+  /** Probes on the roof, back row first. */
+  private rack: THREE.Mesh[] = [];
   private cabin = new THREE.Group();
   /** Armour steel. Vertex red is body paint, green is trim, the rest is literal; alpha is baked occlusion. */
   readonly paintMat: THREE.MeshPhysicalMaterial;
@@ -202,6 +205,17 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`);
     this.pad.castShadow = true;
     this.pad.visible = false;
     this.body.add(this.pad);
+    const probe = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.15 });
+    for (let i = 0; i < 9; i++) {
+      const q = new THREE.Mesh(drum(), probe);
+      q.scale.setScalar(0.4);
+      q.position.set(((i % 3) - 1) * 0.68, 1.62, -2.05 + Math.floor(i / 3) * 0.72);
+      q.rotation.y = i * 1.3;
+      q.castShadow = true;
+      q.visible = false;
+      this.rack.push(q);
+      this.body.add(q);
+    }
 
     this.screen.width = this.screen.height = 256;
     this.screenTex = new THREE.CanvasTexture(this.screen);
@@ -347,6 +361,11 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`);
       }
       pos.needsUpdate = true;
     }
+  }
+
+  /** Shows this many probes on the roof. */
+  load(n: number) {
+    this.rack.forEach((q, i) => (q.visible = i >= this.rack.length - n));
   }
 
   repair() {

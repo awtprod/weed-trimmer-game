@@ -6,15 +6,15 @@ import { U } from './shared';
 /** A funnel's look and size. */
 export interface Shape { name: string; r0: number; r1: number; h: number; rope: number; debris: number; dh: number; power: number; ground: number; sub: number; spin: number }
 export const SHAPES = {
-  rope: { name: 'Rope', r0: 9, r1: 62, h: 290, rope: 70, debris: 34, dh: 46, power: 1.3, ground: 1, sub: 0, spin: 3.4 },
-  cone: { name: 'Cone', r0: 20, r1: 178, h: 280, rope: 22, debris: 62, dh: 58, power: 1.5, ground: 1, sub: 0, spin: 2.5 },
-  stovepipe: { name: 'Stovepipe', r0: 32, r1: 128, h: 285, rope: 24, debris: 84, dh: 74, power: 1.9, ground: 1, sub: 0, spin: 2.1 },
-  drill: { name: 'Drillbit', r0: 14, r1: 98, h: 290, rope: 34, debris: 58, dh: 66, power: 1.2, ground: 1, sub: 0, spin: 3.8 },
-  multi: { name: 'Multi-vortex', r0: 62, r1: 235, h: 275, rope: 8, debris: 130, dh: 84, power: 1.5, ground: 0.75, sub: 1, spin: 1.5 },
-  trunk: { name: 'Elephant trunk', r0: 15, r1: 116, h: 290, rope: 50, debris: 50, dh: 56, power: 1.75, ground: 1, sub: 0, spin: 3 },
-  aloft: { name: 'Funnel cloud', r0: 21, r1: 156, h: 285, rope: 30, debris: 66, dh: 62, power: 1.45, ground: 0.42, sub: 0, spin: 2.7 },
-  bowl: { name: 'Big cone', r0: 44, r1: 285, h: 276, rope: 12, debris: 112, dh: 80, power: 1.05, ground: 1, sub: 0.2, spin: 1.8 },
-  wedge: { name: 'Wedge', r0: 118, r1: 330, h: 270, rope: 6, debris: 205, dh: 100, power: 1.4, ground: 1, sub: 0.7, spin: 1.05 },
+  rope: { name: 'Rope', r0: 9, r1: 40, h: 290, rope: 46, debris: 34, dh: 46, power: 1.7, ground: 1, sub: 0, spin: 3.4 },
+  cone: { name: 'Cone', r0: 20, r1: 122, h: 290, rope: 16, debris: 58, dh: 54, power: 1.75, ground: 1, sub: 0, spin: 2.5 },
+  stovepipe: { name: 'Stovepipe', r0: 32, r1: 82, h: 290, rope: 14, debris: 78, dh: 62, power: 2.4, ground: 1, sub: 0, spin: 2.1 },
+  drill: { name: 'Drillbit', r0: 14, r1: 68, h: 290, rope: 20, debris: 50, dh: 56, power: 1.5, ground: 1, sub: 0, spin: 3.8 },
+  multi: { name: 'Multi-vortex', r0: 62, r1: 185, h: 280, rope: 8, debris: 125, dh: 78, power: 1.8, ground: 0.8, sub: 1, spin: 1.5 },
+  trunk: { name: 'Elephant trunk', r0: 15, r1: 78, h: 290, rope: 36, debris: 48, dh: 52, power: 2.1, ground: 1, sub: 0, spin: 3 },
+  aloft: { name: 'Funnel cloud', r0: 21, r1: 112, h: 288, rope: 20, debris: 62, dh: 58, power: 1.7, ground: 0.5, sub: 0, spin: 2.7 },
+  bowl: { name: 'Big cone', r0: 44, r1: 205, h: 284, rope: 12, debris: 105, dh: 74, power: 1.35, ground: 1, sub: 0.2, spin: 1.8 },
+  wedge: { name: 'Wedge', r0: 118, r1: 270, h: 275, rope: 6, debris: 195, dh: 92, power: 1.7, ground: 1, sub: 0.5, spin: 1.05 },
 } satisfies Record<string, Shape>;
 export type ShapeId = keyof typeof SHAPES;
 

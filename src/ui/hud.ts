@@ -46,6 +46,7 @@ export class Hud {
 <div id="chat" aria-hidden="true"></div>
 <div id="face"><div class="live"><span>Live</span><span class="v"></span></div></div>
 <div id="say" aria-live="polite"></div>
+<div id="marks" aria-hidden="true"></div>
 <div id="pop"></div>
 <div id="balance" hidden>Steer to hold her down<div><i></i></div></div>
 <div id="dash"><div><span class="gear">R</span><span class="spd"><span></span><small>mph</small></span></div>
@@ -57,7 +58,7 @@ export class Hud {
     this.face = q('#face');
     Object.assign(this.n, {
       goal: q('#goal h2'), big: q('#goal .n'), bar: q('#goal .bar i'), barBox: q('#goal .bar'), hint: q('#goal .hint'), gap: q('#gap'), gapN: q('#gap b'), gapS: q('#gap span'), chat: q('#chat'), view: q('#face .v'),
-      say: q('#say'), pop: q('#pop'), bal: q('#balance'), balN: q('#balance i'), gear: q('#dash .gear'), spd: q('#dash .spd span'), scream: q('.meter.scream i'), hull: q('.meter.hull i'), hullBox: q('.meter.hull'), edge: q('#edge'), turn: q('#turn'), turnN: q('#turn span'),
+      say: q('#say'), pop: q('#pop'), marks: q('#marks'), bal: q('#balance'), balN: q('#balance i'), gear: q('#dash .gear'), spd: q('#dash .spd span'), scream: q('.meter.scream i'), hull: q('.meter.hull i'), hullBox: q('.meter.hull'), edge: q('#edge'), turn: q('#turn'), turnN: q('#turn span'),
     });
     this.guide = (q('#pip canvas') as HTMLCanvasElement).getContext('2d')!;
     this.rad = (q('#radar canvas') as HTMLCanvasElement).getContext('2d')!;
@@ -332,6 +333,18 @@ export class Hud {
     if (hot) p.style.fontWeight = '800';
     this.n.chat.append(p);
     while (this.n.chat.childElementCount > 6) this.n.chat.firstElementChild!.remove();
+  }
+  /** Labels pinned to things in the world. x and y run from 0 to 1 across the screen, from the top left. */
+  marks(list: { x: number; y: number; text: string }[]) {
+    const box = this.n.marks;
+    while (box.childElementCount < list.length) box.append(el('span'));
+    while (box.childElementCount > list.length) box.lastElementChild!.remove();
+    list.forEach((m, i) => {
+      const e = box.children[i] as HTMLElement;
+      e.style.left = `${(m.x * 100).toFixed(2)}%`;
+      e.style.top = `${(m.y * 100).toFixed(2)}%`;
+      if (e.textContent !== m.text) e.textContent = m.text;
+    });
   }
   pop(text: string, color = '#f4f4ee') {
     const p = el('p');

@@ -60,6 +60,8 @@ These drive the real game in Chrome with a GPU. Start the dev server first.
     node tools/cows.mjs                         # cows on the roof from four sides
     node tools/cowride.mjs                      # how far roof cows slide at an uneven frame rate, the catch ring, and every loss message
     node tools/topspeed.mjs                     # top speed in every mission, holding S and nothing else
+    node tools/portrait.mjs <name>              # every tornado shape as the player sees it, on one sheet
+    node tools/probes.mjs                       # throwing a probe and the storm taking it, in pictures
     node tools/loft.mjs                         # the tornado taking the truck and the radar trailer, in pictures
     node tools/tow.mjs full,some,off            # radar trailer: straight line, speed, folding, and whether clumsy drivers get it there
     node tools/spin.mjs                         # which way the tornado and the cloud above it turn; they must match

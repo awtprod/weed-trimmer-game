@@ -6,7 +6,7 @@ What the game uses, what was measured in the real world, and where the two diffe
 
 | What | Real world | In the game | Source |
 |---|---|---|---|
-| Direction | Rotating updrafts turn cyclonically (counter-clockwise from above in the northern hemisphere) almost everywhere | Everything turns counter-clockwise: funnel, second funnel, debris, dust, scud, wall cloud, rain, wind | [1] abstract |
+| Direction | Rotating updrafts turn cyclonically (counter-clockwise from above in the northern hemisphere) almost everywhere | Everything turns counter-clockwise: funnel, second funnel, debris, dust, scud, wall cloud, rain, wind. Streaks and inflow arms are wound to match: they climb to the right on the near side | [1] abstract |
 | Fall-off outside the core | Speed falls as r^-a. a = 0.5 to 0.7 (Dimmitt), 0.67 (Spencer), 0.5 to 0.6 (Mulhall) | r^-0.67. Inside the core, speed rises in step with distance | [2] read |
 | Peak speed | Median 55 to 60 m/s, middle half 50 to 85, highest 135 | 55 m/s for a rope, 59 for a cone, 72 for multi-vortex, 89 for the wedge | [3] read, [4] abstract |
 | Wide ones are stronger | More likely, not certain | Peak grows with width | [5] abstract |

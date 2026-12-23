@@ -45,6 +45,7 @@ uniform vec4 uGlow; // lightning inside the cloud: x z where, w how bright, y ho
 uniform vec4 uTwin; // second funnel: xy offset of its foot from the first one's, z radius, w strength
 uniform sampler3D uStormN;
 vec3 gWind; // the two winding phases and the first one's share, see main()
+vec3 gDirt; // the dust, greyed by the cloud's shade
 float gPix; // width of a pixel one metre away
 ${GLSL_STORM}
 ${GLSL_HAZE}
@@ -70,7 +71,7 @@ float cell(vec3 p, vec2 c, float up, bool fine, out float safe, out vec3 form){
   // Rigid rotation for each part, so hours of play never wind the noise into threads.
   vec2 qb = turn(d, uTime * 0.058);
   float n = texture(uNoise3, vec3(qb * 0.00071, y * 0.0009 + 0.2 + uTime * 0.0045)).r;
-  float x = r / LEDGE + atan(qb.y, qb.x) * 0.15915494 + (n - 0.5) * 2.4, f = fract(x);
+  float x = r / LEDGE - atan(qb.y, qb.x) * 0.15915494 + (n - 0.5) * 2.4, f = fract(x);
   float out1 = max(0.0, r - uCell.x * 0.8);
   float edge = smoothstep(0.72, 1.28, k + (n - 0.5) * 0.3);
   float rise = 34.0 * smoothstep(0.0, 260.0, out1);
@@ -161,7 +162,8 @@ float lodAt(float t, float f){ return max(0.0, log2(t * gPix * f * 128.0)); }
 vec2 unwind(vec2 d, float a){ float c = cos(a), s = sin(a); return vec2(c * d.x - s * d.y, s * d.x + c * d.y); }
 vec3 skinAt(vec2 d, float h, float R, float ph, float t, bool fine){
   // The narrow parts spin faster than the wide ones, but only for a few turns before starting over, or the pattern winds itself into a screw thread.
-  vec2 q = unwind(d, uTRot.x * 0.3 + ph * 34.0 / (R + 34.0) - h * 0.014);
+  // Air goes round and up, so its streaks climb the way it turns: rising to the right on the near side. Wound the other way it reads as clockwise.
+  vec2 q = unwind(d, uTRot.x * 0.3 + ph * 34.0 / (R + 34.0) + h * 0.017);
   float sc = 1.0 / (R * 2.2 + 50.0);
   float a = textureLod(uStormN, vec3(q * sc, h * sc * 0.5 - uTime * 0.07), lodAt(t, sc)).r;
   float b = textureLod(uStormN, vec3(q * sc * 2.7, h * sc * 1.7 - uTime * 0.16) + 0.37, lodAt(t, sc * 2.7)).b;
@@ -181,11 +183,11 @@ float skin(vec3 p, float t, bool fine, out float r, out float R, out vec2 nrm, o
   if (gWind.z < 0.98) k += (1.0 - gWind.z) * skinAt(d, h, R, gWind.y, t, fine);
   k /= length(vec2(gWind.z, 1.0 - gWind.z));
   float foot = smoothstep(80.0, 0.0, h);
-  float s = r - R * (1.0 + 0.62 * k.x + (0.3 + 0.35 * foot) * k.y) - min(R * 0.22, 9.0) * k.z;
+  float s = r - R * (1.0 + 0.34 * k.x + (0.13 + 0.35 * foot) * k.y) - min(R * 0.12, 6.0) * k.z;
   // Suction vortices orbiting inside the wedge.
   if (uTRot.w > 0.01 && h < 240.0){
     for (int i = 0; i < 4; i++){
-      float a = uTRot.x * 0.62 + float(i) * 1.5708 + sin(uTRot.x * 0.21 + float(i) * 2.4) * 0.6 + sin(h * 0.02 + float(i)) * 0.25 - h * 0.006;
+      float a = uTRot.x * 0.62 + float(i) * 1.5708 + sin(uTRot.x * 0.21 + float(i) * 2.4) * 0.6 + sin(h * 0.02 + float(i)) * 0.25 + h * 0.006;
       vec2 o = c + vec2(cos(a), -sin(a)) * uTR.x * (0.8 + 0.3 * sin(uTRot.x * 0.17 + float(i) * 1.9));
       float rr = (9.0 + h * 0.07) * (1.0 + 0.45 * sin(uTRot.x * 0.29 + float(i) * 2.1)) * uTRot.w * (1.0 - smoothstep(110.0, 240.0, h));
       s = smin(s, length(p.xz - o) - rr * (1.0 + 0.9 * k.y + 0.6 * k.z), 9.0);
@@ -198,15 +200,15 @@ vec2 skirt(vec3 p, float t, vec3 l){
   float h = p.y - uTPos.y; vec2 d = p.xz - funnelCenter(h); float r = length(d) + 0.001;
   float dr = uTShape.z * (0.72 + 0.55 * smoothstep(0.0, 1.0, h / uTShape.w));
   if (r > dr * 1.9 || h > uTShape.w * 1.5) return vec2(0.0);
-  vec3 a = vec3(unwind(d, uTRot.x * 0.42 - h * 0.01) * 0.0085, h * 0.0062 - uTime * 0.10), b = vec3(unwind(d, uTRot.x * 0.66 - h * 0.018) * 0.03, h * 0.019 - uTime * 0.21);
+  vec3 a = vec3(unwind(d, uTRot.x * 0.42 + h * 0.012) * 0.0085, h * 0.0062 - uTime * 0.10), b = vec3(unwind(d, uTRot.x * 0.66 + h * 0.018) * 0.03, h * 0.019 - uTime * 0.21);
   float n = textureLod(uStormN, a, lodAt(t, 0.0085)).r - 0.5, m = textureLod(uStormN, b, lodAt(t, 0.03)).b - 0.5, low = smoothstep(30.0, 0.0, h);
   // It runs in along spiral arms and goes up in sheets.
-  float arm = sin(atan(d.y, d.x) * 2.0 + log(r + 8.0) * 4.2 + uTRot.x * 0.9);
+  float arm = sin(atan(d.y, d.x) * 2.0 - log(r + 8.0) * 4.2 + uTRot.x * 0.9);
   float e = r / dr - 0.18 * low - (1.35 * n + 0.75 * m) * (1.0 - 0.45 * low) - 0.2 * arm * (1.0 - smoothstep(0.0, 0.7, h / uTShape.w));
   float up = h / uTShape.w - 1.1 * n - 0.5 * m;
   float den = (1.0 - smoothstep(0.45, 0.95, e)) * (1.0 - smoothstep(0.35, 1.0, up));
   if (den < 0.02) return vec2(0.0);
-  vec2 lq = unwind(l.xz * 13.0, uTRot.x * 0.42 - h * 0.01) * 0.0085;
+  vec2 lq = unwind(l.xz * 13.0, uTRot.x * 0.42 + h * 0.012) * 0.0085;
   float n2 = textureLod(uStormN, a + vec3(lq, l.y * 13.0 * 0.0062), lodAt(t, 0.0085)).r - 0.5;
   return vec2(den, clamp(0.42 + (n - n2) * 3.2 + m * 0.9 + 0.25 * dot(d / r, normalize(l.xz)), 0.0, 1.0));
 }
@@ -245,7 +247,7 @@ vec4 tornado(vec3 ro, vec3 rd, float maxT, float j){
     if (gapF < mn * 2.0){
       s = skin(p, t, true, r, R, nrm, k);
       // Sharp lower down, dissolving into rags of ordinary cloud where it meets the wall cloud.
-      float top = smoothstep(0.58, 0.98, th + k.x * 0.22), soft = 0.9 + R * (0.03 + 0.22 * top) + t * gPix * 1.5;
+      float top = smoothstep(0.58, 0.98, th + k.x * 0.22), soft = 1.6 + R * (0.075 + 0.2 * top) + t * gPix * 1.5;
       cond = smoothstep(soft, -soft * 1.4, s + R * 0.16 * top) * (1.0 - 0.55 * top);
       // Funnels that have not fully condensed fade out in rags above the ground.
       cond *= smoothstep(0.0, 0.14, th - (1.0 - uTRot.z) * 0.75 + 0.16 * uTRot.z + (k.y + 0.6 * k.x) * 0.45 * (1.0 - uTRot.z));
@@ -258,7 +260,7 @@ vec4 tornado(vec3 ro, vec3 rd, float maxT, float j){
       if (uEye > 0.01 && r < R){ cond *= mix(1.0, 0.09, uEye); stp = mix(stp, max(mn, max(R * 0.028, (0.3 * R - r) * 0.6)), uEye); }
     }
     vec2 db = gapD < mn * 2.0 ? skirt(p, t, l1) : vec2(0.0);
-    float dF = cond * 0.75 * uTR.w, dD = db.x * 0.032 * uTR.w * mix(1.0, smoothstep(0.42, 0.8, r / max(R, 24.0)), uEye), dens;
+    float dF = cond * cond * (0.75 / (1.0 + R * 0.028)) * uTR.w, dD = db.x * 0.032 * uTR.w * mix(1.0, smoothstep(0.42, 0.8, r / max(R, 24.0)), uEye), dens;
     // Close to the lens the air stays clear enough to see the truck, or being inside it is just a brown screen.
     { float near = smoothstep(9.0, 70.0, t); near *= near; dF *= near; dD *= near; dens = dF + dD; }
     if (dens > 0.0004){
@@ -266,18 +268,18 @@ vec4 tornado(vec3 ro, vec3 rd, float maxT, float j){
       if (dF > 0.0004){
         // Which way does the skin face here? One more look a little nearer the light tells.
         if (s > -4.0 && T > 0.12 || !seen){ seen = true; float e = 2.5 + R * 0.075, r2, R2; vec2 n2; vec3 k2; float sc = s + min(R * 0.22, 9.0) * k.z; nl = clamp((skin(p + l1 * e, t, false, r2, R2, n2, k2) - sc) / e, -1.0, 1.0); }
-        float lit = nl * 0.5 + 0.5; lit = lit * lit * (0.55 + 0.45 * smoothstep(-0.6, 0.7, dot(nrm, sunH)));
+        // Cloud passes light around inside itself, so a funnel shades smoothly from its bright side to its dark one, with only a hint of relief.
+        float face = dot(nrm, sunH), lit = clamp(0.4 + 0.34 * face + 0.2 * nl, 0.0, 1.0);
         // Seen from inside there is no skin to face the light, so the lumps themselves carry it, brighter toward the open top.
-        if (uEye > 0.01) lit = mix(lit, clamp(0.32 + 0.45 * th + 2.0 * k.x + 1.7 * k.y - 0.3 * dot(nrm, sunH), 0.0, 1.0), uEye);
-        cc = mix(uCloudDark * 0.72, uCloudLight * mix(0.66, 0.5, smoothstep(60.0, 220.0, R)) + uHorizon * 0.08, lit);
-        // Hollows sit in shade; the fine grooves run around and up with the wind.
-        cc *= clamp(1.0 + (1.0 + 1.3 * (1.0 - lit)) * k.y + 0.6 * k.x, 0.4, 1.5) * clamp(1.0 + (1.25 + 1.1 * (1.0 - lit)) * k.z, 0.45, 1.5);
+        if (uEye > 0.01) lit = mix(lit, clamp(0.32 + 0.45 * th + 2.0 * k.x + 1.7 * k.y - 0.3 * face, 0.0, 1.0), uEye);
+        // The same grey as the cloud it hangs from, a little lighter low down where the open sky reaches it.
+        cc = mix(uCloudDark * 0.62, uCloudLight * 0.52 + uHorizon * 0.05, lit) * mix(0.92, 0.58, smoothstep(0.25, 0.95, th)) * mix(1.0, 0.74, smoothstep(45.0, 170.0, R));
+        cc *= clamp(1.0 + 0.44 * k.x + 0.38 * k.y + 0.32 * k.z, 0.6, 1.35);
         // Thin edges let the bright sky behind them through.
-        cc += uHorizon * 0.05 * smoothstep(-R * 0.12, 1.0, s) * (1.0 - 0.7 * th);
-        cc = mix(cc, cc * 0.5 + uCloudDark * 0.35, smoothstep(0.55, 1.0, th) * 0.8);
-        cc = mix(cc, uDust * (0.3 + 0.8 * lit) * (1.0 + k.y + k.z), (1.0 - smoothstep(0.0, 0.3, th + k.x * 0.2)) * 0.45);
+        cc += uHorizon * 0.07 * smoothstep(-R * 0.16, 1.0, s) * (1.0 - 0.8 * th);
+        cc = mix(cc, gDirt * (0.35 + 0.6 * lit) * (1.0 + 0.6 * k.y + 0.4 * k.z), (1.0 - smoothstep(0.0, 0.34, th + k.x * 0.25)) * 0.6);
       }
-      vec3 dc = uDust * mix(vec3(0.24), vec3(1.0) + uCloudLight * 0.4, db.y * db.y);
+      vec3 dc = gDirt * mix(0.3, 1.0, db.y * db.y);
       vec3 col = mix(cc, dc, dD / dens);
       col += vec3(0.7, 0.78, 1.05) * uFlash * (0.25 + 0.75 * max(0.0, dot(nrm, normalize(uFlashDir.xz)))) * 0.16;
       float al = 1.0 - exp(-dens * stp);
@@ -302,9 +304,9 @@ vec4 twin(vec3 ro, vec3 rd, float maxT, float j, out float at){
   for (float i = 0.0; i < uFunnelSteps * 0.6; i++){
     if (t > t1 || T < 0.02) break;
     vec3 p = ro + rd * t; float h = p.y - uTPos.y, k = clamp(h / H, 0.0, 1.0), wv = sin(k * 3.1416);
-    vec2 c = mix(foot, top, k * k * (3.0 - 2.0 * k)) + wv * r0 * 1.8 * vec2(cos(k * 7.0 - uTime * 1.5), sin(k * 6.0 - uTime * 1.2)), d = p.xz - c;
+    vec2 c = mix(foot, top, k * k * (3.0 - 2.0 * k)) + wv * r0 * 1.8 * vec2(cos(-k * 7.0 - uTime * 1.5), sin(-k * 6.0 - uTime * 1.2)), d = p.xz - c;
     float r = length(d), rr = r0 * (0.75 + 2.6 * pow(k, 1.6)), stp = max(mn, (min(r - rr * 1.3, max(r - r0 * 3.6, h - 46.0))) * 0.6);
-    vec2 s = turn(d, uTime * 3.1 - h * 0.03);
+    vec2 s = turn(d, uTime * 3.1 + h * 0.03);
     vec3 np = vec3(s * 0.4 / (rr + 8.0), h * 0.006 - uTime * 0.3); float nf = 0.4 / (rr + 8.0);
     float n = textureLod(uStormN, np, lodAt(t, nf)).r * 0.6 + textureLod(uStormN, np * 2.9 + 0.3, lodAt(t, nf * 2.9)).b * 0.4;
     float reach = smoothstep(0.0, 0.2, k - (1.0 - uTwin.w) * 0.9 + 0.12 * uTwin.w);
@@ -312,8 +314,8 @@ vec4 twin(vec3 ro, vec3 rd, float maxT, float j, out float at){
     float db = (1.0 - smoothstep(0.3, 1.0, r / (r0 * 3.2) + (n - 0.5) * 1.3)) * (1.0 - smoothstep(0.2, 1.0, h / 40.0 + (n - 0.5) * 0.8)) * uTwin.w;
     float den = cn * 0.26 + db * 0.05;
     if (den > 0.0005){
-      float lam = r > 0.01 ? dot(d / r, sunH) * 0.5 + 0.5 : 0.5; vec3 cc = mix(uCloudDark * 0.75, uCloudLight * 0.95 + uHorizon * 0.16, lam * lam * 0.9 + 0.05) * (0.3 + 2.4 * n * n);
-      vec3 col = mix(cc, uDust * (0.35 + 0.8 * lam) * (0.5 + n), db * 0.05 / den); col = mix(col, haze(vec3(rd.x, 0.0, rd.z)), (1.0 - exp(-t * uFog * 0.8)) * 0.8);
+      float lam = r > 0.01 ? dot(d / r, sunH) * 0.5 + 0.5 : 0.5; vec3 cc = mix(uCloudDark * 0.7, uCloudLight * 0.6 + uHorizon * 0.08, lam * 0.5 + 0.1) * (0.62 + 0.76 * n);
+      vec3 col = mix(cc, gDirt * (0.35 + 0.8 * lam) * (0.5 + n), db * 0.05 / den); col = mix(col, haze(vec3(rd.x, 0.0, rd.z)), (1.0 - exp(-t * uFog * 0.8)) * 0.8);
       float al = 1.0 - exp(-den * stp); L += T * al * col; T *= 1.0 - al;
     }
     t += stp;
@@ -338,8 +340,9 @@ void main(){
   vec3 rd = normalize(far - uCam);
   float j = ign(gl_FragCoord.xy + 5.588 * mod(uFrame, 8.0));
   float maxT = 30000.0;
-  { float a = fract(uTRot.x / 13.0), b = fract(a + 0.5); gWind = vec3(a * 13.0 - 6.5, b * 13.0 - 6.5, 1.0 - abs(2.0 * a - 1.0)); }
+  { float a = fract(uTRot.x / 9.0), b = fract(a + 0.5); gWind = vec3(a * 9.0 - 4.5, b * 9.0 - 4.5, 1.0 - abs(2.0 * a - 1.0)); }
   gPix = length(dFdy(rd));
+  gDirt = mix(vec3(dot(uDust, vec3(0.3, 0.6, 0.1))), uDust, 0.55) * vec3(0.64, 0.62, 0.54);
   vec4 c = vec4(0.0, 0.0, 0.0, 1.0);
   bool sky = depth >= 1.0;
   if (!sky) maxT = length(worldAt(vUv, depth) - uCam);
