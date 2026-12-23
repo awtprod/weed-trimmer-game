@@ -108,7 +108,7 @@ export class Hero {
   readonly pad: THREE.Mesh;
   /** Probes on the roof, back row first. */
   private rack: THREE.Mesh[] = [];
-  private cabin = new THREE.Group();
+  readonly cabin = new THREE.Group();
   /** Armour steel. Vertex red is body paint, green is trim, the rest is literal; alpha is baked occlusion. */
   readonly paintMat: THREE.MeshPhysicalMaterial;
   private uDirt = { value: 0.25 };
@@ -280,6 +280,8 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`);
 
     this.weed = new Person('weed');
     this.driver = new Person('driver');
+    this.weed.setDetail('far');
+    this.driver.setDetail('far');
     for (const [p, x] of [[this.weed, -0.46], [this.driver, 0.46]] as const) {
       p.root.position.set(x, 0.29, 0.2);
       p.root.scale.setScalar(0.9);
@@ -290,12 +292,14 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`);
       const sl = new THREE.SpotLight('#ffeac4', 0, 95, 0.46, 0.7, 1.35);
       sl.position.set(s * 0.755, 0.3, 2.9);
       sl.target.position.set(s * 1.2, -1.2, 20);
+      sl.visible = false;
       this.body.add(sl, sl.target);
       this.lamps.push(sl);
     }
     this.backLamp = new THREE.SpotLight('#f4f7ff', 0, 70, 1.02, 0.85, 1.15);
     this.backLamp.position.set(0, 1.4, -2.3);
     this.backLamp.target.position.set(0, -1.2, -9);
+    this.backLamp.visible = false;
     this.body.add(this.backLamp, this.backLamp.target);
   }
 
@@ -442,8 +446,19 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`);
     this.tail.emissiveIntensity = braking ? 3 : 0.5 + night * 0.6;
     this.head.emissiveIntensity = 1 + night * 3;
     // A smashed lamp is dark, but at night its beam only dims, or nobody could see to drive.
-    this.lamps.forEach((l, i) => (l.intensity = (1.6 + night * 196) * (this.eyes[i].hurt > 0.4 ? 0.4 * night * (Math.sin(time * 31 + i) > -0.6 ? 1 : 0.3) : 1)));
-    this.backLamp.intensity = (reversing ? 6 + night * 150 : night * 14) * (1 - 0.25 * night * this.rears.filter((q) => q.hurt > 0.4).length);
+    const lit = night > 0.01;
+    this.lamps.forEach((l, i) => {
+      l.visible = lit;
+      l.intensity = lit ? (1.6 + night * 196) * (this.eyes[i].hurt > 0.4 ? 0.4 * night * (Math.sin(time * 31 + i) > -0.6 ? 1 : 0.3) : 1) : 0;
+    });
+    this.backLamp.visible = lit;
+    if (lit) {
+      let broken = 0;
+      for (const q of this.rears) if (q.hurt > 0.4) broken++;
+      this.backLamp.intensity = (reversing ? 6 + night * 150 : night * 14) * (1 - 0.25 * night * broken);
+    } else {
+      this.backLamp.intensity = 0;
+    }
     if (t.speed > 3) {
       const mud = t.wheels.some((w) => w.contact && w.surface !== 'road') ? 0.012 : U.uWet.value * -0.001;
       this.uDirt.value = clamp(this.uDirt.value + mud * dt * 3, 0.1, 0.62);

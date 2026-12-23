@@ -82,9 +82,13 @@ export class Probe {
     }
     // The light stays big enough to see however far off it is.
     const d = o.position.distanceTo(cam), on = !this.done && (this.t * 2.2) % 1 < 0.55;
+    const sh = d < 95;
+    if (this.drum.castShadow !== sh) this.drum.castShadow = this.mast.castShadow = sh;
     this.lamp.position.y = 0.5 + (MAST - 0.4) * this.mast.scale.y;
     this.lamp.scale.setScalar(Math.max(0.17, d * 0.0062) * (on ? 1 : 0.55));
-    this.lamp.material.color.setRGB(...((this.done ? [0.12, 0.1, 0.1] : on ? [9, 2.1, 0.25] : [0.6, 0.12, 0.02]) as [number, number, number]));
+    if (this.done) this.lamp.material.color.setRGB(0.12, 0.1, 0.1);
+    else if (on) this.lamp.material.color.setRGB(9, 2.1, 0.25);
+    else this.lamp.material.color.setRGB(0.6, 0.12, 0.02);
   }
 
   /** The storm has it: the lid blows and the sensors go up with the wind. */

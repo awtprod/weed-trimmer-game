@@ -1747,9 +1747,12 @@ export class Game {
     this.hero.driver.panic = panic * 0.4;
     this.hero.wreck.update(dt, (x, z) => this.world.land.ground(x, z));
     this.hero.update(dt, this.time, night, tr.long < -0.3 || this.input.back > 0, this.input.brake > 0);
-    this.hero.driver.root.visible = !(this.mode === 'cab' && this.phase === 'play');
+    const cab = this.mode === 'cab' && this.phase === 'play';
+    this.hero.driver.root.visible = !cab;
+    this.hero.weed.setDetail(cab ? 'full' : 'far');
+    this.hero.driver.setDetail('far');
     this.hero.weed.update(dt, this.time);
-    this.hero.driver.update(dt, this.time);
+    if (!cab) this.hero.driver.update(dt, this.time);
     this.face.weed.lookYaw = Math.sin(this.time * 0.9) * 0.3 - (this.hud.turn ? 0.7 : 0);
     this.face.weed.lookPitch = Math.sin(this.time * 0.6) * 0.1;
     this.face.update(dt, this.time, -tr.long, this.voice.level, panic, this.trauma, night);

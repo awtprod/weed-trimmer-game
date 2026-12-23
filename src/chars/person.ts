@@ -19,6 +19,32 @@ const POSES: Record<Gesture, Pose> = {
 const _e = new THREE.Euler();
 const _v = new THREE.Vector3();
 const _i = new THREE.Quaternion();
+const _q1 = new THREE.Quaternion();
+const _q2 = new THREE.Quaternion();
+const _q3 = new THREE.Quaternion();
+
+export type PersonDetail = 'full' | 'face' | 'far';
+
+interface PersonPart {
+  m: THREE.SkinnedMesh;
+  stdMat: THREE.MeshStandardMaterial;
+  farMat: THREE.MeshLambertMaterial;
+  nearGeo: THREE.BufferGeometry;
+  farGeo: THREE.BufferGeometry;
+  nearDic?: Record<string, number>;
+  nearInf?: number[];
+  mouth: boolean;
+}
+
+/** Shares existing vertex/index GPU buffers without copying attribute data. */
+function shallowGeo(src: THREE.BufferGeometry) {
+  const g = new THREE.BufferGeometry();
+  g.index = src.index;
+  for (const k in src.attributes) g.setAttribute(k, src.attributes[k]);
+  if (src.boundingBox) g.boundingBox = src.boundingBox.clone();
+  if (src.boundingSphere) g.boundingSphere = src.boundingSphere.clone();
+  return g;
+}
 
 /** The two people in the truck. Seated, with the hips at the origin, facing +Z. */
 export class Person {
@@ -26,6 +52,12 @@ export class Person {
   readonly rig: Rig;
   private cur: Pose = structuredClone(POSES.brace);
   private faces: { inf: number[]; dic: Record<string, number> }[] = [];
+  private parts: PersonPart[] = [];
+  private mouthMeshes: THREE.SkinnedMesh[] = [];
+  private headsetMesh: THREE.Mesh | null = null;
+  private headsetStd: THREE.MeshStandardMaterial | null = null;
+  private headsetFar: THREE.MeshLambertMaterial | null = null;
+  private detail: PersonDetail = 'full';
   gesture: Gesture = 'brace';
   /** 0..1 from the voice level. */
   open = 0;
@@ -48,14 +80,16 @@ export class Person {
     this.root.add(this.rig.root);
     for (const m of this.rig.meshes) {
       m.frustumCulled = false;
+      const thin = /hair|brow|lash/.test(m.name);
+      const mouth = /teeth|tongue/.test(m.name);
       const mat = (m.material = (m.material as THREE.MeshStandardMaterial).clone());
-      if (/hair|brow|lash/.test(m.name)) Object.assign(mat, { transparent: m.name !== 'hair', alphaTest: m.name === 'hair' ? 0.45 : 0.02, depthWrite: m.name === 'hair', side: THREE.DoubleSide });
+      if (thin) Object.assign(mat, { transparent: m.name !== 'hair', alphaTest: m.name === 'hair' ? 0.45 : 0.02, depthWrite: m.name === 'hair', side: THREE.DoubleSide });
       // The eye model has a clear cornea in front of the iris, so drop its see-through texels.
-      else Object.assign(mat, { transparent: false, alphaTest: m.name === 'eyes' ? 0.5 : 0, depthWrite: true });
+      else Object.assign(mat, { transparent: false, alphaTest: m.name === 'eyes' ? 0.5 : 0, depthWrite: true, side: THREE.FrontSide });
       if (m.name === 'eyes') Object.assign(mat, { roughness: 0.12, envMapIntensity: 1.6 });
       if (m.name === 'skin') mat.envMapIntensity = 0.7;
       // Nothing casts shade inside a mouth here, so it is painted in, darker toward the throat.
-      if (/tongue|teeth/.test(m.name)) {
+      if (mouth) {
         const lit = m.name === 'teeth' ? 0.62 : 0.4;
         m.geometry.computeBoundingBox();
         const box = m.geometry.boundingBox!;
@@ -66,11 +100,86 @@ export class Person {
           q.fragmentShader = q.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vIn;').replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= 0.12 + 0.88 * vIn * vIn;');
         };
         mat.customProgramCacheKey = () => `mouth-${m.name}`;
+        this.mouthMeshes.push(m);
       }
-      if (m.morphTargetDictionary && m.morphTargetInfluences) this.faces.push({ inf: m.morphTargetInfluences, dic: m.morphTargetDictionary });
+      // Drop identically zero morph targets (e.g. teeth/tongue only move on jaw, eyes only on lookL/lookR)
+      // and keep a morphless shallow geometry for exterior 'far' views.
+      const srcGeo = m.geometry;
+      let nearGeo = srcGeo;
+      let farGeo = srcGeo;
+      let nearDic = m.morphTargetDictionary;
+      let nearInf = m.morphTargetInfluences;
+      if (nearDic && nearInf && srcGeo.morphAttributes.position?.length) {
+        farGeo = shallowGeo(srcGeo);
+        const posM = srcGeo.morphAttributes.position;
+        const nrmM = srcGeo.morphAttributes.normal;
+        const keptPos: THREE.BufferAttribute[] = [];
+        const keptNrm: THREE.BufferAttribute[] = [];
+        const keptDic: Record<string, number> = {};
+        const keptInf: number[] = [];
+        for (const [name, idx] of Object.entries(nearDic)) {
+          const a = posM[idx];
+          if (!a) continue;
+          let mx = 0;
+          for (let i = 0; i < a.count; i++) {
+            const d = Math.abs(a.getX(i)) + Math.abs(a.getY(i)) + Math.abs(a.getZ(i));
+            if (d > mx) mx = d;
+          }
+          if (mx > 1e-4) {
+            keptDic[name] = keptPos.length;
+            keptPos.push(a as THREE.BufferAttribute);
+            if (nrmM?.[idx]) keptNrm.push(nrmM[idx] as THREE.BufferAttribute);
+            keptInf.push(nearInf[idx] ?? 0);
+          }
+        }
+        if (keptPos.length === 0) {
+          nearGeo = farGeo;
+          nearDic = undefined;
+          nearInf = undefined;
+        } else if (keptPos.length < posM.length) {
+          nearGeo = shallowGeo(srcGeo);
+          nearGeo.morphAttributes.position = keptPos;
+          if (keptNrm.length === keptPos.length) nearGeo.morphAttributes.normal = keptNrm;
+          nearGeo.morphTargetsRelative = srcGeo.morphTargetsRelative;
+          nearDic = keptDic;
+          nearInf = keptInf;
+        }
+        m.geometry = nearGeo;
+        m.morphTargetDictionary = nearDic;
+        m.morphTargetInfluences = nearInf;
+      }
+      if (nearDic && nearInf) this.faces.push({ inf: nearInf, dic: nearDic });
+      const farMat = new THREE.MeshLambertMaterial({
+        map: mat.map,
+        color: mat.color,
+        transparent: mat.transparent,
+        alphaTest: mat.alphaTest,
+        depthWrite: mat.depthWrite,
+        side: mat.side,
+      });
+      this.parts.push({ m, stdMat: mat, farMat, nearGeo, farGeo, nearDic, nearInf, mouth });
     }
     if (kind === 'weed') this.headset();
     this.gesture = kind === 'weed' ? 'brace' : 'wheel';
+  }
+
+  /** Switches sub-mesh visibility, shading, and morph evaluation for exterior vs close-up views. */
+  setDetail(d: PersonDetail) {
+    if (this.detail === d) return;
+    this.detail = d;
+    const far = d === 'far';
+    const showMouth = this.jaw > 0.015;
+    for (const p of this.parts) {
+      if (d === 'full') p.m.visible = !p.mouth || showMouth;
+      else if (d === 'face') p.m.visible = p.m.name !== 'shoes' && (!p.mouth || showMouth);
+      else p.m.visible = !/shoes|teeth|tongue|lash|brow/.test(p.m.name);
+      p.m.material = far ? p.farMat : p.stdMat;
+      p.m.geometry = far ? p.farGeo : p.nearGeo;
+      p.m.morphTargetDictionary = far ? undefined : p.nearDic;
+      p.m.morphTargetInfluences = far ? undefined : p.nearInf;
+    }
+    if (this.headsetMesh) this.headsetMesh.material = far ? this.headsetFar! : this.headsetStd!;
+    if (far) for (const f of this.faces) f.inf.fill(0);
   }
 
   private headset() {
@@ -90,7 +199,10 @@ export class Person {
       x.cyl(s * 0.089, y, z, 0.037, 0.022, '#26282a', [0, 0, Math.PI / 2], 0.037, 24).cyl(s * 0.105, y, z, 0.031, 0.016, K, [0, 0, Math.PI / 2], 0.034, 24).cyl(s * 0.114, y, z, 0.017, 0.004, '#a02a1e', [0, 0, Math.PI / 2], 0.017, 20);
     }
     x.tube([[0.105, y - 0.018, z + 0.01], [0.1, y - 0.062, z + 0.052], [0.055, y - 0.082, z + 0.108]], 0.0028, K, 6).ball(0.05, y - 0.083, z + 0.112, 0.0115, 0.0095, 0.0115, '#0b0c0c', 10);
-    g.add(new THREE.Mesh(x.build(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45 })));
+    this.headsetStd = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45 });
+    this.headsetFar = new THREE.MeshLambertMaterial({ vertexColors: true });
+    this.headsetMesh = new THREE.Mesh(x.build(), this.headsetStd);
+    g.add(this.headsetMesh);
   }
 
   private face(name: string, v: number) {
@@ -115,8 +227,8 @@ export class Person {
     r.begin();
 
     // Spine bends a third at a time, and breathes hard when he is yelling.
-    const torso = new THREE.Quaternion().setFromEuler(_e.set(c.lean + n(3, 1) * 0.02 - this.open * 0.05, c.twist * 0.5, n(4, 2) * 0.04 * (0.4 + this.panic)));
-    for (let i = 1; i <= 3; i++) r.turn(`spine_0${i}`, _i.identity().slerp(torso, i / 3).clone());
+    const torso = _q1.setFromEuler(_e.set(c.lean + n(3, 1) * 0.02 - this.open * 0.05, c.twist * 0.5, n(4, 2) * 0.04 * (0.4 + this.panic)));
+    for (let i = 1; i <= 3; i++) r.turn(`spine_0${i}`, _i.identity().slerp(torso, i / 3));
 
     for (let i = 0; i < 2; i++) {
       const a = i === 0 ? c.l : c.r;
@@ -126,7 +238,7 @@ export class Person {
       for (let j = 0; j < 4; j++) a[j] += (b[j] - a[j]) * k;
       const st = this.gesture === 'wheel' ? this.steer * sg * 0.3 : 0;
       const d = armDir(_e.set(a[0] + n(13, i * 2) * shake - st, a[2] * sg, a[1] * sg + n(11, i * 3 + 1) * shake * 0.7), a[3] + n(15, i * 2 + 4) * shake * 1.3);
-      r.turn(`clavicle_${sd}`, new THREE.Quaternion().setFromAxisAngle(_v.set(0, 0, 1), sg * sat(-a[0] - 1) * 0.22).premultiply(torso));
+      r.turn(`clavicle_${sd}`, _q2.setFromAxisAngle(_v.set(0, 0, 1), sg * sat(-a[0] - 1) * 0.22).premultiply(torso));
       r.aim(`upperarm_${sd}`, d.up.applyQuaternion(torso), torso);
       const lo = r.aim(`lowerarm_${sd}`, d.lo.applyQuaternion(torso), torso);
       r.turn(`hand_${sd}`, lo);
@@ -138,13 +250,16 @@ export class Person {
 
     this.yaw = damp(this.yaw, clamp(this.lookYaw, -1.2, 1.2), 9, dt);
     this.pitch = damp(this.pitch, clamp(this.lookPitch, -0.5, 0.5), 9, dt);
-    const hq = new THREE.Quaternion().setFromEuler(_e.set(-this.pitch - this.open * 0.13 + n(17, 3) * 0.018 * (this.open + this.panic), this.yaw - c.twist * 0.5 + n(9, 5) * 0.03 * this.panic, n(7, 7) * 0.045 * (0.3 + this.panic + this.open)));
-    r.turn('neck_01', torso.clone().multiply(_i.identity().slerp(hq, 0.4)));
-    r.turn('head', torso.clone().multiply(hq));
+    const hq = _q2.setFromEuler(_e.set(-this.pitch - this.open * 0.13 + n(17, 3) * 0.018 * (this.open + this.panic), this.yaw - c.twist * 0.5 + n(9, 5) * 0.03 * this.panic, n(7, 7) * 0.045 * (0.3 + this.panic + this.open)));
+    r.turn('neck_01', _q3.copy(torso).multiply(_i.identity().slerp(hq, 0.4)));
+    r.turn('head', _q3.copy(torso).multiply(hq));
 
+    if (this.detail === 'far') return;
     // Face
     this.jaw = damp(this.jaw, this.open, this.open > this.jaw ? 42 : 20, dt);
     const j = this.jaw;
+    const showMouth = j > 0.015;
+    for (const m of this.mouthMeshes) m.visible = showMouth;
     const loud = sat((j - 0.25) * 1.6);
     const lips = 0.5 + 0.5 * Math.sin(time * 9.3 + s) * Math.sin(time * 5.1);
     this.face('jaw', sat(j * 1.12));

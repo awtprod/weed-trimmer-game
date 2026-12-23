@@ -58,8 +58,9 @@ const CAP: Record<Prim, number> = { box: 1700, cyl: 320, prism: 90, ball: 60, co
 export class Debris {
   readonly group = new THREE.Group();
   readonly pieces: Piece[] = [];
-  private pools = {} as Record<Prim, { mesh: THREE.InstancedMesh; list: Piece[]; next: number; surf: THREE.InstancedBufferAttribute }>;
-  private trees: { mesh: THREE.InstancedMesh; list: Piece[]; next: number }[] = [];
+  private pools = {} as Record<Prim, { mesh: THREE.InstancedMesh; list: Piece[]; next: number; used: number; surf: THREE.InstancedBufferAttribute }>;
+  private trees: { mesh: THREE.InstancedMesh; list: Piece[]; next: number; used: number }[] = [];
+  private activeCount = 0;
 
   /** The truck, so rubble lands on it and gets shoved aside. */
   readonly body = { x: 0, y: -999, z: 0, s: 0, c: 1, vx: 0, vz: 0 };
@@ -77,7 +78,11 @@ export class Debris {
       geo.setAttribute('iSurf', surf);
       const mesh = new THREE.InstancedMesh(geo, mat, n);
       mesh.frustumCulled = false;
-      mesh.castShadow = mesh.receiveShadow = true;
+      mesh.count = 0;
+      mesh.visible = false;
+      mesh.castShadow = false;
+      mesh.receiveShadow = true;
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       const list: Piece[] = [];
       for (let i = 0; i < n; i++) {
         list.push(mk(prim, i));
@@ -85,19 +90,21 @@ export class Debris {
         mesh.setColorAt(i, new THREE.Color(1, 1, 1));
       }
       this.pieces.push(...list);
-      this.pools[prim] = { mesh, list, next: 0, surf };
+      this.pools[prim] = { mesh, list, next: 0, used: 0, surf };
       this.group.add(mesh);
     }
     treeGeo.forEach((g, k) => {
       const mesh = new THREE.InstancedMesh(g, treeMat[k], 10);
       mesh.frustumCulled = false;
+      mesh.count = 0;
+      mesh.visible = false;
       const list: Piece[] = [];
       for (let i = 0; i < 10; i++) {
         list.push(mk('tree', i));
         mesh.setMatrixAt(i, zero);
       }
       this.pieces.push(...list);
-      this.trees.push({ mesh, list, next: 0 });
+      this.trees.push({ mesh, list, next: 0, used: 0 });
       this.group.add(mesh);
     });
   }
@@ -106,6 +113,8 @@ export class Debris {
     const pool = this.pools[p.prim];
     const d = pool.list[pool.next];
     pool.next = (pool.next + 1) % pool.list.length;
+    if (!d.on) this.activeCount++;
+    pool.used = Math.max(pool.used, d.slot + 1);
     d.on = true;
     d.age = d.rest = d.hitCar = 0;
     d.p.copy(p.pos);
@@ -129,6 +138,8 @@ export class Debris {
     const pool = this.trees[t.model];
     const d = pool.list[pool.next];
     pool.next = (pool.next + 1) % pool.list.length;
+    if (!d.on) this.activeCount++;
+    pool.used = Math.max(pool.used, d.slot + 1);
     d.on = true;
     d.age = d.rest = d.hitCar = 0;
     d.p.set(t.x, t.y + 0.3, t.z);
@@ -143,11 +154,24 @@ export class Debris {
   }
 
   clear() {
+    this.activeCount = 0;
     for (const d of this.pieces) d.on = false;
-    this.flush(true);
+    for (const k of PRIMS) {
+      const pool = this.pools[k];
+      pool.next = pool.used = 0;
+      pool.mesh.count = 0;
+      pool.mesh.visible = false;
+      pool.mesh.castShadow = false;
+    }
+    for (const t of this.trees) {
+      t.next = t.used = 0;
+      t.mesh.count = 0;
+      t.mesh.visible = false;
+    }
   }
 
   update(dt: number) {
+    if (this.activeCount === 0) return;
     const tp = U.uTPos.value;
     const b = this.body;
     for (const d of this.pieces) {
@@ -199,11 +223,12 @@ export class Debris {
       if (wl > 0.01) d.q.premultiply(_q.setFromAxisAngle(_v.copy(d.w).divideScalar(wl), Math.min(wl, 14) * dt)).normalize();
       if (d.p.y > tp.y + U.uTR.value.z * 0.85) d.drag *= Math.exp(-dt);
     }
-    this.flush(false);
+    this.flush();
   }
 
   /** Wakes settled pieces when the vortex comes back over them. */
   wake() {
+    if (this.activeCount === 0) return;
     const tp = U.uTPos.value;
     const r = U.uTR.value.x * 1.6 + 25;
     for (const d of this.pieces)
@@ -213,21 +238,38 @@ export class Debris {
       }
   }
 
-  private flush(all: boolean) {
-    const write = (mesh: THREE.InstancedMesh, list: Piece[]) => {
-      let dirty = false;
-      for (const d of list) {
-        if (!all && (!d.on || d.rest > 1.3)) continue;
-        if (d.on) mesh.setMatrixAt(d.slot, _m.compose(d.p, d.q, d.s));
-        else mesh.setMatrixAt(d.slot, _m.makeScale(0, 0, 0));
+  private flush() {
+    const bx = this.body.x, bz = this.body.z;
+    const write = (mesh: THREE.InstancedMesh, list: Piece[], used: number, shadow: boolean) => {
+      mesh.count = used;
+      mesh.visible = used > 0;
+      if (used === 0) {
+        if (shadow) mesh.castShadow = false;
+        return;
+      }
+      let dirty = false, near = false;
+      for (let i = 0; i < used; i++) {
+        const d = list[i];
+        if (!d.on) continue;
+        if (shadow && !near) {
+          const dx = d.p.x - bx, dz = d.p.z - bz;
+          if (dx * dx + dz * dz < 95 * 95) near = true;
+        }
+        if (d.rest > 1.3) continue;
+        mesh.setMatrixAt(d.slot, _m.compose(d.p, d.q, d.s));
         dirty = true;
       }
-      if (dirty) mesh.instanceMatrix.needsUpdate = true;
+      if (shadow) mesh.castShadow = near;
+      if (dirty) {
+        mesh.instanceMatrix.clearUpdateRanges();
+        mesh.instanceMatrix.addUpdateRange(0, used * 16);
+        mesh.instanceMatrix.needsUpdate = true;
+      }
     };
-    for (const k of PRIMS) write(this.pools[k].mesh, this.pools[k].list);
-    for (const t of this.trees) {
-      write(t.mesh, t.list);
-      t.mesh.visible = t.list.some((d) => d.on);
+    for (const k of PRIMS) {
+      const pool = this.pools[k];
+      write(pool.mesh, pool.list, pool.used, true);
     }
+    for (const t of this.trees) write(t.mesh, t.list, t.used, false);
   }
 }
