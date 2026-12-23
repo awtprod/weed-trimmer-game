@@ -301,7 +301,9 @@ export class Truck {
       const dv = Math.min(hit, (hit * k.mass) / (k.mass + this.spec.mass) + k.hold * 0.12);
       this.world.breakPanel(k, _w.copy(this.v).setY(0));
       this.impulse(o, dv);
-      this.onHit({ speed: 1.2 + dv * 1.5 + (k.stuff === 'glass' ? 0 : hit * 0.17), x: o.cx, y: this.p.y, z: o.cz, nx: o.nx, nz: o.nz, soft: k.stuff === 'glass', kind: k.stuff });
+      // Walls give way, but the truck still meets them at full speed: brick is worst, a shop window mostly frame.
+      const hard = k.stuff === 'brick' ? 0.68 : 0.52;
+      this.onHit({ speed: Math.max(1.2 + dv * 1.5, hit * hard), x: o.cx, y: this.p.y, z: o.cz, nx: o.nx, nz: o.nz, soft: false, kind: k.stuff });
       return;
     }
     this.resolve(o, 1e6, k.stuff, k.owner);

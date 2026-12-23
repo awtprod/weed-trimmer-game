@@ -82,7 +82,7 @@ export class FaceCam {
     this.cam.rotateZ(Math.sin(time * 9) * j * 1.4);
     this.sky.color.copy(U.uHorizon.value).multiplyScalar(0.62).addScalar(U.uFlash.value * 0.7);
     this.key.color.copy(U.uSunCol.value);
-    this.key.intensity = 2.3 * (1 - night * 0.86) + U.uFlash.value * 1.6;
+    this.key.intensity = 1.55 * (1 - night * 0.8) + U.uFlash.value * 1.6;
     this.hemi.color.copy(U.uCloudLight.value).multiplyScalar(2.2);
     this.hemi.intensity = 1.5;
     this.dash.intensity = (0.1 + night * 0.7) * 1.7;

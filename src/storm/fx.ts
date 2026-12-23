@@ -25,7 +25,7 @@ function quads(n: number, seed: number) {
   return g;
 }
 
-export type Puff = 'smoke' | 'dust' | 'mud' | 'spark' | 'splash' | 'chip' | 'blue';
+export type Puff = 'smoke' | 'soot' | 'dust' | 'mud' | 'spark' | 'splash' | 'chip' | 'blue';
 const MAXP = 700;
 
 /** Rain, hail, blown straw, orbiting debris, soft particles and lightning. Drawn after the volumetrics. */
@@ -234,7 +234,8 @@ void main(){ if (vZ < sceneZ()) discard; float d = length(vec2(vP.x, vP.y - clam
     this.pi = (this.pi + 1) % MAXP;
     const r = Math.random;
     Object.assign(p, { x, y, z, vx: vx + (r() - 0.5) * 1.5, vy: vy + r() * 0.8, vz: vz + (r() - 0.5) * 1.5, life: 0, add: 0, g: 0, drag: 1.2, wind: 0.6 });
-    if (kind === 'smoke') Object.assign(p, { max: 1.4 + r(), s: 0.35 * scale, grow: 1.9 * scale, r: 0.55, gr: 0.54, b: 0.53, a: 0.4 });
+    if (kind === 'soot') Object.assign(p, { max: 1.7 + r(), s: 0.4 * scale, grow: 2.2 * scale, r: 0.07, gr: 0.066, b: 0.062, a: 0.3 });
+    else if (kind === 'smoke') Object.assign(p, { max: 1.4 + r(), s: 0.35 * scale, grow: 1.9 * scale, r: 0.55, gr: 0.54, b: 0.53, a: 0.4 });
     else if (kind === 'dust') Object.assign(p, { max: 1.6 + r() * 1.4, s: 0.45 * scale, grow: 2.4 * scale, r: 0.72, gr: 0.5, b: 0.34, a: 0.3 });
     else if (kind === 'mud') Object.assign(p, { max: 0.9, s: 0.06 * scale, grow: 0.05, r: 0.16, gr: 0.1, b: 0.07, a: 1, g: 9.8, drag: 0.2, wind: 0.05 });
     else if (kind === 'splash') Object.assign(p, { max: 0.5 + r() * 0.3, s: 0.22 * scale, grow: 1.7 * scale, r: 0.85, gr: 0.88, b: 0.9, a: 0.34, g: 6, drag: 1, wind: 0.3 });

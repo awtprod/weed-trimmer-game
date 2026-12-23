@@ -62,6 +62,9 @@ These drive the real game in Chrome with a GPU. Start the dev server first.
     node tools/topspeed.mjs                     # top speed in every mission, holding S and nothing else
     node tools/portrait.mjs <name>              # every tornado shape as the player sees it, on one sheet
     node tools/probes.mjs                       # throwing a probe and the storm taking it, in pictures
+    node tools/wreck.mjs                        # what crashes cost and do to the bodywork, in pictures
+    node tools/scraps.mjs                       # torn-off pieces have to land on the ground
+    node tools/daylight.mjs                     # the light in each kind of weather, facing the sun and away from it
     node tools/loft.mjs                         # the tornado taking the truck and the radar trailer, in pictures
     node tools/tow.mjs full,some,off            # radar trailer: straight line, speed, folding, and whether clumsy drivers get it there
     node tools/spin.mjs                         # which way the tornado and the cloud above it turn; they must match

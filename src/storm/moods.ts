@@ -6,6 +6,8 @@ import { NIGHT } from '../world/parts';
 export interface Mood {
   horizon: string; zenith: string; dark: string; light: string; dust: string;
   sun: [number, number, number]; sunCol: string; sunPow: number;
+  /** How much of the sun gets through the cloud, 0..1. */
+  sunOut: number;
   hemiSky: string; hemiGround: string; hemiPow: number;
   cover: number; stormR: number; fog: number; rain: number; wet: number; wind: [number, number];
   look: Look;
@@ -16,30 +18,30 @@ const lin = (h: string) => new THREE.Color(h);
 export const MOODS = {
   /** Late-afternoon plains light sneaking in under a dark base. */
   supercell: {
-    horizon: '#d6cc94', zenith: '#5d7a80', dark: '#28343a', light: '#8a9a94', dust: '#85674c', sun: [0.75, 0.2, 0.45], sunCol: '#ffdfa6', sunPow: 2.6,
-    hemiSky: '#93a6a4', hemiGround: '#6a5b41', hemiPow: 1.5, cover: 1, stormR: 5200, fog: 0.00021, rain: 0.85, wet: 0.25, wind: [5, 2],
+    horizon: '#c9c193', zenith: '#5d7a80', dark: '#28343a', light: '#8a9a94', dust: '#85674c', sun: [0.75, 0.2, 0.45], sunCol: '#f3e6cb', sunPow: 1.05, sunOut: 0,
+    hemiSky: '#93a6a4', hemiGround: '#6a5b41', hemiPow: 0.98, cover: 1, stormR: 5200, fog: 0.00021, rain: 0.85, wet: 0.25, wind: [5, 2],
     look: { exposure: 1.02, saturation: 1.08, tint: [1, 1, 0.98], night: 0, bloom: 0.45 },
   },
   /** The sick green sky that means hail. */
   green: {
-    horizon: '#9fae84', zenith: '#3f6560', dark: '#16241f', light: '#5b7668', dust: '#6d5640', sun: [-0.6, 0.24, 0.5], sunCol: '#f3efd0', sunPow: 1.9,
-    hemiSky: '#96a6a4', hemiGround: '#5a5440', hemiPow: 1.75, cover: 1, stormR: 5600, fog: 0.0003, rain: 1, wet: 0.8, wind: [8, -3],
+    horizon: '#97a682', zenith: '#3f6560', dark: '#16241f', light: '#5b7668', dust: '#6d5640', sun: [-0.6, 0.24, 0.5], sunCol: '#f3efd0', sunPow: 1.0, sunOut: 0,
+    hemiSky: '#96a6a4', hemiGround: '#5a5440', hemiPow: 1.1, cover: 1, stormR: 5600, fog: 0.0003, rain: 1, wet: 0.8, wind: [8, -3],
     look: { exposure: 1.1, saturation: 0.9, tint: [1.01, 1.0, 0.97], night: 0, bloom: 0.45 },
   },
   /** Low sun, long shadows, orange dust. */
   golden: {
-    horizon: '#f0b063', zenith: '#6d7d95', dark: '#3a3338', light: '#b68d74', dust: '#9c6c49', sun: [0.85, 0.12, -0.35], sunCol: '#ffb868', sunPow: 4.2,
+    horizon: '#f0b063', zenith: '#6d7d95', dark: '#3a3338', light: '#b68d74', dust: '#9c6c49', sun: [0.85, 0.12, -0.35], sunCol: '#ffb868', sunPow: 1.5, sunOut: 0.35,
     hemiSky: '#a598a0', hemiGround: '#7a5a3b', hemiPow: 1.25, cover: 0.95, stormR: 4600, fog: 0.00019, rain: 0.5, wet: 0.1, wind: [4, 4],
     look: { exposure: 1, saturation: 1.1, tint: [1.03, 1, 0.94], night: 0, bloom: 0.6 },
   },
   /** Flat steel daylight for the convoy. */
   steel: {
-    horizon: '#c3cbc8', zenith: '#66797f', dark: '#333d42', light: '#98a5a6', dust: '#7d6a55', sun: [0.3, 0.4, 0.7], sunCol: '#f2f3ea', sunPow: 1.9,
-    hemiSky: '#a6b6b8', hemiGround: '#6d6450', hemiPow: 1.6, cover: 1, stormR: 5600, fog: 0.00026, rain: 0.8, wet: 0.55, wind: [7, 1],
+    horizon: '#c3cbc8', zenith: '#66797f', dark: '#333d42', light: '#98a5a6', dust: '#7d6a55', sun: [0.3, 0.4, 0.7], sunCol: '#f2f3ea', sunPow: 1.1, sunOut: 0,
+    hemiSky: '#a6b6b8', hemiGround: '#6d6450', hemiPow: 1.0, cover: 1, stormR: 5600, fog: 0.00026, rain: 0.8, wet: 0.55, wind: [7, 1],
     look: { exposure: 1.02, saturation: 0.98, tint: [0.99, 1, 1.02], night: 0, bloom: 0.4 },
   },
   night: {
-    horizon: '#26364a', zenith: '#0c141d', dark: '#070b10', light: '#1c2831', dust: '#2b231c', sun: [0.4, 0.5, -0.5], sunCol: '#8fb0d8', sunPow: 0.5,
+    horizon: '#26364a', zenith: '#0c141d', dark: '#070b10', light: '#1c2831', dust: '#2b231c', sun: [0.4, 0.5, -0.5], sunCol: '#8fb0d8', sunPow: 0.4, sunOut: 0,
     hemiSky: '#33475c', hemiGround: '#1c1c1e', hemiPow: 0.95, cover: 1, stormR: 9000, fog: 0.0004, rain: 0.9, wet: 1, wind: [9, 3],
     look: { exposure: 1.6, saturation: 0.95, tint: [0.95, 1, 1.08], night: 1, bloom: 0.9 },
   },
@@ -52,6 +54,8 @@ export class Lighting {
   readonly bolt = new THREE.DirectionalLight('#c9d8ff', 0);
   mood: Mood = MOODS.supercell;
   private base = 1;
+  /** Where the main light comes from, which is not where the sun is when cloud is in the way. */
+  private from = new THREE.Vector3(0, 1, 0);
 
   constructor(scene: THREE.Scene, shadow: number) {
     scene.add(this.hemi, this.sun, this.sun.target, this.bolt, this.bolt.target);
@@ -77,6 +81,10 @@ export class Lighting {
     U.uDust.value.copy(lin(m.dust));
     U.uSunDir.value.set(...(m.sun as [number, number, number])).normalize();
     U.uSunCol.value.copy(lin(m.sunCol));
+    U.uSunOut.value = m.sunOut;
+    // Under solid cloud the light comes from the whole sky, mostly overhead: soft-edged shadows under things, not long ones beside them.
+    this.from.set(m.sun[0], 0, m.sun[2]).normalize().multiplyScalar(0.55).setY(1.35 - m.sunOut * 2.6).normalize();
+    this.sun.shadow.radius = 7 - m.sunOut * 10;
     U.uCover.value = m.cover;
     U.uStormR.value = m.stormR;
     U.uFog.value = m.fog;
@@ -95,7 +103,7 @@ export class Lighting {
     // Snap to shadow-map texels so shadows do not shimmer as the truck moves.
     const t = this.sun.target.position;
     t.set(Math.round(focus.x / 2) * 2, focus.y, Math.round(focus.z / 2) * 2);
-    this.sun.position.copy(t).addScaledVector(U.uSunDir.value, 200);
+    this.sun.position.copy(t).addScaledVector(this.from, 200);
     this.bolt.target.position.copy(focus);
     this.bolt.position.copy(focus).addScaledVector(U.uFlashDir.value, 300);
     this.bolt.position.y += 160;

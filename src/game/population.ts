@@ -3,6 +3,7 @@ import { clamp, damp, Rng, sat } from '../core/math';
 import { U } from '../storm/shared';
 import { Extras } from '../chars/extras';
 import { FOLK, part } from '../core/assets';
+import { facing, reshade } from '../vehicle/wreck';
 import { buildCar, CarKind, carMaterial, CarModel } from '../vehicle/cars';
 import type { Truck } from '../vehicle/physics';
 import { windAt } from '../world/debris';
@@ -255,6 +256,13 @@ export class Traffic {
       for (let i = 0; i < a.count; i++) f.set([a.getX(i), a.getY(i), a.getZ(i)], i * 3);
       g.setAttribute('position', new THREE.BufferAttribute(f, 3));
       g.userData.rest = f.slice();
+      if (g.index) {
+        const n = g.getAttribute('normal'), m = new Float32Array(a.count * 3);
+        for (let i = 0; i < a.count; i++) m.set([n.getX(i), n.getY(i), n.getZ(i)], i * 3);
+        g.setAttribute('normal', new THREE.BufferAttribute(m, 3));
+        g.userData.norm = m.slice();
+        g.userData.flat = facing(f, g.index.array, new Float32Array(f.length));
+      }
       c.shell.geometry = g;
     }
     const g = c.shell.geometry;
@@ -276,6 +284,7 @@ export class Traffic {
       a[i + 2] += n.z * k + Math.sin(rest[i + 1] * 12 + rest[i] * 14) * w;
     }
     pos.needsUpdate = true;
+    if (g.index) reshade(a, g.index.array, g.userData.norm, g.userData.flat, g.getAttribute('normal') as THREE.BufferAttribute);
     if (amount > 0.55 && c.panes) c.panes.visible = false;
   }
 
@@ -324,7 +333,7 @@ export class Traffic {
             c.hitT = 0.4;
             c.passed = true;
             this.crumple(c, o.cx + o.nx * r, o.cz + o.nz * r, -o.nx, -o.nz, clamp(-vn / 13, 0.15, 1.2));
-            this.onHit(c, -vn * share * 1.2);
+            this.onHit(c, -vn * (0.34 + share * 0.6));
           }
         }
       }

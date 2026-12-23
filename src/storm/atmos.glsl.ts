@@ -4,6 +4,7 @@ import { GLSL_STORM } from './shared';
 export const GLSL_HAZE = /* glsl */ `
 uniform vec3 uSunDir;
 uniform vec3 uSunCol;
+uniform float uSunOut;
 uniform vec3 uHorizon;
 uniform vec3 uZenith;
 uniform vec3 uCloudDark;
@@ -18,9 +19,10 @@ uniform vec2 uRainDir;
 vec3 haze(vec3 rd){
   float up = clamp(rd.y, 0.0, 1.0);
   float s = max(0.0, dot(normalize(rd.xz + 1e-4), normalize(uSunDir.xz)));
-  vec3 c = uHorizon * (0.62 + 0.55 * s * s);
+  // The open side of the sky is brighter, but the cloud hides the sun: a wide pale band, never a glowing spot.
+  vec3 c = uHorizon * (0.6 + (0.22 + 0.33 * uSunOut) * s * s);
   c = mix(c, uZenith, pow(up, 0.42));
-  c += uSunCol * 0.35 * pow(max(0.0, dot(rd, uSunDir)), 24.0);
+  c += uSunCol * 0.35 * uSunOut * pow(max(0.0, dot(rd, uSunDir)), 24.0);
   float core = smoothstep(0.25, 0.95, dot(normalize(rd.xz + 1e-4), uRainDir)) * uRain;
   c = mix(c, uCloudDark * 1.6 + uHorizon * 0.10, core * 0.85);
   c += vec3(0.55, 0.62, 0.8) * uFlash * (0.05 + 0.22 * max(0.0, dot(rd, uFlashDir)));

@@ -29,6 +29,7 @@ const MPH = 2.23694;
 const _v = new THREE.Vector3();
 const _u = new THREE.Vector3();
 const _s = new THREE.Vector3();
+const _n = new THREE.Vector3();
 const _q1 = new THREE.Quaternion();
 const _q2 = new THREE.Quaternion();
 const _e = new THREE.Euler();
@@ -157,6 +158,10 @@ export class Game {
     this.truck.onHit = (h) => this.hit(h.speed, h.x, h.y, h.z, h.nx, h.nz, h.kind, h.soft);
     this.traffic.onHit = (c, sp) => {
       this.hit(sp, (c.p.x + this.truck.p.x) / 2, this.truck.p.y, (c.p.z + this.truck.p.z) / 2, 0, 0, 'car', false);
+    };
+    this.hero.wreck.onTear = (at, size) => {
+      this.snd.crash(0.35 + size * 0.15, 'metal');
+      this.wx.burst('spark', 14, at.x, at.y, at.z, 5, 3, this.truck.v.x * 0.5, this.truck.v.z * 0.5);
     };
     this.traffic.onNearMiss = () => this.nearMiss();
     this.trailer.onHit = (sp) => {
@@ -446,11 +451,16 @@ export class Game {
       this.slowT = kind === 'tree' ? 0.4 : 0.75;
       this.slowAt = this.time + 9;
     }
-    if (!soft && speed > 3.5) {
-      this.hero.root.updateMatrixWorld(true);
-      this.hero.dent(x, y, z, nx, nz, clamp(speed / 12, 0.25, 1.6));
-      if (speed > 9) this.crack = Math.min(1, this.crack + 0.3);
-      if (this.roof.length && speed > 8) this.shedCow();
+    if (speed > (soft ? 2 : 1.6)) {
+      // A wall meets the whole side, a car the bumper and a bit more, a post one spot. Light things only scrape the paint.
+      const [wide, high] = kind === 'ground' ? [2.6, 9] : kind === 'car' ? [0.95, 0.75] : kind === 'tree' ? [0.42, 9] : soft ? [0.5, 0.7] : [1.5, 9];
+      if (kind === 'ground') _n.set(0, 1, 0);
+      else _n.set(nx, 0, nz);
+      this.hero.dent(_s.set(x, kind === 'ground' ? y : this.truck.p.y + 0.1, z), _n, soft ? Math.min(7, speed * 0.5) : speed, wide, high);
+    }
+    if (!soft && speed > 9) {
+      this.crack = Math.min(1, this.crack + 0.3);
+      if (this.roof.length) this.shedCow();
     }
     // Scraping along several rail sections is one mistake, not five.
     const again = this.t - this.hitAt < 0.9 && speed < this.hitV * 1.2 ? 0.35 : 1;
@@ -459,7 +469,9 @@ export class Game {
       this.hitV = speed;
     }
     // Damage climbs faster than speed, the way crash energy does. Cars crumple, so they are kinder than walls.
-    this.damage(again * (soft ? 0.32 : kind === 'car' ? 0.33 : 0.55) * Math.max(0, speed - (soft ? 1.6 : 2)) ** 1.4);
+    // No single one ends a run: a head-on takes about a quarter of the truck.
+    const cost = (soft ? 0.32 : kind === 'car' ? 0.5 : 0.56) * Math.max(0, speed - (soft ? 1.6 : 2)) ** 1.4;
+    this.damage(again * Math.min(cost, kind === 'car' ? 26 : 45));
     if (this.phase === 'play') {
       if (kind === 'mailbox') this.voice.say('mail', 3, 14);
       else if (speed > 4) this.voice.say('hit', 3, 9);
@@ -470,6 +482,7 @@ export class Game {
   private damage(v: number) {
     if (this.phase !== 'play' || v <= 0) return;
     this.truck.health -= v / this.spec.armor;
+    if (v > 3) this.ui.knock();
     if (this.truck.health < 40 && this.truck.health + v >= 40) this.voice.say('dana_dmg', 4, 40);
     if (this.truck.health <= 0) {
       this.truck.health = 0;
@@ -1219,10 +1232,11 @@ export class Game {
     const m = this.mission;
     const tr = this.truck;
     if (m.kind !== 'free' && m.kind !== 'trailer' && this.prog + 200 > this.pickS) {
-      const kind = tr.health < 35 || (tr.health < 75 && Math.random() < 0.6) ? 'wrench' : 'drink';
+      const kind = tr.health < 55 || (tr.health < 85 && Math.random() < 0.6) ? 'wrench' : 'drink';
       const p = this.pickups.find((q) => !q.on && q.kind === kind);
       const s = m.s + m.dir * (this.pickS + 90);
-      this.pickS += 300 + Math.random() * 200;
+      // Help comes sooner when the truck is in a bad way.
+      this.pickS += (tr.health < 55 ? 190 : 300) + Math.random() * (tr.health < 55 ? 90 : 200);
       if (p && (this.road.closed || (s > 10 && s < this.road.length - 10)) && (!m.length || this.pickS < m.length)) {
         const a = this.world.land.roads.at(this.road, s);
         const lat = (Math.random() < 0.5 ? 1 : -1) * this.road.half * 0.5;
@@ -1244,8 +1258,8 @@ export class Game {
           this.score += 200;
           this.ui.pop('Pull Cord Energy: scream refilled', '#f0b51c');
         } else {
-          tr.health = Math.min(100, tr.health + 30);
-          this.ui.pop('Duct tape: truck +30', '#4be08b');
+          tr.health = Math.min(100, tr.health + 35);
+          this.ui.pop('Duct tape: truck +35', '#4be08b');
         }
         this.snd.good(p.kind === 'drink' ? 4 : 0);
       } else if (d > 60 && (p.x - tr.p.x) * tr.forward(_v).x + (p.z - tr.p.z) * _v.z > 0) {
@@ -1267,6 +1281,13 @@ export class Game {
 
   private tyres(dt: number) {
     const tr = this.truck;
+    // Steam from the radiator first, then thick dark smoke, then fire under the hood.
+    if (tr.health < 65 && this.mode !== 'cab' && Math.random() < dt * (tr.health < 35 ? 15 : 7)) {
+      const f = tr.forward(_v), s = Math.random() - 0.5;
+      const x = tr.p.x + f.x * 1.9 + f.z * s, z = tr.p.z + f.z * 1.9 - f.x * s;
+      this.wx.puff(tr.health < 35 ? 'soot' : 'smoke', x, tr.p.y + 0.7, z, tr.v.x * 0.6, 1.8, tr.v.z * 0.6, tr.health < 35 ? 1.3 : 0.9);
+      if (tr.health < 18) this.wx.puff('spark', x, tr.p.y + 0.7, z, tr.v.x * 0.8, 2.5, tr.v.z * 0.8, 1.6);
+    }
     if (tr.speed < 2) return;
     for (const w of tr.wheels) {
       if (!w.contact) continue;
@@ -1274,10 +1295,6 @@ export class Game {
       if (Math.random() > k * dt) continue;
       const kind = w.surface === 'road' ? (w.slip > 0.3 && U.uWet.value < 0.5 ? 'smoke' : 'splash') : U.uWet.value > 0.6 ? 'mud' : 'dust';
       this.wx.puff(kind, w.gx, w.gy + 0.15, w.gz, tr.v.x * 0.3, kind === 'mud' ? 4 : 0.8, tr.v.z * 0.3, kind === 'mud' ? 1.4 : 1);
-    }
-    if (tr.health < 35 && Math.random() < dt * 14) {
-      const f = tr.forward(_v);
-      this.wx.puff('smoke', tr.p.x + f.x * 2, tr.p.y + 0.6, tr.p.z + f.z * 2, tr.v.x * 0.6, 1.5, tr.v.z * 0.6, 1.2);
     }
     if (tr.boosting && this.mode !== 'cab') {
       const f = tr.forward(_v);
@@ -1596,6 +1613,7 @@ export class Game {
     this.hero.weed.lookPitch = 0.12;
     this.hero.driver.lookYaw = this.input.glance ? 1.3 : this.steerIn * 0.4;
     this.hero.driver.panic = panic * 0.4;
+    this.hero.wreck.update(dt, (x, z) => this.world.land.ground(x, z));
     this.hero.update(dt, this.time, night, tr.long < -0.3 || this.input.back > 0, this.input.brake > 0);
     this.hero.driver.root.visible = !(this.mode === 'cab' && this.phase === 'play');
     this.hero.weed.update(dt, this.time);

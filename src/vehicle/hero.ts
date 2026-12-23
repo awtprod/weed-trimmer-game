@@ -6,6 +6,7 @@ import { U } from '../storm/shared';
 import { drum } from '../game/probe';
 import { Mesher } from './mesher';
 import { Truck, TRUCK } from './physics';
+import { Wreck, type Mark } from './wreck';
 
 export interface Paint { id: string; name: string; body: string; trim: string; price: number }
 export const PAINTS: Paint[] = [
@@ -60,6 +61,23 @@ base = mix(base, vec3(0.21, 0.125, 0.075) * (0.55 + n2 * 0.5 + n3 * 0.5), gD * 0
 diffuseColor = vec4(base, 1.0);`;
 const COW = 'float cow = smoothstep(0.50, 0.53, texture(uNoise3, vL * vec3(0.21, 0.3, 0.17) + 0.4).r) * uCow; vec3 body = mix(uBody, vec3(0.02), cow);';
 
+/** Crash marks: paint scraped down to steel in streaks, soot in the creases. vHurt is how badly this spot was hit. */
+const HURT = `
+if (vHurt > 0.01) {
+  float s1 = texture(uNoise3, vec3((vL.x + vL.z) * 0.8, vL.y * 7.0, vL.z * 0.8)).r, s2 = texture(uNoise3, vL * 5.0).r, s3 = texture(uNoise3, vL * 1.9 + 0.2).r;
+  float raw = smoothstep(0.66 - 0.22 * vHurt, 0.74 - 0.16 * vHurt, s1 * 0.6 + s3 * 0.4) * smoothstep(0.04, 0.3, vHurt) * 0.7;
+  base = mix(base, vec3(0.23, 0.225, 0.215), raw); gBare = max(gBare, raw);
+  base *= 1.0 - 0.6 * vHurt * smoothstep(0.58, 0.36, s3 * 0.75 + s2 * 0.25);
+}`;
+/** Crumpled sheet, finer than the mesh can fold. */
+const CRUMPLE = `#include <normal_fragment_maps>
+if (vHurt > 0.01) {
+  vec3 e = vec3(0.012, 0.0, 0.0); vec3 q = vL * 1.15; float a = texture(uNoise3, q).r, b = texture(uNoise3, q * 2.7 + 0.4).r;
+  vec3 g = vec3(texture(uNoise3, q + e.xyy).r, texture(uNoise3, q + e.yxy).r, texture(uNoise3, q + e.yyx).r) - a;
+  vec3 k = vec3(texture(uNoise3, q * 2.7 + 0.4 + e.xyy).r, texture(uNoise3, q * 2.7 + 0.4 + e.yxy).r, texture(uNoise3, q * 2.7 + 0.4 + e.yyx).r) - b;
+  normal = normalize(normal - normalMatrix * (g * 6.0 + k * 1.6) * vHurt * faceDirection);
+}`;
+
 /** The Denominator: a real-proportioned off-roader wearing welded armour. Impacts dent the steel and the body under it. */
 export class Hero {
   readonly root = new THREE.Group();
@@ -69,7 +87,12 @@ export class Hero {
   /** Live radar for the dash laptop. */
   readonly screen = document.createElement('canvas');
   readonly screenTex: THREE.CanvasTexture;
-  private hulls: { g: THREE.BufferGeometry; rest: Float32Array }[] = [];
+  /** Bends, scrapes and sheds the bodywork. */
+  readonly wreck: Wreck;
+  private eyes: Mark[] = [];
+  private rears: Mark[] = [];
+  private hubs: Mark[] = [];
+  private bolts: { o: THREE.Object3D; rest: THREE.Vector3; m: Mark }[] = [];
   private wheels: THREE.Group[] = [];
   private skirts: THREE.Mesh[] = [];
   private spikes: THREE.Mesh[] = [];
@@ -99,14 +122,16 @@ export class Hero {
   constructor(private truck: Truck, scene: THREE.Scene) {
     scene.add(this.root);
     this.root.add(this.body);
+    this.wreck = new Wreck(this.body, scene);
     const uni = { uDirt: this.uDirt, uBody: this.uBody, uTrim: this.uTrim, uCow: this.uCow, uNoise3: U.uNoise3, uWet: U.uWet };
     const weather = (m: THREE.MeshPhysicalMaterial, key: string, color: string) => {
       m.onBeforeCompile = (s) => {
         Object.assign(s.uniforms, uni);
-        s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vL;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvL = position;');
+        s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vL; attribute float aHurt; varying float vHurt;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvL = position; vHurt = aHurt;');
         s.fragmentShader = s.fragmentShader
-          .replace('#include <common>', '#include <common>\nprecision highp sampler3D; uniform sampler3D uNoise3; uniform float uDirt; uniform float uWet; uniform float uCow; uniform vec3 uBody; uniform vec3 uTrim; varying vec3 vL; float gD; float gBare;')
-          .replace('#include <color_fragment>', `gBare = 0.0; ${COW}${color}${GRIME}`)
+          .replace('#include <common>', '#include <common>\nprecision highp sampler3D; uniform sampler3D uNoise3; uniform float uDirt; uniform float uWet; uniform float uCow; uniform vec3 uBody; uniform vec3 uTrim; uniform mat3 normalMatrix; varying vec3 vL; varying float vHurt; float gD; float gBare;')
+          .replace('#include <color_fragment>', `gBare = 0.0; ${COW}${color}${HURT}${GRIME}`)
+          .replace('#include <normal_fragment_maps>', CRUMPLE)
           .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(max(0.3, mix(roughnessFactor, 0.2, uWet * 0.5)), 0.95, gD);')
           .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, 0.85, gBare) * (1.0 - gD);')
           .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.clearcoat *= (1.0 - gD) * (1.0 - gBare);');
@@ -138,14 +163,25 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`);
     const armour = put('armour', this.paintMat).mesh;
     const gs = part('hero', 'frame')!.mat;
     const gear = new THREE.MeshStandardMaterial({ map: gs.map, roughnessMap: gs.roughnessMap, metalnessMap: gs.metalnessMap, metalness: 1, roughness: 1 });
-    put('frame', gear);
+    const chassis = put('frame', gear).mesh;
     const inside = part('hero', 'cabin')!;
     this.cabin.add(new THREE.Mesh(inside.geo, gear));
 
     this.glass = new THREE.MeshStandardMaterial({ color: '#0d1413', transparent: true, opacity: 0.34, roughness: 0.03, metalness: 0.3, envMapIntensity: 2.4, side: THREE.DoubleSide, depthWrite: false });
     const pane = put('glass', this.glass, false).mesh;
     pane.renderOrder = 5;
-    for (const m of [hull, armour, pane]) this.hulls.push({ g: m.geometry, rest: (m.geometry.getAttribute('position').array as Float32Array).slice() });
+    // Cracks spread as a net; the worst hit pieces of it are gone and you can see in.
+    this.glass.onBeforeCompile = (s) => {
+      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vL; attribute float aHurt; varying float vHurt;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvL = position; vHurt = aHurt;');
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vL; varying float vHurt; vec2 gh(vec2 p){ return fract(sin(vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)))) * 43758.5453); }')
+        .replace('#include <color_fragment>', `if (vHurt > 0.06) {
+  vec2 p = vec2(vL.x + vL.z * 1.03, vL.y + vL.z * 0.21) * 11.0, i = floor(p), f = fract(p), id = i; float a = 9.0, b = 9.0;
+  for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) { vec2 o = vec2(x, y); float d = length(o + gh(i + o) - f); if (d < a) { b = a; a = d; id = i + o; } else b = min(b, d); }
+  float h = gh(id + 7.0).x; if (h < (vHurt - 0.3) * 1.7) discard;
+  float line = smoothstep(0.09, 0.0, b - a) * step(gh(id + 3.0).y, vHurt * 3.0);
+  diffuseColor = mix(diffuseColor, vec4(0.72, 0.78, 0.76, 0.85), line); diffuseColor.a = max(diffuseColor.a, 0.55 * smoothstep(0.1, 0.5, vHurt) * h);
+}`);
+    };
 
     // Lamps
     const em = (c: string, i: number) => new THREE.MeshStandardMaterial({ color: '#d9d9d2', emissive: c, emissiveIntensity: i, roughness: 0.2 });
@@ -157,21 +193,27 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`);
     // Moulded lenses over rows of bulbs: bright spots, a dimmer glow between them and a dark rim, instead of a flat glowing block.
     const lens = (m: THREE.MeshStandardMaterial, y: number, h: number) => {
       m.onBeforeCompile = (q) => {
-        q.vertexShader = q.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vLp;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvLp = position;');
-        q.fragmentShader = q.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vLp;').replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        q.vertexShader = q.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vLp; attribute float aHurt; varying float vHurt;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvLp = position; vHurt = aHurt;');
+        q.fragmentShader = q.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vLp; varying float vHurt;').replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
 { vec2 a = vec2(abs(vLp.x) - 0.965, vLp.y - ${y.toFixed(3)}), hf = vec2(0.065, ${(h / 2).toFixed(3)}); float k = 1.0, rim = 1.0;
  if (vLp.y < 1.0) { vec2 n = floor(hf * 2.0 / 0.034 + 0.5), c = fract((a / hf * 0.5 + 0.5) * n) - 0.5; float fl = 0.75 + 0.25 * sin(a.x * 1400.0);
   k = 0.22 * fl + 1.5 * exp(-dot(c, c) * 26.0); rim = smoothstep(0.0, 0.006, min(hf.x - abs(a.x), hf.y - abs(a.y))); }
  else { float rr = length(vec2(abs(vLp.x) - 0.72, vLp.y - 1.45)); k = 0.35 + 0.35 * sin(rr * 900.0) + 1.5 * exp(-rr * rr * 1400.0); rim = smoothstep(0.075, 0.068, rr); }
- totalEmissiveRadiance *= k * rim; diffuseColor.rgb *= (0.45 + 0.55 * min(k, 1.0)) * (0.25 + 0.75 * rim); }`);
+ totalEmissiveRadiance *= k * rim * step(vHurt, 0.4); diffuseColor.rgb *= (0.45 + 0.55 * min(k, 1.0)) * (0.25 + 0.75 * rim); }`);
       };
       m.customProgramCacheKey = () => `lens-${y}`;
     };
     lens(this.tail, 0.46, 0.17);
     lens(this.rev, 0.14, 0.12);
+    this.head.onBeforeCompile = (q) => {
+      q.vertexShader = q.vertexShader.replace('#include <common>', '#include <common>\nattribute float aHurt; varying float vHurt;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvHurt = aHurt;');
+      q.fragmentShader = q.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vHurt;').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\nif (vHurt > 0.4) { totalEmissiveRadiance *= 0.0; diffuseColor.rgb *= 0.12; }');
+    };
+    const lamps: THREE.Mesh[] = [];
     const add = (g: THREE.BufferGeometry, mat: THREE.Material) => {
       const q = new THREE.Mesh(g, mat);
       this.body.add(q);
+      lamps.push(q);
       return q;
     };
     const l = new Mesher();
@@ -193,6 +235,16 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`);
     for (const s of [-1, 1]) am.cyl(s * 0.72, 1.48, -0.16, 0.055, 0.12, '#fff', [0, 0, 0], 0.045, 18);
     add(am.build(), this.amber);
 
+    const w = this.wreck;
+    w.add(hull, { fine: 0.27 });
+    w.add(armour, { fine: 0.3, tears: true });
+    w.add(chassis);
+    w.add(pane, { fine: 0.18 });
+    for (const m of lamps) w.add(m, { plain: true });
+    for (const s of [-1, 1]) {
+      this.eyes.push(w.track(null, new THREE.Vector3(s * 0.755, 0.27, 2.42)));
+      this.rears.push(w.track(null, new THREE.Vector3(s * 0.965, 0.3, -2.47)));
+    }
     this.buildWheels(gear);
     this.buildArmour();
     this.buildInterior();
@@ -215,6 +267,7 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`);
       q.visible = false;
       this.rack.push(q);
       this.body.add(q);
+      this.wreck.track(q);
     }
 
     this.screen.width = this.screen.height = 256;
@@ -248,7 +301,7 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`);
 
   private buildWheels(mat: THREE.Material) {
     const g = part('hero', 'wheel')!.geo;
-    for (const [x] of TRUCK.WHEELS) {
+    for (const [x, z] of TRUCK.WHEELS) {
       const w = new THREE.Group();
       const side = new THREE.Group();
       side.rotation.y = x < 0 ? Math.PI : 0;
@@ -259,6 +312,7 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`);
       w.add(side);
       w.userData.tyre = q;
       this.body.add(w);
+      this.hubs.push(this.wreck.track(null, new THREE.Vector3(x, 0, z)));
       this.wheels.push(w);
     }
   }
@@ -272,6 +326,7 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`);
       k.castShadow = true;
       k.geometry.setAttribute('color', rgba(k.geometry.getAttribute('color')));
       this.skirts.push(k);
+      this.bolts.push({ o: k, rest: k.position.clone(), m: this.wreck.track(null, k.position) });
       this.body.add(k);
     }
     for (const [x, z] of [[-0.75, 2.3], [0.75, 2.3], [-0.75, -2.35], [0.75, -2.35]]) {
@@ -279,12 +334,14 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`);
       const k = new THREE.Mesh(m.build(), new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.8, roughness: 0.3 }));
       k.position.set(x, -0.08, z);
       this.spikes.push(k);
+      this.bolts.push({ o: k, rest: k.position.clone(), m: this.wreck.track(null, k.position) });
       this.body.add(k);
     }
     // Weather mast with spinning cups, and a small radar dish.
     const metal = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.5, roughness: 0.4 });
     const pole = new THREE.Mesh(new Mesher().cyl(0.62, 1.95, -1.98, 0.018, 1.0, '#c9cbc5').cyl(-0.62, 2.0, -1.98, 0.008, 1.4, '#222').cyl(-0.4, 1.8, -1.98, 0.006, 1.0, '#222').build(), metal);
     this.body.add(pole);
+    this.wreck.add(pole, { fine: 0.3, plain: true });
     const cups = new Mesher();
     for (let i = 0; i < 3; i++) {
       const a = (i / 3) * Math.PI * 2;
@@ -293,9 +350,11 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`);
     this.mast.add(new THREE.Mesh(cups.build(), metal));
     this.mast.position.set(0.62, 2.46, -1.98);
     this.body.add(this.mast);
+    this.wreck.track(this.mast);
     this.dish.add(new THREE.Mesh(new Mesher().cyl(0, 0.05, 0, 0.09, 0.1, '#3a3d3b').box(0, 0.16, 0, 0.62, 0.14, 0.12, '#e8e6dc').build(), metal));
     this.dish.position.set(0, 1.33, -0.35);
     this.body.add(this.dish);
+    this.wreck.track(this.dish);
   }
 
   private buildInterior() {
@@ -314,11 +373,12 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`);
 
   private buildDecals() {
     const put = (t: THREE.Texture, w: number, h: number, p: [number, number, number], r: [number, number, number]) => {
-      const q = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: t, transparent: true, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
+      const q = new THREE.Mesh(new THREE.PlaneGeometry(w, h, Math.ceil(w / 0.12), Math.ceil(h / 0.12)), new THREE.MeshStandardMaterial({ map: t, transparent: true, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
       q.position.set(...p);
       q.rotation.set(...r, 'YXZ');
       q.receiveShadow = true;
       this.body.add(q);
+      this.wreck.add(q, { decal: true });
     };
     const name = decal(['THE DENOMINATOR'], '#f3efe2', 1024, 128);
     const spons = decal(['Pull Cord Energy', 'Gary Hail, Attorney', "Earl's Beef"], '#f3efe2', 512, 200);
@@ -336,31 +396,14 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`);
     this.uCow.value = p.id === 'cow' ? 1 : 0;
   }
 
-  /** Pushes hull vertices in around an impact, in world space. */
-  dent(x: number, y: number, z: number, nx: number, nz: number, amount: number) {
-    const inv = this.body.matrixWorld.clone().invert();
-    const c = new THREE.Vector3(x, y, z).applyMatrix4(inv);
-    c.x = clamp(c.x, -1.2, 1.2);
-    c.z = clamp(c.z, -3, 3);
-    const n = new THREE.Vector3(nx, 0, nz).transformDirection(inv);
-    const R = 0.55 + amount * 0.5;
-    for (const { g, rest } of this.hulls) {
-      const pos = g.getAttribute('position') as THREE.BufferAttribute;
-      const a = pos.array as Float32Array;
-      for (let i = 0; i < a.length; i += 3) {
-        // Depth follows the undamaged shape, so neighbouring sheets crumple together.
-        const dx = rest[i] - c.x, dy = (rest[i + 1] - 0.15) * 0.7, dz = rest[i + 2] - c.z;
-        const d = Math.hypot(dx, dy, dz);
-        if (d > R || Math.hypot(a[i] - rest[i], a[i + 2] - rest[i + 2]) > 0.4) continue;
-        const k = (1 - d / R) ** 2 * amount * 0.26;
-        const w = 0.028 * amount * (1 - d / R);
-        const cx = Math.sin(rest[i + 1] * 17 + rest[i + 2] * 11) * w, cz = Math.sin(rest[i + 1] * 13 + rest[i] * 15) * w;
-        a[i] += n.x * k + cx;
-        a[i + 1] -= k * 0.2;
-        a[i + 2] += n.z * k + cz;
-      }
-      pos.needsUpdate = true;
-    }
+  /**
+   * Bends the bodywork where it was hit. Everything in world space; n points from the thing that was hit into the truck.
+   * wide is half the width of what it met, high how far up the body it reaches.
+   */
+  dent(at: THREE.Vector3, n: THREE.Vector3, speed: number, wide: number, high: number) {
+    this.body.updateWorldMatrix(true, false);
+    const inv = this.body.matrixWorld.clone().invert(), c = at.clone().applyMatrix4(inv), d = n.clone().transformDirection(inv);
+    this.wreck.hit({ at: c.set(clamp(c.x, -1.24, 1.24), clamp(c.y, -0.5, 1.4), clamp(c.z, -2.96, 2.92)), n: d, speed, wide, high }, this.truck.v);
   }
 
   /** Shows this many probes on the roof. */
@@ -369,11 +412,7 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`);
   }
 
   repair() {
-    for (const { g, rest } of this.hulls) {
-      const pos = g.getAttribute('position') as THREE.BufferAttribute;
-      (pos.array as Float32Array).set(rest);
-      pos.needsUpdate = true;
-    }
+    this.wreck.repair();
     this.uDirt.value = 0.2;
   }
 
@@ -385,11 +424,14 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`);
     t.wheels.forEach((w, i) => {
       const g = this.wheels[i];
       g.position.set(w.x, -0.18 - (TRUCK.REST - w.comp), w.z);
-      g.rotation.set(0, w.steer, 0);
+      // Bent axles: the wheel leans and toes in, and wobbles as it turns.
+      const bad = this.hubs[i].hurt * 0.2, sg = w.x < 0 ? 1 : -1;
+      g.rotation.set(0, w.steer + bad * 0.5 * sg, bad * (sg + 0.35 * Math.sin(w.spin)));
       const tyre = g.userData.tyre as THREE.Mesh;
       tyre.rotation.x = w.spin * tyre.userData.sign;
     });
     const a = t.anchored;
+    for (const q of this.bolts) q.o.position.copy(q.rest).add(q.m.off);
     this.skirts.forEach((s) => (s.position.y = -0.28 - a * 0.36));
     this.spikes.forEach((s) => (s.position.y = -0.08 - a * 0.85));
     this.mast.rotation.y += dt * (3 + Math.min(40, Math.hypot(U.uWind.value.x, U.uWind.value.y) + t.speed));
@@ -399,8 +441,9 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`);
     this.rev.emissiveIntensity = reversing ? 1.6 + night * 1.6 : 0.05;
     this.tail.emissiveIntensity = braking ? 3 : 0.5 + night * 0.6;
     this.head.emissiveIntensity = 1 + night * 3;
-    for (const l of this.lamps) l.intensity = 1.6 + night * 196;
-    this.backLamp.intensity = reversing ? 6 + night * 150 : night * 14;
+    // A smashed lamp is dark, but at night its beam only dims, or nobody could see to drive.
+    this.lamps.forEach((l, i) => (l.intensity = (1.6 + night * 196) * (this.eyes[i].hurt > 0.4 ? 0.4 * night * (Math.sin(time * 31 + i) > -0.6 ? 1 : 0.3) : 1)));
+    this.backLamp.intensity = (reversing ? 6 + night * 150 : night * 14) * (1 - 0.25 * night * this.rears.filter((q) => q.hurt > 0.4).length);
     if (t.speed > 3) {
       const mud = t.wheels.some((w) => w.contact && w.surface !== 'road') ? 0.012 : U.uWet.value * -0.001;
       this.uDirt.value = clamp(this.uDirt.value + mud * dt * 3, 0.1, 0.62);

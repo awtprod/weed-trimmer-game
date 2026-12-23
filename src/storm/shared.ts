@@ -31,6 +31,8 @@ export const U = {
   uFlash: { value: 0 },
   uFlashDir: { value: new THREE.Vector3(0, 0.3, -1) },
   uSunDir: { value: new THREE.Vector3(0.5, 0.25, 0.4).normalize() },
+  /** How much of the sun itself gets through the cloud, 0..1. Nearly none under a storm. */
+  uSunOut: { value: 0 },
   uSunCol: { value: new THREE.Color(1, 0.9, 0.7) },
   uHorizon: { value: new THREE.Color(0.8, 0.78, 0.55) },
   uZenith: { value: new THREE.Color(0.2, 0.32, 0.4) },

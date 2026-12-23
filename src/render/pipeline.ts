@@ -249,7 +249,7 @@ export interface Look { exposure: number; saturation: number; tint: [number, num
 export interface ViewOpts { ao?: number; ssr?: boolean; samples: number; skySteps: number; funnelSteps: number; atmosScale: number; bloomLevels: number }
 
 const haze = () => ({
-  uSunDir: U.uSunDir, uSunCol: U.uSunCol, uHorizon: U.uHorizon, uZenith: U.uZenith, uCloudDark: U.uCloudDark, uCloudLight: U.uCloudLight,
+  uSunDir: U.uSunDir, uSunCol: U.uSunCol, uSunOut: U.uSunOut, uHorizon: U.uHorizon, uZenith: U.uZenith, uCloudDark: U.uCloudDark, uCloudLight: U.uCloudLight,
   uFlash: U.uFlash, uFlashDir: U.uFlashDir, uCover: U.uCover, uStormR: U.uStormR, uFog: U.uFog, uRain: U.uRain, uRainDir: U.uRainDir,
 });
 

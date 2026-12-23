@@ -346,6 +346,14 @@ export class Hud {
       if (e.textContent !== m.text) e.textContent = m.text;
     });
   }
+  /** The truck's bar jumps red when it takes a real hit. */
+  knock() {
+    const b = this.n.hullBox;
+    b.classList.remove('knock');
+    void b.offsetWidth;
+    b.classList.add('knock');
+  }
+
   pop(text: string, color = '#f4f4ee') {
     const p = el('p');
     p.textContent = text;
