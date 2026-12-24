@@ -9,7 +9,7 @@ const COMP = /* glsl */ `
 precision highp float;
 in vec2 vUv; out vec4 outColor;
 uniform sampler2D uScene; uniform sampler2D uDepth; uniform sampler2D uAtmos; uniform sampler2D uAo; uniform float uAoOn; uniform vec2 uAoPx; uniform mat4 uViewProj; uniform float uTime; uniform highp sampler3D uNoise3; uniform float uSsr;
-uniform vec2 uAtmosSize; uniform mat4 uInvViewProj; uniform vec3 uCam; uniform float uFar; uniform float uNear;
+uniform float uBow; uniform vec2 uAtmosSize; uniform mat4 uInvViewProj; uniform vec3 uCam; uniform float uFar; uniform float uNear;
 ${GLSL_HAZE}
 ${GLSL_SANE}
 float lin(float d){ return uNear * uFar / (uFar - d * (uFar - uNear)); }
@@ -100,6 +100,15 @@ void main(){
     c = c * seen + at.rgb;
   }
   c = mix(sky, c, cov);
+  // A rainbow stands opposite the sun, 42 degrees round, wherever there is rain beyond.
+  if (uBow > 0.01 && (d >= 1.0 || ld > 220.0)){
+    vec4 p = uInvViewProj * vec4(vUv * 2.0 - 1.0, 0.5, 1.0); vec3 rd = normalize(p.xyz / p.w - uCam); float a = degrees(acos(clamp(-dot(rd, uSunDir), -1.0, 1.0)));
+    vec3 k = vec3(0.0); float x = (a - 40.4) / 2.2, y = (53.6 - a) / 3.2;
+    if (x > -0.6 && x < 1.6) k = max(1.0 - abs(vec3(0.84, 0.52, 0.18) - x) * vec3(3.0, 3.2, 3.4), 0.0) + vec3(0.25, 0.0, 0.2) * max(1.0 - abs(x - 0.02) * 6.0, 0.0);
+    if (y > -0.6 && y < 1.6) k += max(1.0 - abs(vec3(0.84, 0.52, 0.18) - y) * vec3(3.0, 3.2, 3.4), 0.0) * 0.3;
+    k += 0.05 * smoothstep(41.0, 30.0, a);
+    c += k * uSunCol * uBow * 0.11 * smoothstep(-0.03, 0.05, rd.y) * smoothstep(0.75, 0.35, rd.y) * (d >= 1.0 ? 1.0 : smoothstep(220.0, 900.0, ld));
+  }
   outColor = vec4(sane(c, 32.0), 1.0);
 }`;
 
@@ -364,7 +373,7 @@ export class View {
       ...haze(), uScene: { value: null }, uDepth: { value: null }, uAtmos: { value: null }, uAtmosSize: { value: new THREE.Vector2() },
       uInvViewProj: { value: this.inv }, uCam: { value: this.pos }, uFar: { value: 1 }, uNear: { value: 1 },
     });
-    Object.assign(this.pComp.u, { uAo: { value: null }, uAoOn: { value: 0 }, uAoPx: { value: new THREE.Vector2() }, uViewProj: { value: this.vp }, uTime: U.uTime, uNoise3: U.uNoise3, uSsr: { value: 0 } });
+    Object.assign(this.pComp.u, { uAo: { value: null }, uAoOn: { value: 0 }, uAoPx: { value: new THREE.Vector2() }, uViewProj: { value: this.vp }, uTime: U.uTime, uBow: U.uBow, uNoise3: U.uNoise3, uSsr: { value: 0 } });
     this.pAo = new Pass(AO, { uDepth: { value: null }, uInvProj: { value: new THREE.Matrix4() }, uPx: { value: new THREE.Vector2() }, uScale: { value: 1 }, uFar: { value: 1 }, uNear: { value: 1 }, uN: { value: 8 } });
     this.pFinal = new Pass(FINAL, {
       uTex: { value: null }, uBloom: { value: null }, uBloomAmt: { value: 0.5 }, uTime2: { value: 0 }, uExposure: { value: 1 }, uLens: { value: 0 },

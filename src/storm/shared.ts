@@ -1,6 +1,16 @@
 import * as THREE from 'three';
 
 /** Uniforms shared by every storm-aware shader (sky, funnel, grass, trees, rain). */
+/** Small hail lying about: how much of this spot is ice, given a spot in metres and how far a pixel reaches there. */
+export const GLSL_HAIL = /* glsl */ `
+uniform vec2 uHailG;
+float hailOn(vec2 p, float px, float patchy){
+  float c = uHailG.x * clamp(patchy, 0.0, 1.3); if (c < 0.004) return 0.0; float s = 26.0 / clamp(uHailG.y, 0.8, 5.0), k = 0.0;
+  if (px * s < 0.9) for (int l = 0; l < 2; l++){ vec2 g = (l == 0 ? p : p.yx * 1.31 + 3.7) * s, i = floor(g); vec2 r = fract(sin(vec2(dot(i, vec2(127.1, 311.7)), dot(i, vec2(269.5, 183.3)))) * 43758.5453);
+    float q = length(fract(g) - 0.5 - (r - 0.5) * 0.45) / (0.24 + 0.13 * r.y); if (r.x < c) k = max(k, smoothstep(1.0, 0.75, q) * (0.72 + 0.36 * (1.0 - q))); }
+  return mix(k, c * 0.42, smoothstep(0.3, 0.9, px * s)); }
+`;
+
 export const U = {
   uTime: { value: 0 },
   uNoise3: { value: null as THREE.Texture | null },
@@ -62,6 +72,10 @@ export const U = {
   uVeil: { value: 0 },
   uRainDir: { value: new THREE.Vector2(0.4, -0.9) },
   uWet: { value: 0 },
+  /** Small hail lying on the ground: x how much, 0..1, y how big, cm. */
+  uHailG: { value: new THREE.Vector2(0, 1) },
+  /** How bright the rainbow is, 0..1. */
+  uBow: { value: 0 },
   /** The location's colours, crop heights and grass, see places.ts. */
   uPal: { value: Array.from({ length: 23 }, () => new THREE.Vector3(0.2, 0.2, 0.1)) },
   uGrow: { value: [1, 1, 1, 1, 1, 1] },
@@ -120,6 +134,7 @@ vec2 stormWind(vec2 p){
 /** Adds the storm uniforms to a built-in material's shader. */
 export function linkStorm(shader: { uniforms: Record<string, THREE.IUniform> }) {
   Object.assign(shader.uniforms, {
+    uHailG: U.uHailG,
     uTime: U.uTime, uTPos: U.uTPos, uTTop: U.uTTop, uTR: U.uTR, uTShape: U.uTShape, uTRot: U.uTRot, uTV: U.uTV, uSub: U.uSub, uEye: U.uEye, uWind: U.uWind, uGust: U.uGust, uTMove: U.uTMove, uWet: U.uWet, uPal: U.uPal, uGrow: U.uGrow, uVeg: U.uVeg,
   });
 }

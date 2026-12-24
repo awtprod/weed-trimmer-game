@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { clamp, damp, smooth } from '../core/math';
+import { clamp, smooth } from '../core/math';
 import { U } from '../storm/shared';
 import type { CarKind } from '../vehicle/cars';
 import type { Road } from '../world/roads';
@@ -29,7 +29,6 @@ export class Surprises {
   /** Things in the way: where along the road, which side is clear (metres right of the road's own direction), and what to call it. */
   private hazards: { s: number; lat: number; name: string; car?: Car }[] = [];
   private murk = 0;
-  private hail = 0;
   private lost = 0;
   /** The downdraft: how long it has been blowing, and the way it blows. */
   private gust = 0;
@@ -53,7 +52,7 @@ export class Surprises {
     this.jobs = [];
     this.list = [];
     this.done.length = 0;
-    this.murk = this.hail = this.lost = this.gust = 0;
+    this.murk = this.lost = this.gust = 0;
     U.uGust.value.set(0, 0);
     this.g.light.veil = 0;
   }
@@ -74,10 +73,8 @@ export class Surprises {
       return false;
     });
     this.murk = Math.max(0, this.murk - dt);
-    g.light.veil = damp(g.light.veil, this.murk > 0 ? 1 : 0, 0.7, dt);
-    if (this.murk > 0) g.wx.rainAmount = Math.max(g.wx.rainAmount, 0.95);
-    else if (g.light.veil > 0.02) g.wx.rainAmount = g.mission.rain;
-    if (this.hail > 0 && (this.hail -= dt) <= 0) g.wx.hailAmount = g.mission.hail;
+    g.skies.murk = this.murk;
+    g.skies.surging = this.gust > 0;
     if (this.gust > 0) this.surge(dt);
     if (this.lost > 0 && (this.lost -= dt) <= 0) this.back(c);
 
@@ -212,8 +209,7 @@ export class Surprises {
       for (let i = 0; i < 6; i++) later(0.3 + i * 1.25, () => g.wx.strike(g.cam.position, g.facing + (Math.random() - 0.5) * 1.5, 110 + Math.random() * 260));
       later(0.6, () => say('ev_bolts'));
     } else if (e === 'core') {
-      g.wx.hailAmount = 1;
-      this.hail = 13;
+      g.skies.force(Math.random() < 0.5 ? 'base' : 'soft', 13, true);
       say('ev_core');
     } else if (e === 'wrap') {
       this.murk = 13;

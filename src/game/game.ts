@@ -24,6 +24,7 @@ import { chatLine, Mission, MISSIONS } from './missions';
 import { deal, Deal, SKY, plain, Side, Want } from './deal';
 import { Cattle, Cow, Crowd, Traffic } from './population';
 import { Scene, Surprises } from './surprises';
+import { Skies } from './skies';
 import { Windshield } from '../vehicle/windshield';
 
 export type Phase = 'title' | 'play' | 'caught' | 'won' | 'lost' | 'paused';
@@ -90,6 +91,7 @@ export class Game {
   want: Want = {};
   dealt!: Deal;
   readonly surprises: Surprises;
+  readonly skies: Skies;
   /** The side job: how far along, whether it is over, and the counts it is judged on. */
   private side: { job: Side; at: number; state: 'open' | 'done' | 'lost' } | null = null;
   private tally = { grab: 0, smash: 0, honk: 0, loud: 0, close: 0, hits: 0, off: 0 };
@@ -186,6 +188,7 @@ export class Game {
     for (let i = 0; i < 6; i++) this.pickups.push(this.buildPickup(i % 3 === 2 ? 'wrench' : 'drink'));
     for (let i = 0; i < 6; i++) this.pickups.push(this.buildPickup('crate'));
     this.surprises = new Surprises(this);
+    this.skies = new Skies(this);
     this.traffic.onCrash = (c) => {
       const d = c.p.distanceTo(this.truck.p);
       this.snd.crash(clamp(1.1 - d / 160, 0.2, 1), 'car');
@@ -437,6 +440,7 @@ export class Game {
     this.briefed.add(m.id);
     this.voice.sequence(again ? this.opening(m, go) : m.intro.map((l) => (l === 'backup' ? this.voice.pick('backup') : l)));
     this.side = go.side && { job: go.side, at: 0, state: 'open' };
+    this.skies.start(go.events.length > 0, go.form, m.mood, go.n === 0);
     this.surprises.start(go.events, m.kind === 'endless' || m.kind === 'free', go.n || Object.keys(this.want).length ? 13 + Math.random() * 7 : 30);
     this.music.playing = true;
     this.music.station = this.radio === 2 ? 2 : m.mood === 'night' ? 1 : this.radio;
@@ -473,6 +477,7 @@ export class Game {
 
   private clean() {
     this.surprises.stop();
+    this.skies.stop();
     this.side = null;
     this.tally = { grab: 0, smash: 0, honk: 0, loud: 0, close: 0, hits: 0, off: 0 };
     for (const d of this.drops) this.world.scene.remove(d.ring);
@@ -618,6 +623,10 @@ export class Game {
     }
   }
 
+  /** Hail wears the truck down, but it never finishes it off. */
+  pelt(v: number) {
+    if (this.phase === 'play' && this.truck.health > 12) this.damage(v);
+  }
   private damage(v: number) {
     if (this.phase !== 'play' || v <= 0) return;
     this.truck.health -= v / this.spec.armor;
@@ -809,6 +818,7 @@ export class Game {
     if (live && (m.kind === 'free' || this.prog > this.far - 3)) this.score += moved * 2.5 * this.mult;
     this.far = Math.max(this.far, this.prog);
 
+    this.skies.update(dt);
     if (live) {
       this.rules(dt, gap, storm, near);
       if (this.stage === 0 && this.phase === 'play') this.surprises.update(dt, this.scene(near, gap));
@@ -1882,7 +1892,7 @@ export class Game {
       const pol = Math.min(999, ...this.traffic.cars.map((c) => (c.on && c.kind === 'police' ? c.p.distanceTo(tr.p) : 999)));
       this.snd.update(dt, {
         speed: tr.speed, long: tr.long, throttle: this.phase === 'play' ? Math.max(this.input.back, this.input.brake * 0.3) : 0, rpmLoad: 0, boost: tr.boosting, tornadoGap: Math.max(0, gap), tornadoPower: this.tornado.strength, wind: 14 + sat(1 - gap / 260) * 80, rain: this.wx.rainAmount,
-        hail: this.wx.hailAmount, slip, surface: tr.wheels[2].surface, airborne: tr.wheels.every((w) => !w.contact), sirenDist: this.tornado.strength > 0.3 ? Math.hypot(tr.p.x, tr.p.z) : 9999, inside: this.stage === 2 && this.insideT > 13 ? 1 : 0, policeDist: pol,
+        hail: this.wx.hailAmount, hailCm: this.wx.hailCm, slip, surface: tr.wheels[2].surface, airborne: tr.wheels.every((w) => !w.contact), sirenDist: this.tornado.strength > 0.3 ? Math.hypot(tr.p.x, tr.p.z) : 9999, inside: this.stage === 2 && this.insideT > 13 ? 1 : 0, policeDist: pol,
       });
     }
   }

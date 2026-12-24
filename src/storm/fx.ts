@@ -25,7 +25,7 @@ function quads(n: number, seed: number) {
   return g;
 }
 
-export type Puff = 'smoke' | 'soot' | 'dust' | 'mud' | 'spark' | 'splash' | 'chip' | 'blue' | 'spray' | 'drops';
+export type Puff = 'smoke' | 'soot' | 'dust' | 'mud' | 'spark' | 'splash' | 'chip' | 'blue' | 'spray' | 'drops' | 'ice';
 const MAXP = 700;
 
 /** Rain, hail, blown straw, orbiting debris, soft particles and lightning. Drawn after the volumetrics. */
@@ -47,6 +47,7 @@ export class Weather {
   private pVel = new THREE.InstancedBufferAttribute(new Float32Array(MAXP * 3), 3);
   private parts = Array.from({ length: MAXP }, () => ({ life: 0, max: 1, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, s: 1, grow: 0, g: 0, r: 1, gr: 1, b: 1, a: 1, add: 0, drag: 0, wind: 0 }));
   private pi = 0;
+  private readonly pf = new THREE.Vector3(0, 0, 1);
   private bolt: THREE.Mesh;
   private boltT = 0;
   private boltSeq = 0;
@@ -57,6 +58,18 @@ export class Weather {
   onThunder: (dist: number) => void = () => {};
   rainAmount = 0;
   hailAmount = 0;
+  /** How big the small hail is, cm. */
+  hailCm = 1.8;
+  private uHailCm = { value: 1.8 };
+  private uNow = { value: 0 };
+  private uTruckI = { value: new THREE.Matrix4() };
+  private body = new THREE.Matrix4();
+  private sheets: THREE.Mesh;
+  private patter: THREE.Mesh;
+  private patGeo: THREE.InstancedBufferGeometry;
+  private patAt!: THREE.InstancedBufferAttribute;
+  private patV!: THREE.InstancedBufferAttribute;
+  private patEnd!: Float32Array;
 
   constructor(private world: World, density: number) {
     const common = `${GLSL_STORM}\nattribute vec4 aRnd;\n`;
@@ -70,7 +83,7 @@ export class Weather {
       return m;
     };
     this.rain = mk(quads(Math.round(7000 * density), 1), `
-uniform float uRainAmt; uniform vec3 uVel; varying float vZ; varying vec2 vQ; varying float vA;
+uniform float uRainAmt; uniform vec3 uVel; uniform mat4 uTruckI; varying float vZ; varying vec2 vQ; varying float vA;
 void main(){
   if (aRnd.w * 0.999 > uRainAmt) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   vec3 S = vec3(34.0, 22.0, 34.0); float sp = 7.6 + aRnd.w * 1.6; // drops of 3 to 6 mm
@@ -80,30 +93,76 @@ void main(){
   p = cameraPosition + mod(p - cameraPosition + S * 0.5, S) - S * 0.5;
   float dp = length(p - cameraPosition);
   if (dp > 17.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  // None of it falls inside the cab.
+  { vec3 b = (uTruckI * vec4(p, 1.0)).xyz; if (abs(b.x) < 1.06 && b.y > -0.5 && b.y < 1.25 && b.z > -2.5 && b.z < 1.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; } }
   vec3 rel = fall - uVel; vec3 dir = normalize(rel);
   vec3 toC = normalize(cameraPosition - p); vec3 side = normalize(cross(dir, toC));
   float len = 0.02 * length(rel);
-  vec3 q = p + side * position.x * 0.0042 * clamp(dp / 6.0, 0.3, 1.0) + dir * position.y * len * 0.5;
+  vec3 q = p + side * position.x * max(0.0052 * clamp(dp / 6.0, 0.3, 1.0), dp * 0.00062) + dir * position.y * len * 0.5;
   vec4 mv = viewMatrix * vec4(q, 1.0); vZ = mv.z; vQ = position.xy;
   vA = smoothstep(17.0, 9.0, dp) * smoothstep(0.6, 2.0, -mv.z);
   if (vA < 0.01) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   gl_Position = projectionMatrix * mv;
-}`, `void main(){ if (vA < 0.01 || vZ < sceneZ()) discard; float a = (1.0 - abs(vQ.x)) * (1.0 - vQ.y * vQ.y); gl_FragColor = vec4(uCloudLight * 1.2 + uHorizon * 0.5 + uFlash * 0.4, a * vA * 0.24); }`, { uRainAmt: this.uRainAmt, uVel: this.uVel });
+}`, `void main(){ if (vA < 0.01 || vZ < sceneZ()) discard; float a = (1.0 - abs(vQ.x)) * (1.0 - vQ.y * vQ.y); gl_FragColor = vec4(uCloudLight * 1.2 + uHorizon * 0.5 + uFlash * 0.4, a * vA * 0.55); }`, { uRainAmt: this.uRainAmt, uTruckI: this.uTruckI, uVel: this.uVel });
 
     this.hail = mk(quads(Math.round(1100 * density), 2), `
-uniform float uHailAmt; varying float vZ; varying vec2 vQ; varying float vA;
+uniform float uHailAmt; uniform float uHailCm; uniform mat4 uTruckI; varying float vZ; varying vec2 vQ; varying float vA;
 void main(){
   if (aRnd.w * 0.999 > uHailAmt) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
-  vec3 S = vec3(46.0, 26.0, 46.0); float cm = 3.0 + 4.0 * aRnd.w * aRnd.w; vec3 fall = vec3(uWind.x * 1.2, -8.39 * pow(cm, 0.67), uWind.y * 1.2);
+  vec3 S = vec3(46.0, 26.0, 46.0); float cm = uHailCm * (0.6 + 0.6 * fract(aRnd.w * 37.0)); vec3 fall = vec3(uWind.x * 1.2, -8.39 * pow(cm, 0.67), uWind.y * 1.2);
   vec3 p = cameraPosition + mod(aRnd.xyz * S + fall * uTime - cameraPosition + S * 0.5, S) - S * 0.5;
   float dp = length(p - cameraPosition);
   if (dp > 23.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
-  vec4 mv = viewMatrix * vec4(p, 1.0); float r = cm * 0.006;
+  { vec3 b = (uTruckI * vec4(p, 1.0)).xyz; if (abs(b.x) < 1.06 && b.y > -0.5 && b.y < 1.25 && b.z > -2.5 && b.z < 1.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; } }
+  vec4 mv = viewMatrix * vec4(p, 1.0); float r = max(cm * 0.0055, dp * 0.0007);
   vec4 mv2 = viewMatrix * vec4(p + fall * 0.012, 1.0);
   mv.xy += position.xy * r; mv.xy += (mv2.xy - mv.xy) * (position.y * 0.5 + 0.5) * 0.35; vZ = mv.z; vQ = position.xy;
   vA = smoothstep(23.0, 16.0, dp);
   gl_Position = projectionMatrix * mv;
-}`, `void main(){ float r = length(vQ); if (vA < 0.01 || r > 1.0 || vZ < sceneZ()) discard; float n = sqrt(1.0 - r * r); gl_FragColor = vec4((uCloudLight * 1.6 + uHorizon * 0.7) * (0.45 + 0.75 * n * (0.6 + 0.4 * vQ.y)) + uFlash * 0.3, vA * 0.95); }`, { uHailAmt: this.uHailAmt });
+}`, `void main(){ float r = length(vQ); if (vA < 0.01 || r > 1.0 || vZ < sceneZ()) discard; float n = sqrt(1.0 - r * r); gl_FragColor = vec4((uCloudLight * 1.6 + uHorizon * 0.7) * (0.45 + 0.75 * n * (0.6 + 0.4 * vQ.y)) + uFlash * 0.3, vA * 0.95); }`, { uTruckI: this.uTruckI, uHailCm: this.uHailCm, uHailAmt: this.uHailAmt });
+
+    // Curtains of heavier rain blowing past further out.
+    this.sheets = mk(quads(Math.round(34 * Math.min(1, density)), 8), `
+uniform float uRainAmt; varying vec4 vS; varying float vZ; varying vec2 vQ; varying float vA;
+void main(){
+  vec2 w = uWind + uGust * 1.5; vec3 S = vec3(120.0, 1.0, 120.0); vec3 p = vec3(aRnd.x, 0.0, aRnd.y) * S + vec3(w.x, 0.0, w.y) * uTime * (0.8 + 0.4 * aRnd.z);
+  p = cameraPosition + mod(p - cameraPosition + S * 0.5, S) - S * 0.5; float d = length(p.xz - cameraPosition.xz);
+  vA = smoothstep(0.35, 0.95, uRainAmt) * smoothstep(9.0, 22.0, d) * smoothstep(60.0, 42.0, d) * (0.5 + 0.5 * sin(uTime * (0.5 + aRnd.z) + aRnd.w * 40.0));
+  if (vA < 0.02) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  float W = 12.0 + 12.0 * aRnd.z, H = 30.0; vec3 side = normalize(vec3(cameraPosition.z - p.z, 0.0, p.x - cameraPosition.x));
+  // It leans the way the wind takes it.
+  vec3 q = vec3(p.x, cameraPosition.y - 5.0, p.z) + side * position.x * W + vec3(-w.x * 0.11, 1.0, -w.y * 0.11) * (position.y * 0.5 + 0.5) * H;
+  vec4 mv = viewMatrix * vec4(q, 1.0); vZ = mv.z; vQ = position.xy; vS = vec4(aRnd.xz * 50.0, W, H); gl_Position = projectionMatrix * mv;
+}`, `varying vec4 vS; uniform float uTime;
+float hs(vec2 p){ return fract(sin(dot(p, vec2(41.3, 289.1))) * 45758.5); }
+float ns(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(hs(i), hs(i + vec2(1, 0)), f.x), mix(hs(i + vec2(0, 1)), hs(i + 1.0), f.x), f.y); }
+void main(){ float z = sceneZ(); if (vA < 0.02 || vZ < z) discard; vec2 m = vQ * vS.zw * 0.5 + vS.xy; m.y += uTime * 9.0;
+  float n = ns(m * vec2(5.0, 0.22)) * 0.5 + ns(m * vec2(13.0, 0.4) + 7.0) * 0.5, b = ns(vec2(m.x * 0.16, m.y * 0.05) + 3.0);
+  float e = 1.0 - vQ.x * vQ.x, a = (0.62 + 0.38 * smoothstep(0.3, 0.75, n)) * smoothstep(0.15, 0.8, b) * e * e * (1.0 - smoothstep(0.1, 0.95, vQ.y)) * clamp((vZ - z) * 0.35, 0.0, 1.0);
+  gl_FragColor = vec4(uCloudLight * 0.95 + uHorizon * 0.42 + uFlash * 0.35, a * vA * 0.27); }`, { uRainAmt: this.uRainAmt });
+    // Where it lands: a crown of water for each drop, a white pellet hopping for each small stone.
+    this.patGeo = quads(Math.round(620 * Math.min(1.2, density)), 9);
+    const np = this.patGeo.instanceCount;
+    this.patAt = new THREE.InstancedBufferAttribute(new Float32Array(np * 4), 4);
+    this.patV = new THREE.InstancedBufferAttribute(new Float32Array(np * 4), 4);
+    this.patEnd = new Float32Array(np);
+    this.patGeo.setAttribute('aAt', this.patAt);
+    this.patGeo.setAttribute('aVel', this.patV);
+    this.patter = mk(this.patGeo, `
+attribute vec4 aAt; attribute vec4 aVel; uniform float uNow; uniform float uHailCm; varying float vZ; varying vec2 vQ; varying float vA; varying float vAge; varying float vIce;
+void main(){
+  float t = uNow - aAt.w; vIce = step(0.5, aVel.w); float T = vIce > 0.5 ? 0.62 : 0.17; vAge = t / T;
+  if (t < 0.0 || vAge >= 1.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  vec3 p = aAt.xyz + vec3(aVel.x, 0.0, aVel.z) * t; float r;
+  if (vIce > 0.5) { p.y += max(aVel.y * t - 4.9 * t * t, 0.0); r = uHailCm * 0.0052 * (0.7 + 0.6 * aRnd.x); p.y += r * 0.6; } else { r = 0.028 + 0.035 * aRnd.x + 0.05 * vAge; p.y += r * 0.45; }
+  vec4 mv = viewMatrix * vec4(p, 1.0); r = max(r, -mv.z * 0.0011); mv.xy += position.xy * r * (vIce > 0.5 ? vec2(1.0) : vec2(1.0, 0.75)); vZ = mv.z; vQ = position.xy;
+  vA = smoothstep(26.0, 14.0, -mv.z) * smoothstep(0.35, 0.9, -mv.z); gl_Position = projectionMatrix * mv;
+}`, `varying float vAge; varying float vIce;
+void main(){ if (vA < 0.02 || vZ < sceneZ() - 0.02) discard; vec3 l = uCloudLight * 1.2 + uHorizon * 0.55 + uFlash * 0.4;
+  if (vIce > 0.5) { float r = length(vQ); if (r > 1.0) discard; float n = sqrt(1.0 - r * r); gl_FragColor = vec4(l * (0.5 + 0.55 * n * (0.65 + 0.35 * vQ.y)), vA * smoothstep(1.0, 0.8, r) * smoothstep(1.0, 0.9, vAge)); return; }
+  // Thin walls of water leaning out from a ring.
+  float w = mix(0.35, 0.95, vAge), y = vQ.y * 0.5 + 0.5, h = (1.0 - vAge * vAge) * (0.55 + 0.45 * abs(sin(vQ.x * 9.0))); float ring = smoothstep(0.22, 0.02, abs(abs(vQ.x) - w * (0.65 + 0.35 * y))) * step(y, h) + 0.6 * smoothstep(0.16, 0.0, abs(length(vec2(vQ.x, (y - 0.08) * 5.0)) - w)); 
+  gl_FragColor = vec4(l, clamp(ring, 0.0, 1.0) * (1.0 - vAge) * vA * 0.5); }`, { uNow: this.uNow, uHailCm: this.uHailCm });
 
     // Straw and leaves racing along the ground toward the inflow.
     this.straw = mk(quads(Math.round(1300 * density), 3), `
@@ -268,6 +327,7 @@ void main(){ if (vZ < sceneZ()) discard; float d = length(vec2(vP.x, vP.y - clam
     else if (kind === 'splash') Object.assign(p, { max: 0.5 + r() * 0.3, s: 0.22 * scale, grow: 1.7 * scale, r: 0.85, gr: 0.88, b: 0.9, a: 0.34, g: 6, drag: 1, wind: 0.3 });
     else if (kind === 'spray') Object.assign(p, { max: 0.9 + r() * 0.8, s: 0.35 * scale, grow: 1.5 * scale, r: 0.8, gr: 0.84, b: 0.88, a: 0.15, g: 1.4, drag: 2.2, wind: 0.8 });
     else if (kind === 'drops') Object.assign(p, { max: 0.55, s: 0.028 * scale, grow: 0.02, r: 1, gr: 1.05, b: 1.1, a: 0.75, g: 9.8, drag: 0.25, wind: 0.1 });
+    else if (kind === 'ice') Object.assign(p, { max: 0.7, s: 0.012 * scale + r() * 0.012, grow: 0, r: 1.25, gr: 1.3, b: 1.34, a: 1, g: 9.8, drag: 0.3, wind: 0.05 });
     else if (kind === 'chip') Object.assign(p, { max: 1.1, s: 0.05 * scale, grow: 0, r: 0.6, gr: 0.5, b: 0.36, a: 1, g: 9.8, drag: 0.3, wind: 0.1 });
     else if (kind === 'spark') Object.assign(p, { max: 0.35 + r() * 0.5, s: 0.035 * scale, grow: 0, r: 1, gr: 0.62, b: 0.22, a: 1, add: 1, g: 9.8, drag: 0.6, wind: 0 });
     else Object.assign(p, { max: 0.3 + r() * 0.5, s: 0.09 * scale, grow: 0, r: 0.35, gr: 0.75, b: 1, a: 1, add: 1, g: 8, drag: 0.4, wind: 0 });
@@ -278,6 +338,37 @@ void main(){ if (vZ < sceneZ()) discard; float d = length(vec2(vP.x, vP.y - clam
       const s = sp * (0.3 + Math.random() * 0.8);
       this.puff(kind, x, y, z, vx + Math.cos(a) * s, up * (0.3 + Math.random()), vz + Math.sin(a) * s, scale);
     }
+  }
+
+  /** Where the truck is, so rain stays out of the cab and lands on the roof. */
+  truck(inv: THREE.Matrix4, world: THREE.Matrix4, look: THREE.Vector3) {
+    const l = Math.hypot(look.x, look.z);
+    if (l > 0.2) this.pf.set(look.x / l, 0, look.z / l);
+    this.uTruckI.value.copy(inv);
+    this.body.copy(world);
+  }
+
+  private readonly pv = new THREE.Vector3();
+  /** Replaces the splashes that are over with new ones in front of the camera. */
+  private land(dt: number, cam: THREE.Vector3, vel: THREE.Vector3, facing: THREE.Vector3) {
+    const now = (this.uNow.value = (this.uNow.value + dt) % 1000), rain = this.uRainAmt.value, hail = this.hailCm < 5 ? this.uHailAmt.value : 0, n = this.patEnd.length, wet = rain > 0.03, ice = hail > 0.03;
+    if ((this.patter.visible = wet || ice) === false) return;
+    if (now < dt * 2) this.patEnd.fill(0);
+    const R = Math.random, share = ice ? (wet ? 0.45 : 1) : 0, fill = Math.max(rain, hail), at = this.patAt.array as Float32Array, v = this.patV.array as Float32Array;
+    for (let i = 0; i < n * fill; i++) {
+      if (this.patEnd[i] > now) continue;
+      const q = i * 4, stone = R() < share, life = stone ? 0.62 : 0.17, a = (R() - 0.5) * 2.1, d = 1.2 + 20 * R() ** 1.4, c = Math.cos(a), s = Math.sin(a);
+      let x = cam.x + (facing.x * c - facing.z * s) * d, z = cam.z + (facing.z * c + facing.x * s) * d, y: number, up = 1, vx = 0, vz = 0;
+      if (R() < 0.16) {
+        // On the hood and the roof.
+        const lz = R() < 0.5 ? 1.25 + R() * 1.15 : -2.2 + R() * 2.9, p = this.pv.set((R() - 0.5) * 1.8, lz > 1 ? 0.75 : 1.26, lz).applyMatrix4(this.body);
+        x = p.x; y = p.y; z = p.z; vx = vel.x; vz = vel.z; up = 0.8;
+      } else y = this.world.land.ground(x, z) + 0.01;
+      at[q] = x; at[q + 1] = y; at[q + 2] = z; at[q + 3] = now + R() * 0.12;
+      v[q] = vx + (stone ? (R() - 0.5) * 1.6 : 0); v[q + 1] = stone ? (0.9 + R() * 2.1) * up : 0; v[q + 2] = vz + (stone ? (R() - 0.5) * 1.6 : 0); v[q + 3] = stone ? 1 : 0;
+      this.patEnd[i] = at[q + 3] + life;
+    }
+    this.patAt.needsUpdate = this.patV.needsUpdate = true;
   }
 
   /** Strikes now, `dist` metres from the camera in a given bearing. */
@@ -336,6 +427,9 @@ void main(){ if (vZ < sceneZ()) discard; float d = length(vec2(vP.x, vP.y - clam
   update(dt: number, cam: THREE.Vector3, vel: THREE.Vector3, facing: number) {
     this.uRainAmt.value += (this.rainAmount - this.uRainAmt.value) * Math.min(1, dt * 0.8);
     this.uHailAmt.value += (this.hailAmount - this.uHailAmt.value) * Math.min(1, dt * 1.2);
+    this.uHailCm.value = this.hailCm;
+    this.sheets.visible = this.uRainAmt.value > 0.36;
+    this.land(dt, cam, vel, this.pf);
     this.rain.visible = this.uRainAmt.value > 0.01;
     this.hail.visible = this.uHailAmt.value > 0.01;
     this.orbit.visible = U.uTR.value.w > 0.05;

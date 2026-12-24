@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GLSL_STORM, linkStorm, U } from '../storm/shared';
+import { GLSL_HAIL, GLSL_STORM, linkStorm, U } from '../storm/shared';
 import { CELL, GRID, Land } from './land';
 import { GLSL_SURF, Surfaces, Tex } from './textures';
 import { HALF, Road, RoadSample, WORLD } from './roads';
@@ -91,6 +91,7 @@ vec3 transformed = vec3(gp.x, hr.x, gp.y);
 vW = vec3(wp.x, hr.x, wp.y); vRoad = hr.y;`);
       s.fragmentShader = s.fragmentShader
         .replace('#include <common>', `#include <common>\nprecision highp sampler3D;\n${GLSL_LAND}\n${GLSL_STORM}\n${GLSL_SURF}
+${GLSL_HAIL}
 uniform sampler3D uNoise3; uniform float uWet; uniform vec3 uPal[23]; uniform vec4 uVeg; varying vec3 vW; varying float vRoad; float gRough; float gPud; vec3 gN;
 vec2 gdx, gdy; const mat2 TURN = mat2(0.79, 0.61, -0.61, 0.79);
 // Two rotated samples at unrelated scales break up the repeat. Only fetched where the layer shows.
@@ -167,6 +168,7 @@ col *= 0.62 + 0.42 * smoothstep(0.3, 0.68, tuft) + 0.36 * smoothstep(0.3, 0.7, c
 col = mix(col, col * vec3(1.22, 1.06, 0.78), smoothstep(0.45, 0.7, texture(uNoise3, vec3(p * 0.0031, 0.9)).r) * 0.7);
 float puddle = uWet * low * smoothstep(0.75, 0.55, fine + (pn.w - 0.45) * 0.35); gPud = puddle; gN = vec3(pn.x, 0.0, pn.y);
 col *= 1.0 - 0.38 * uWet;
+float ice = hailOn(p, max(length(gdx), length(gdy)), 0.45 + 1.1 * smoothstep(0.35, 0.65, fine * 0.5 + clump * 0.5)); col = mix(col, vec3(0.60, 0.64, 0.66) * min(ice * 1.6, 1.0), clamp(ice * 1.4, 0.0, 0.95)); puddle *= 1.0 - ice; gPud = puddle;
 gRough = mix(0.98 - 0.25 * uWet * pn.z, 0.08, puddle * 0.85);
 diffuseColor.rgb = col;`)
         .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = gRough;')
@@ -229,6 +231,7 @@ export function buildRoads(land: Land, surf: Surfaces) {
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>\nprecision highp sampler3D; uniform sampler3D uNoise3; uniform float uWet; uniform vec3 uPal[23]; varying vec4 vRoad; varying vec3 vW; varying vec2 vTan; float gR; float gPud; vec2 gNx; uniform vec3 uSunDir;
 ${GLSL_SURF}
+${GLSL_HAIL}
 ${GLSL_WORN}
 float crk(vec2 p, float w){ // edges of warped cells
   vec2 i = floor(p), f = fract(p); float a = 9.0, b = 9.0;
@@ -313,6 +316,7 @@ float dip = uWet > 0.01 ? texture(uNoise3, vec3(p * 0.035, 0.75)).r : 0.5;
 gPud = uWet * smoothstep(0.50, 0.40, dip - (kind == 1 ? low * 0.16 : 0.0)) * (kind == 1 ? 1.0 : 0.85);
 col *= 1.0 - uWet * 0.42 - gPud * 0.25;
 gR = mix(mix(gR, 0.42, uWet * 0.8), 0.045, gPud);
+{ float ice = hailOn(p, max(length(dFdx(p)), length(dFdy(p))), (0.35 + 0.9 * smoothstep(0.35, 0.65, m)) * (kind == 1 ? 1.0 : 1.0 - 0.6 * exp(-pow((abs(abs(x) - 2.1) - 0.85) * 2.2, 2.0)))); col = mix(col, vec3(0.62, 0.66, 0.68) * min(ice * 1.6, 1.0), clamp(ice * 1.4, 0.0, 0.95)); gPud *= 1.0 - ice; gR = mix(gR, 0.5, ice); }
 diffuseColor.rgb = col;`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = gR;')
       .replace('#include <normal_fragment_maps>', `

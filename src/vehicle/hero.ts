@@ -76,6 +76,12 @@ if (vHurt > 0.01) {
   vec3 g = vec3(texture(uNoise3, q + e.xyy).r, texture(uNoise3, q + e.yxy).r, texture(uNoise3, q + e.yyx).r) - a;
   vec3 k = vec3(texture(uNoise3, q * 2.7 + 0.4 + e.xyy).r, texture(uNoise3, q * 2.7 + 0.4 + e.yxy).r, texture(uNoise3, q * 2.7 + 0.4 + e.yyx).r) - b;
   normal = normalize(normal - normalMatrix * (g * 6.0 + k * 1.6) * vHurt * faceDirection);
+}
+// Hail leaves the upper sides full of little bowls.
+if (uPits > 0.01) {
+  vec3 upV = normalMatrix * vec3(0.0, 1.0, 0.0); float up = smoothstep(0.35, 0.75, dot(normal, normalize(upV)));
+  for (int l = 0; l < 2; l++) { vec2 g = vL.xz * (l == 0 ? 7.0 : 12.0) + float(l) * 3.7, id = floor(g); vec3 r = fract(sin(vec3(dot(id, vec2(127.1, 311.7)), dot(id, vec2(269.5, 183.3)), dot(id, vec2(419.2, 371.9)))) * 43758.5453);
+    if (r.x < uPits * 0.75) { vec2 c = (fract(g) - 0.5 - (r.yz - 0.5) * 0.45) / (0.17 + 0.2 * r.y); float d = length(c); if (d < 1.0) normal = normalize(normal - normalMatrix * vec3(c.x, 0.0, c.y) * (1.0 - d * d) * 0.95 * up); } }
 }`;
 
 /** The Denominator: a real-proportioned off-roader wearing welded armour. Impacts dent the steel and the body under it. */
@@ -112,6 +118,10 @@ export class Hero {
   /** Armour steel. Vertex red is body paint, green is trim, the rest is literal; alpha is baked occlusion. */
   readonly paintMat: THREE.MeshPhysicalMaterial;
   private uDirt = { value: 0.25 };
+  private uPits = { value: 0 };
+  /** Hail dents in the upper sides, 0..1. */
+  get pits() { return this.uPits.value; }
+  set pits(v: number) { this.uPits.value = v; }
   private uBody = { value: new THREE.Color('#6d7672') };
   private uTrim = { value: new THREE.Color('#e2a61c') };
   private uCow = { value: 0 };
@@ -123,13 +133,13 @@ export class Hero {
     scene.add(this.root);
     this.root.add(this.body);
     this.wreck = new Wreck(this.body, scene);
-    const uni = { uDirt: this.uDirt, uBody: this.uBody, uTrim: this.uTrim, uCow: this.uCow, uNoise3: U.uNoise3, uWet: U.uWet };
+    const uni = { uPits: this.uPits, uDirt: this.uDirt, uBody: this.uBody, uTrim: this.uTrim, uCow: this.uCow, uNoise3: U.uNoise3, uWet: U.uWet };
     const weather = (m: THREE.MeshPhysicalMaterial, key: string, color: string) => {
       m.onBeforeCompile = (s) => {
         Object.assign(s.uniforms, uni);
         s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vL; attribute float aHurt; varying float vHurt;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvL = position; vHurt = aHurt;');
         s.fragmentShader = s.fragmentShader
-          .replace('#include <common>', '#include <common>\nprecision highp sampler3D; uniform sampler3D uNoise3; uniform float uDirt; uniform float uWet; uniform float uCow; uniform vec3 uBody; uniform vec3 uTrim; uniform mat3 normalMatrix; varying vec3 vL; varying float vHurt; float gD; float gBare;')
+          .replace('#include <common>', '#include <common>\nprecision highp sampler3D; uniform sampler3D uNoise3; uniform float uPits; uniform float uDirt; uniform float uWet; uniform float uCow; uniform vec3 uBody; uniform vec3 uTrim; uniform mat3 normalMatrix; varying vec3 vL; varying float vHurt; float gD; float gBare;')
           .replace('#include <color_fragment>', `gBare = 0.0; ${COW}${color}${HURT}${GRIME}`)
           .replace('#include <normal_fragment_maps>', CRUMPLE)
           .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(max(0.3, mix(roughnessFactor, 0.2, uWet * 0.5)), 0.95, gD);')
@@ -427,6 +437,7 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`);
 
   repair() {
     this.wreck.repair();
+    this.pits = 0;
     this.uDirt.value = 0.2;
   }
 

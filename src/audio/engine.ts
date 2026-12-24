@@ -2,7 +2,7 @@ import { clamp, sat } from '../core/math';
 
 export interface AudioState {
   speed: number; long: number; throttle: number; rpmLoad: number; boost: boolean;
-  tornadoGap: number; tornadoPower: number; wind: number; rain: number; hail: number; slip: number; surface: 'road' | 'dirt' | 'grass'; airborne: boolean;
+  tornadoGap: number; tornadoPower: number; wind: number; rain: number; hail: number; hailCm: number; slip: number; surface: 'road' | 'dirt' | 'grass'; airborne: boolean;
   sirenDist: number; inside: number; policeDist: number;
 }
 
@@ -204,7 +204,7 @@ export class Sound {
     this.set(this.g.howl.gain, Math.pow(near, 3) * 0.1 * (1 - s.inside * 0.6), 0.2);
     this.set(this.f.howl.frequency, 380 + 260 * Math.sin(this.ctx.currentTime * 0.7) + near * 260, 0.2);
     this.set(this.g.wind.gain, sat(s.wind / 80) * 0.15 + sat(v / 40) * 0.05, 0.15);
-    this.set(this.g.rain.gain, s.rain * 0.055, 0.3);
+    this.set(this.g.rain.gain, s.rain * (0.055 + 0.035 * s.rain), 0.3);
     this.set(this.g.tyre.gain, s.airborne ? 0 : sat(v / 25) * (s.surface === 'road' ? 0.08 : s.surface === 'dirt' ? 0.24 : 0.2));
     this.set(this.f.tyre.frequency, s.surface === 'road' ? 340 + v * 16 : 850);
     this.set(this.g.skid.gain, s.surface === 'road' ? s.slip * 0.17 : 0, 0.03);
@@ -217,7 +217,8 @@ export class Sound {
       this.hailT -= dt;
       while (this.hailT < 0) {
         this.hailT += 0.035 / s.hail;
-        this.hit(1800 + Math.random() * 3200, 0.03, 0.05 + Math.random() * 0.12);
+        const k = Math.max(1, s.hailCm);
+        this.hit((1800 + Math.random() * 3200) / k ** 0.45, 0.03 + k * 0.004, (0.05 + Math.random() * 0.12) * Math.min(1.5, 0.7 + k * 0.12));
       }
     } else this.hailT = 0;
   }
@@ -243,6 +244,18 @@ export class Sound {
     o.connect(g).connect(this.sfx);
     o.start(t);
     o.stop(t + d + 0.02);
+  }
+
+  private stoneAt = 0;
+  /** A big hailstone lands: a bang and a ring on sheet steel, a smack on the road, a thump in the grass. */
+  stone(cm: number, truck: boolean, dist: number) {
+    if (!this.ctx || (!truck && (this.ctx.currentTime < this.stoneAt || dist > 24))) return;
+    const v = truck ? 1 : 0.32 / (1 + (dist / 7) ** 2), k = Math.min(1, cm / 10);
+    if (!truck) this.stoneAt = this.ctx.currentTime + 0.03;
+    this.hit((truck ? 900 : 1500) / (0.5 + k), 0.05 + 0.05 * k, (0.35 + 0.5 * k) * v, 1.6);
+    if (!truck) return;
+    this.tone(210 - 110 * k, 0.09 + 0.1 * k, 'sine', 0.22 + 0.4 * k, 60);
+    this.tone(430 + Math.random() * 380, 0.12 + Math.random() * 0.12, 'triangle', 0.05 + 0.05 * k, 390);
   }
 
   private hit(f: number, d: number, vol: number, q = 6) {
