@@ -102,6 +102,7 @@ async function main() {
   const light = new Lighting(world.scene, tier.shadow);
   const wx = new Weather(world, tier.fx);
   const input = new Input(canvas);
+  input.freeLook = save.mouse;
   const snd = new Sound();
   snd.vol = save.vol;
   const music = new Music(snd);
@@ -141,6 +142,7 @@ async function main() {
       $('hud').hidden = false;
       layout();
       game.start(m, go);
+      input.capture(true);
       if ($('boot').classList.contains('gone')) return;
       draw(1 / 60);
       $('boot-bar').style.width = '100%';
@@ -151,6 +153,7 @@ async function main() {
       menu.close();
       game.phase = held;
       snd.suspend(false);
+      input.capture(true);
     },
     photo: () => shoot(),
     quit() {
@@ -166,6 +169,7 @@ async function main() {
       snd.start();
       snd.tick();
     },
+    mouse: () => (input.freeLook = save.mouse),
     reload: () => location.reload(),
   });
   // Pictures are taken with the clock stopped; leaving goes back to the pause sign.
@@ -192,6 +196,7 @@ async function main() {
       snd.suspend(true);
     }
     menu.close();
+    input.capture(false);
     $('hud').hidden = true;
     game.outside(true);
     photo.open();
@@ -204,6 +209,7 @@ async function main() {
     held = game.phase;
     game.phase = 'paused';
     snd.suspend(true);
+    input.capture(false);
     menu.pause(game.mission);
   };
   game.onEnd = (res) => {
@@ -211,6 +217,7 @@ async function main() {
     snd.hush();
     music.playing = false;
     game.phase = 'paused';
+    input.capture(false);
     menu.result(res);
   };
   document.addEventListener('visibilitychange', () => {
@@ -295,6 +302,7 @@ async function main() {
     game.crowd.place(game.cam);
     r.info.reset();
     r.shadowMap.needsUpdate = frame === 0 || dt === 0 || frame % 2 === 0;
+    view.wantBack = game.shield.see(game.cam.position);
     view.render(world.scene, wx.scene, game.cam);
     const u = view.pFinal.u;
     const on = game.phase !== 'title';
@@ -308,8 +316,8 @@ async function main() {
     }
     u.uSharp.value = 0.85;
     u.uShake.value = game.trauma;
-    u.uLens.value = on ? Math.min(1, wx.rainAmount * 1.3) * (game.mode === 'cab' && !photo.on ? 0.9 : 0.4) : 0;
-    u.uCrack.value = game.mode === 'cab' && !photo.on ? game.crack : 0;
+    // Drops on the lens when the camera is out in the rain; in the cab they are on the windshield.
+    u.uLens.value = on && (!game.inCab || photo.on) ? Math.min(1, wx.rainAmount * 1.3) * 0.4 : 0;
     view.present(photo.on ? photo.look(m.look) : m.look, null);
     if (!$('hud').hidden && !game.cine) {
       if (frame % tier.pipEvery === 0) {

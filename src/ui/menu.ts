@@ -22,11 +22,11 @@ const UPS: Record<Upgrade, { name: string; text: string }> = {
 const PRICE = [800, 2000, 4500, 9000];
 const CHUNK = `<div class="keys">
 <kbd>S or Down</kbd><span>Hold to speed up, let go to slow down</span><kbd>A D or Left Right</kbd><span>Steer</span><kbd>W or Up</kbd><span>Brake. Keep holding to drive forward</span>
-<kbd>Space</kbd><span>Scream boost</span><kbd>Shift</kbd><span>Handbrake</span><kbd>C</kbd><span>Change camera</span><kbd>Q</kbd><span>Hold to look the other way</span>
+<kbd>Space</kbd><span>Scream boost</span><kbd>Shift</kbd><span>Handbrake</span><kbd>Mouse</kbd><span>Look around in any camera. I J K L does the same</span><kbd>C</kbd><span>Change camera</span><kbd>Q</kbd><span>Hold to look the other way</span>
 <kbd>E</kbd><span>Drop a probe, launch the rocket</span><kbd>F</kbd><span>Hold to drop the spikes</span><kbd>H</kbd><span>Horn</span><kbd>M</kbd><span>Radio station</span><kbd>R</kbd><span>Restart</span><kbd>T</kbd><span>Take a picture</span><kbd>Esc</kbd><span>Pause</span></div>`;
 
-const BASICS = `<div class="keys"><kbd>S or Down</kbd><span>Hold to speed up, let go to slow down</span><kbd>A D or Left Right</kbd><span>Steer</span><kbd>W or Up</kbd><span>Brake. Keep holding to drive forward</span><kbd>Space</kbd><span>Scream boost</span><kbd>Q</kbd><span>Hold to look where you are going</span><kbd>C</kbd><span>Change camera</span></div>`;
-const TOUCH = '<p class="say">Hold Back up with your right thumb to speed up and let go to slow down. Steer with your left. The truck follows the road when you let go of the wheel. Hold Brake to stop, and keep holding to pull forward. Scream is a speed boost. Turn the phone sideways for a wider view.</p>';
+const BASICS = `<div class="keys"><kbd>S or Down</kbd><span>Hold to speed up, let go to slow down</span><kbd>A D or Left Right</kbd><span>Steer</span><kbd>W or Up</kbd><span>Brake. Keep holding to drive forward</span><kbd>Space</kbd><span>Scream boost</span><kbd>Q</kbd><span>Hold to look where you are going</span><kbd>Mouse</kbd><span>Look around</span><kbd>C</kbd><span>Change camera</span></div>`;
+const TOUCH = '<p class="say">Hold Back up with your right thumb to speed up and let go to slow down. Steer with your left. The truck follows the road when you let go of the wheel. Hold Brake to stop, and keep holding to pull forward. Scream is a speed boost. Drag the picture to look around. Turn the phone sideways for a wider view.</p>';
 
 export interface MenuHost {
   save: Save;
@@ -39,6 +39,7 @@ export interface MenuHost {
   volumes(): void;
   paint(): void;
   click(): void;
+  mouse(): void;
   reload(): void;
 }
 
@@ -214,10 +215,10 @@ export class Menu {
       else back();
     };
     const vol = (k: keyof Save['vol'], n: string) => `<label for="v-${k}">${n}</label><input id="v-${k}" type="range" min="0" max="1" step="0.05" value="${s.vol[k]}" data-vol="${k}">`;
-    this.show('settings', `<div class="screen shop"><div class="top"><h2>Settings and controls</h2>${inGame ? '' : '<button class="plain" data-do="credits" style="margin-left:auto">Credits</button>'}<button class="plain" data-do="back" data-first>${inGame ? 'Back to pause' : 'Back to title'}</button></div><div class="cols"><div class="sign"><h3>Controls</h3>${CHUNK}<p style="margin-top:16px">Controller: left trigger backs up, right trigger brakes, A screams.</p></div>
+    this.show('settings', `<div class="screen shop"><div class="top"><h2>Settings and controls</h2>${inGame ? '' : '<button class="plain" data-do="credits" style="margin-left:auto">Credits</button>'}<button class="plain" data-do="back" data-first>${inGame ? 'Back to pause' : 'Back to title'}</button></div><div class="cols"><div class="sign"><h3>Controls</h3>${CHUNK}<p style="margin-top:16px">Controller: left trigger backs up, right trigger brakes, A screams, right stick looks around.</p></div>
 <div class="sign"><h3>Sound</h3><div class="set">${vol('master', 'Everything')}${vol('voice', 'Weed and radio')}${vol('sfx', 'Storm and truck')}${vol('music', 'Music')}</div><h3 style="margin-top:22px">Picture</h3><div class="set">
 ${inGame ? '' : `<label for="q">Graphics</label><select id="q">${['low', 'medium', 'high', 'ultra'].map((q) => `<option value="${q}"${q === s.quality ? ' selected' : ''}>${q[0].toUpperCase() + q.slice(1)}</option>`).join('')}</select>`}
-<label for="shk">Camera shake</label><input id="shk" type="checkbox"${s.shake ? ' checked' : ''}><label for="mbl">Motion blur</label><input id="mbl" type="checkbox"${s.blur ? ' checked' : ''}><label for="hlp">Steering help</label><select id="hlp">${([['full', 'Full'], ['some', 'Some'], ['off', 'Off']] as const).map(([k, n]) => `<option value="${k}"${k === s.help ? ' selected' : ''}>${n}</option>`).join('')}</select><label for="sbs">Road view steers by screen</label><input id="sbs" type="checkbox"${s.steerByScreen ? ' checked' : ''}></div>${inGame ? '' : '<p style="margin-top:14px;font-size:16px">Changing graphics reloads the game. Progress is saved.</p>'}</div></div></div>`, done, { back: done, credits: () => (store(s), this.credits(() => this.settings(back, false, was))) });
+<label for="shk">Camera shake</label><input id="shk" type="checkbox"${s.shake ? ' checked' : ''}><label for="mse">Look around with the mouse</label><input id="mse" type="checkbox"${s.mouse ? ' checked' : ''}><label for="mbl">Motion blur</label><input id="mbl" type="checkbox"${s.blur ? ' checked' : ''}><label for="hlp">Steering help</label><select id="hlp">${([['full', 'Full'], ['some', 'Some'], ['off', 'Off']] as const).map(([k, n]) => `<option value="${k}"${k === s.help ? ' selected' : ''}>${n}</option>`).join('')}</select><label for="sbs">Road view steers by screen</label><input id="sbs" type="checkbox"${s.steerByScreen ? ' checked' : ''}></div>${inGame ? '' : '<p style="margin-top:14px;font-size:16px">Changing graphics reloads the game. Progress is saved.</p>'}</div></div></div>`, done, { back: done, credits: () => (store(s), this.credits(() => this.settings(back, false, was))) });
     for (const e of this.root.querySelectorAll<HTMLInputElement>('[data-vol]')) {
       e.addEventListener('input', () => {
         s.vol[e.dataset.vol as keyof Save['vol']] = Number(e.value);
@@ -228,6 +229,7 @@ ${inGame ? '' : `<label for="q">Graphics</label><select id="q">${['low', 'medium
     $<HTMLSelectElement>('#q')?.addEventListener('change', (e) => (s.quality = (e.target as HTMLSelectElement).value as Save['quality']));
     $<HTMLSelectElement>('#hlp')!.addEventListener('change', (e) => (s.help = (e.target as HTMLSelectElement).value as Save['help']));
     $<HTMLInputElement>('#shk')!.addEventListener('change', (e) => (s.shake = (e.target as HTMLInputElement).checked));
+    $<HTMLInputElement>('#mse')!.addEventListener('change', (e) => { s.mouse = (e.target as HTMLInputElement).checked; this.h.mouse(); });
     $<HTMLInputElement>('#mbl')!.addEventListener('change', (e) => (s.blur = (e.target as HTMLInputElement).checked));
     $<HTMLInputElement>('#sbs')!.addEventListener('change', (e) => (s.steerByScreen = (e.target as HTMLInputElement).checked));
   }

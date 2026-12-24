@@ -24,6 +24,7 @@ import { chatLine, Mission, MISSIONS } from './missions';
 import { deal, Deal, SKY, plain, Side, Want } from './deal';
 import { Cattle, Cow, Crowd, Traffic } from './population';
 import { Scene, Surprises } from './surprises';
+import { Windshield } from '../vehicle/windshield';
 
 export type Phase = 'title' | 'play' | 'caught' | 'won' | 'lost' | 'paused';
 export type CamMode = 'storm' | 'road' | 'cab';
@@ -75,7 +76,9 @@ export class Game {
   mission: Mission = MISSIONS[0];
   time = 0;
   trauma = 0;
-  crack = 0;
+  readonly shield: Windshield;
+  /** Looking out from the driver's seat right now, not only set to. Cutaway shots are outside. */
+  inCab = false;
   radio = 0;
   onEnd: (r: Result) => void = () => {};
   onPause: () => void = () => {};
@@ -170,6 +173,7 @@ export class Game {
   ) {
     this.truck = new Truck(world);
     this.hero = new Hero(this.truck, world.scene);
+    this.shield = new Windshield(this.hero, wx.scene);
     this.tornado = new Tornado(world);
     this.traffic = new Traffic(world);
     this.cattle = new Cattle(world);
@@ -389,7 +393,8 @@ export class Game {
     const off = (m.dir * this.road.half) / 2;
     this.truck.reset(a.x - a.tz * off, a.z + a.tx * off, head);
     this.brew(go.form);
-    this.camYaw = head;
+    this.camYaw = this.mode === 'cab' ? 0 : head;
+    this.input.recentre();
     this.camPos.copy(this.truck.p);
     this.camY = this.truck.p.y + 2.35;
     this.s = m.s;
@@ -479,6 +484,7 @@ export class Game {
     this.cattle.clear();
     this.crowd.clear();
     this.hero.repair();
+    this.shield.repair();
     this.hero.pad.visible = false;
     this.finish.visible = this.zone.visible = false;
     for (const p of this.pickups) {
@@ -487,7 +493,7 @@ export class Game {
     }
     Object.assign(this, {
       t: 0, prog: 0, feet: 0, score: 0, mult: 1, near: 0, top: 0, scream: 1, viewers: 4, peak: 4, caughtT: 0, endT: 0, reason: '', stillT: 0, pinT: 0, camK: 1, fwdT: 0, gearT: 0, far: 0, hold: 0, help: 0, edgeT: 0, chatT: 2, spawnT: 0, drops: [], probes: [], probeHits: 0, probeStock: 9,
-      roof: [], missed: 0, cue: null, sway: { x: 0, z: 0, vx: 0, vz: 0, lx: 0, lz: 0 }, dropT: 5, endless: 0, stage: 0, strain: 0, strainV: 0, insideT: 0, rocket: null, freeT: 0, filmed: 0, freed: 0, crack: 0, trauma: 0, hitAt: -9, holdT: 0,
+      roof: [], missed: 0, cue: null, sway: { x: 0, z: 0, vx: 0, vz: 0, lx: 0, lz: 0 }, dropT: 5, endless: 0, stage: 0, strain: 0, strainV: 0, insideT: 0, rocket: null, freeT: 0, filmed: 0, freed: 0, trauma: 0, hitAt: -9, holdT: 0,
     });
     this.hud.balance = null;
     U.uEye.value = 0;
@@ -538,6 +544,8 @@ export class Game {
     if (this.phase !== 'play') return;
     if (a === 'camera') {
       this.mode = this.mode === 'storm' ? 'road' : this.mode === 'road' ? 'cab' : 'storm';
+      this.input.recentre();
+      this.camYaw = this.mode === 'cab' ? 0 : this.truck.heading;
       this.ui.pop({ storm: 'Storm view', road: 'Road view', cab: 'Driver view' }[this.mode]);
     } else if (a === 'horn') {
       this.snd.horn();
@@ -589,7 +597,7 @@ export class Game {
       this.hero.dent(_s.set(x, kind === 'ground' ? y : this.truck.p.y + 0.1, z), _n, soft ? Math.min(7, speed * 0.5) : speed, wide, high);
     }
     if (!soft && speed > 9) {
-      this.crack = Math.min(1, this.crack + 0.3);
+      this.shield.hit(_s.set(x, Math.max(y, this.truck.p.y + 0.4), z), speed);
       if (this.roof.length) this.shedCow();
     }
     // Scraping along several rail sections is one mistake, not five.
@@ -1290,7 +1298,7 @@ export class Game {
       this.truck.health = Math.min(100, this.truck.health + dt * 22);
       if (this.truck.health >= 100) {
         this.hero.repair();
-        this.crack = 0;
+        this.shield.repair();
         this.ui.pop('Truck repaired', '#4be08b');
         this.snd.good();
       }
@@ -1695,15 +1703,15 @@ export class Game {
 
     if (this.phase === 'caught' || (this.phase === 'lost' && tr.lofted)) {
       // With the radar on the back there are two things to watch, so stand further off and to the side, and look between them.
-      const two = this.trailer.on, a = this.camYaw + Math.PI + this.endT * 0.25 + (two ? 0.75 : 0), far = two ? 23 + Math.min(34, Math.max(0, tr.p.distanceTo(this.trailer.pos) - 8) * 1.5) : 17;
-      this.camPos.lerp(_v.set(tr.p.x + Math.sin(a) * far, tr.p.y * 0.45 + 5, tr.p.z + Math.cos(a) * far), 1 - Math.exp(-(two ? 3 : 2.2) * dt));
+      const L = this.input.aim(dt, 9, -0.9, 0.25, false), two = this.trailer.on, a = this.camYaw + Math.PI + this.endT * 0.25 + (two ? 0.75 : 0) - L.x, far = two ? 23 + Math.min(34, Math.max(0, tr.p.distanceTo(this.trailer.pos) - 8) * 1.5) : 17;
+      this.camPos.lerp(_v.set(tr.p.x + Math.sin(a) * far, tr.p.y * 0.45 + 5 - L.y * 13, tr.p.z + Math.cos(a) * far), 1 - Math.exp(-(two ? 3 : 2.2) * dt));
       this.camPos.y = Math.max(this.camPos.y, this.world.land.ground(this.camPos.x, this.camPos.z) + 1.2);
       cam.position.copy(this.camPos);
       cam.lookAt(two ? _v.copy(tr.p).lerp(this.trailer.pos, 0.48 * sat(this.endT / 0.8) * sat((70 - tr.p.distanceTo(this.trailer.pos)) / 30)) : tr.p);
       fov = 58;
     } else if (this.phase === 'won' || this.phase === 'lost') {
-      const a = h + 0.7 + this.endT * 0.24;
-      this.camPos.lerp(_v.set(tr.p.x + Math.sin(a) * 7.5, tr.p.y + 1.5, tr.p.z + Math.cos(a) * 7.5), 1 - Math.exp(-2.4 * dt));
+      const L = this.input.aim(dt, 9, -0.9, 0.12, false), a = h + 0.7 + this.endT * 0.24 - L.x;
+      this.camPos.lerp(_v.set(tr.p.x + Math.sin(a) * 7.5, tr.p.y + 1.5 - L.y * 7, tr.p.z + Math.cos(a) * 7.5), 1 - Math.exp(-2.4 * dt));
       this.camPos.y = Math.max(this.camPos.y, this.world.land.ground(this.camPos.x, this.camPos.z) + 0.5);
       cam.position.copy(this.camPos);
       { const e = _s.set(tr.p.x, tr.p.y + 1.25, tr.p.z), k = this.sight(e, cam.position); if (k < 1) cam.position.sub(e).multiplyScalar(Math.max(0.05, k - 0.03)).add(e); }
@@ -1712,9 +1720,13 @@ export class Game {
     } else if (this.mode === 'cab') {
       this.hero.root.updateMatrixWorld(true);
       cam.position.set(0.44, 0.97 + n(17, 1) * 0.004 * (1 + tr.speed * 0.1), 0.34).applyMatrix4(this.hero.root.matrixWorld);
-      const yaw = this.input.glance ? Math.PI * 0.97 : -this.input.lookX * 0.9;
-      this.camYaw = damp(this.camYaw, yaw, 12, dt);
-      const d = _v.set(Math.sin(this.camYaw), 0.05 - this.input.lookY * 0.35, Math.cos(this.camYaw)).transformDirection(this.hero.root.matrixWorld);
+      const L = this.input.aim(dt, 2.75, -0.8, 1.05, tr.speed > 6), back = this.input.glance ? 1 : 0;
+      this.camYaw = damp(this.camYaw, back ? Math.PI * 0.97 : 0, 12, dt);
+      const yaw = this.camYaw - L.x, e = 0.05 + L.y;
+      // Turning to look behind, the head comes round past the seat.
+      const round = sat((Math.abs(wrapAngle(yaw)) - 1.3) / 1.2);
+      cam.position.addScaledVector(_u.set(-0.2, 0.05, 0.02).transformDirection(this.hero.root.matrixWorld), 0.2 * round);
+      const d = _v.set(Math.sin(yaw) * Math.cos(e), Math.sin(e), Math.cos(yaw) * Math.cos(e)).transformDirection(this.hero.root.matrixWorld);
       cam.up.set(0, 1, 0).applyQuaternion(tr.q).lerp(_u.set(0, 1, 0), 0.4).normalize();
       cam.lookAt(d.add(cam.position));
       fov = 74;
@@ -1726,18 +1738,20 @@ export class Game {
       if (Math.abs(this.camYaw) < 7) this.camYaw += wrapAngle(target - this.camYaw) * (1 - Math.exp(-5.5 * dt));
       this.camYaw = wrapAngle(this.camYaw);
       const lift = this.trailer.on ? 1.5 : this.hero.pad.visible ? 1.3 : 0;
-      const dist = (look ? 7.4 : 8.6) + tr.speed * 0.07 + (this.trailer.on && !look ? 6 : 0);
+      // You can swing right round the truck, look down on it, or crouch and look up at the cloud.
+      const L = this.input.aim(dt, 9, -1.15, 1.2, tr.speed > 6), high = Math.max(0, -L.y), low = Math.max(0, L.y);
+      const far = (look ? 7.4 : 8.6) + tr.speed * 0.07 + (this.trailer.on && !look ? 6 : 0), dist = far * Math.cos(high * 0.85);
       const dir = look ? 1 : -1;
-      const sx = Math.sin(this.camYaw) * dir;
-      const cz = Math.cos(this.camYaw) * dir;
-      const y = tr.p.y + (look ? 3.1 : 2.15) + lift;
-      this.camY = damp(this.camY, Math.max(y, this.world.land.ground(tr.p.x + sx * dist, tr.p.z + cz * dist) + 0.7), 7, dt);
+      const sx = Math.sin(this.camYaw - L.x) * dir;
+      const cz = Math.cos(this.camYaw - L.x) * dir;
+      const y = tr.p.y + (look ? 3.1 : 2.15) + lift + far * Math.sin(high * 0.85) - Math.min(low * 2.2, 1.35);
+      this.camY = damp(this.camY, Math.max(y, this.world.land.ground(tr.p.x + sx * dist, tr.p.z + cz * dist) + 0.7), L.y ? 16 : 7, dt);
       this.clearView(dt, tr.p.x + sx * dist, this.camY, tr.p.z + cz * dist);
       cam.position.copy(this.camPos);
       // Facing the storm, tilt up as it nears so the funnel towers.
       this.lookUp = damp(this.lookUp, this.rocket ? clamp((this.rocket.mesh.position.y - tr.p.y - 3) / 9, 0.2, 3.2) : U.uEye.value * 0.25, this.rocket ? 5 : 1.3, dt);
       const tilt = look ? -0.13 : this.lookUp + 0.13 + 0.05 * sat(1 - gap / 380) * this.tornado.strength - lift * 0.03 - (1 - sat(this.camK)) * 0.62;
-      cam.lookAt(cam.position.x - sx * 10, cam.position.y + tilt * 10, cam.position.z - cz * 10);
+      { const e = clamp(Math.atan(tilt) + L.y, -1.45, 1.45), c = Math.cos(e); cam.lookAt(cam.position.x - sx * c * 10, cam.position.y + Math.sin(e) * 10, cam.position.z - cz * c * 10); }
     }
     // Every mission opens on the ground by the back wheel, looking up at it, and cranes into the driving view.
     const OPEN = 3.1;
@@ -1762,6 +1776,7 @@ export class Game {
         if (this.openT < 0.3) cam.fov = fov;
       }
     }
+    this.inCab = this.mode === 'cab' && this.phase === 'play' && this.openT >= OPEN;
     const cine = (this.openT < 2.3 && this.phase === 'play') || this.phase === 'caught' || this.phase === 'won' || this.phase === 'lost';
     if (this.phase !== 'paused' && cine !== this.cine) this.ui.cine((this.cine = cine));
     cam.position.x += n(31, 0) * sk * 0.5;
@@ -1845,10 +1860,12 @@ export class Game {
     this.hero.driver.panic = panic * 0.4;
     this.hero.wreck.update(dt, (x, z) => this.world.land.ground(x, z));
     this.hero.update(dt, this.time, night, tr.long < -0.3 || this.input.back > 0, this.input.brake > 0);
-    const cab = this.mode === 'cab' && this.phase === 'play';
+    const cab = this.inCab;
     this.hero.driver.root.visible = !cab;
     this.hero.weed.setDetail(cab ? 'full' : 'far');
     this.hero.driver.setDetail('far');
+    this.hero.root.updateMatrixWorld(true);
+    this.shield.update(dt, this.wx.rainAmount);
     this.hero.weed.update(dt, this.time);
     if (!cab) this.hero.driver.update(dt, this.time);
     this.face.weed.lookYaw = Math.sin(this.time * 0.9) * 0.3 - (this.hud.turn ? 0.7 : 0);

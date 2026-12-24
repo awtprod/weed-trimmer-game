@@ -172,7 +172,7 @@ void main(){
 const FINAL = /* glsl */ `
 precision highp float; in vec2 vUv; out vec4 outColor;
 uniform sampler2D uTex; uniform sampler2D uBloom; uniform float uBloomAmt; uniform float uTime2; uniform float uExposure;
-uniform float uLens; uniform float uShake; uniform float uSat; uniform vec3 uTint; uniform float uNight; uniform float uAspect; uniform float uCrack; uniform vec2 uCrackAt; uniform float uMirror;
+uniform float uLens; uniform float uShake; uniform float uSat; uniform vec3 uTint; uniform float uNight; uniform float uAspect; uniform float uMirror;
 float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 vec2 h22(vec2 p){ return fract(sin(vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)))) * 43758.5453); }
 vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
@@ -241,25 +241,10 @@ vec3 drops(vec2 uv, float t){
   }
   return vec3(off, m);
 }
-float cracks(vec2 uv){
-  vec2 p = (uv - uCrackAt) * vec2(uAspect, 1.0);
-  float r = length(p); float a = atan(p.y, p.x);
-  float k = 0.0;
-  for (int i = 0; i < 9; i++){
-    float a0 = float(i) * 0.698 + h(vec2(float(i), 1.0)) * 0.5;
-    float w = a0 + sin(r * 21.0 + float(i) * 3.0) * 0.05 + sin(r * 63.0 + float(i)) * 0.015;
-    float da = abs(mod(a - w + 3.14159, 6.28318) - 3.14159) * r;
-    k = max(k, smoothstep(0.0035, 0.0, da) * step(r, (0.15 + h(vec2(float(i), 2.0)) * 0.7) * uCrack));
-  }
-  float ring = abs(r - 0.055 - 0.02 * sin(a * 7.0)); k = max(k, smoothstep(0.0025, 0.0, ring) * step(0.35, uCrack) * step(0.3, h(vec2(floor(a * 4.0), 5.0))));
-  return k * step(0.01, uCrack);
-}
 void main(){
   vec2 uv = vUv; if (uMirror > 0.5) uv.x = 1.0 - uv.x; vec2 c = uv - 0.5;
   float drop = 0.0;
   if (uLens > 0.01){ vec3 d = drops(uv, uTime2); uv -= d.xy * uLens; drop = d.z * uLens; }
-  float ck = uCrack > 0.01 ? cracks(vUv) : 0.0;
-  uv += ck * 0.012;
   vec3 col;
   float ca = 0.0004 + uShake * 0.004;
   vec2 dir = c * dot(c, c);
@@ -291,7 +276,6 @@ void main(){
   if (uBloomAmt > 0.001) col += texture(uBloom, uv).rgb * uBloomAmt;
   col *= uExposure;
   col *= 1.0 + drop * 0.18;
-  col = mix(col, vec3(0.75), ck * 0.65);
   float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
   col = mix(vec3(lum), col, uSat) * uTint;
   if (uTone > 0.5){ col = agx(col * 2.6); }
@@ -338,7 +322,7 @@ const haze = () => ({
 });
 
 /** Depth is shared with the soft-particle materials drawn after the atmosphere. */
-export const FX = { uDepthTex: { value: null as THREE.Texture | null }, uRes: { value: new THREE.Vector2(1, 1) } };
+export const FX = { uDepthTex: { value: null as THREE.Texture | null }, /** A small copy of the picture, for looking through water. */ uBack: { value: null as THREE.Texture | null }, uRes: { value: new THREE.Vector2(1, 1) } };
 
 /** The storm is drawn at this share of its size each frame, each way, and filled in over several. */
 const COARSE = 0.62;
@@ -363,6 +347,10 @@ export class View {
   private pDown = new Pass(DOWN, { uTex: { value: null }, uPx: { value: new THREE.Vector2() }, uFirst: { value: 0 } });
   private pUp = new Pass(UP, { uTex: { value: null }, uAdd: { value: null }, uPx: { value: new THREE.Vector2() } });
   readonly pFinal: Pass;
+  private pBack?: Pass;
+  private back?: THREE.WebGLRenderTarget;
+  /** Set when something in the effects scene needs `FX.uBack`. */
+  wantBack = false;
   private frame = 0;
   w = 0;
   h = 0;
@@ -380,7 +368,7 @@ export class View {
     this.pAo = new Pass(AO, { uDepth: { value: null }, uInvProj: { value: new THREE.Matrix4() }, uPx: { value: new THREE.Vector2() }, uScale: { value: 1 }, uFar: { value: 1 }, uNear: { value: 1 }, uN: { value: 8 } });
     this.pFinal = new Pass(FINAL, {
       uTex: { value: null }, uBloom: { value: null }, uBloomAmt: { value: 0.5 }, uTime2: { value: 0 }, uExposure: { value: 1 }, uLens: { value: 0 },
-      uShake: { value: 0 }, uSat: { value: 1 }, uTint: { value: new THREE.Vector3(1, 1, 1) }, uNight: { value: 0 }, uAspect: { value: 1.7 }, uMirror: { value: 0 }, uCrack: { value: 0 }, uTone: { value: 1 }, uCrackAt: { value: new THREE.Vector2(0.3, 0.6) }, uSharp: { value: 0 }, uFxaa: { value: 0 },
+      uShake: { value: 0 }, uSat: { value: 1 }, uTint: { value: new THREE.Vector3(1, 1, 1) }, uNight: { value: 0 }, uAspect: { value: 1.7 }, uMirror: { value: 0 }, uTone: { value: 1 }, uSharp: { value: 0 }, uFxaa: { value: 0 },
       uDepth: { value: null }, uInvViewProj: { value: this.inv }, uPrevViewProj: { value: this.before }, uOwn: { value: [new THREE.Matrix4(), new THREE.Matrix4()] }, uOwnSize: { value: [new THREE.Vector3(), new THREE.Vector3()] }, uShutter: { value: 0 }, uAperture: { value: 0 }, uFocusAt: { value: new THREE.Vector2(0.5, 0.45) }, uFar: { value: 1 }, uNear: { value: 1 },
     });
   }
@@ -423,6 +411,8 @@ export class View {
     if (this.comp !== this.scene) this.comp.dispose();
     this.atmos?.dispose();
     this.atmos = undefined;
+    this.back?.dispose();
+    this.back = undefined;
     this.aoT?.dispose();
     this.aoT = undefined;
     for (const t of this.hist) t.dispose();
@@ -490,6 +480,16 @@ export class View {
     if (fx) {
       FX.uDepthTex.value = this.scene.depthTexture;
       FX.uRes.value.set(this.w, this.h);
+      if (this.wantBack) {
+        const w = Math.ceil(this.w / 3), h = Math.ceil(this.h / 3);
+        this.pBack ??= new Pass(DOWN, { uTex: { value: null }, uPx: { value: new THREE.Vector2() }, uFirst: { value: 0 } });
+        this.back ??= new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+        if (this.back.width !== w || this.back.height !== h) this.back.setSize(w, h);
+        this.pBack.u.uTex.value = this.comp.texture;
+        this.pBack.u.uPx.value.set(1 / this.w, 1 / this.h);
+        this.pBack.draw(r, this.back);
+        FX.uBack.value = this.back.texture;
+      }
       r.setRenderTarget(this.comp);
       r.render(fx, cam);
     }
