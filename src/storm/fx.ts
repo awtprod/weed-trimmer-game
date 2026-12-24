@@ -182,8 +182,8 @@ void main(){
   float r = length(vQ); if (vA < 0.01 || r > 1.0 || vZ < sceneZ()) discard;
   vec2 q = vQ * vec2(2.6, 1.5) + vS.xy; float n = vn2(q + vec2(vS.w, -vS.w * 2.0)) * 0.55 + vn2(q * 2.7 - vS.w * 1.6) * 0.3 + vn2(q * 6.1 + vS.w) * 0.15;
   float a = smoothstep(0.34, 1.0, n + 0.5 - r * 0.95); if (a < 0.01) discard;
-  vec3 c = mix(uCloudDark * 0.75, uCloudLight * 0.32, clamp(n * 1.2 + vQ.y * 0.3 - 0.2, 0.0, 1.0)); c = mix(c, uHorizon * 0.45, 1.0 - exp(-vD * 0.00022));
-  gl_FragColor = vec4(c + vec3(0.5, 0.55, 0.8) * (uFlash + uGlow.w * 0.5) * 0.14, a * vA * 0.8); }`, { uCell: U.uCell });
+  vec3 k = uHorizon * 0.5 + uCloudLight * 0.5, c = mix(mix(vec3(dot(uCloudDark, vec3(0.3, 0.6, 0.1))), uCloudDark, 0.25) * 0.5, uCloudLight * 0.9, clamp(0.12 + n * 0.55 + vQ.y * 0.10, 0.0, 1.0) * 0.52) * mix(vec3(1.0), k / max(dot(k, vec3(0.3, 0.6, 0.1)), 0.01), 0.42); c = mix(c, uHorizon * 0.45, 1.0 - exp(-vD * 0.00022));
+  gl_FragColor = vec4(c + vec3(0.5, 0.55, 0.8) * (uFlash + uGlow.w * 0.5) * 0.14, a * vA * 0.62); }`, { uCell: U.uCell });
     // Dust streaming in over the ground toward the foot of the funnel.
     this.inflow = mk(quads(Math.round(130 * Math.min(1, density)), 7), `
 varying vec4 vS; varying float vD; varying float vZ; varying vec2 vQ; varying float vA;

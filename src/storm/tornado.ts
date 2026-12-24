@@ -83,7 +83,7 @@ export class Tornado {
   peak = 60;
   private glow = { t: 2, n: 0, k: 0 };
   /** Seconds between flickers inside the cloud, on average. */
-  flicker = 2.4;
+  flicker = 9;
   /** Where the truck is, and the smoothed direction from it to the storm. */
   seen = { x: 0, z: 1 };
   private away = { x: 0, z: -1 };
@@ -309,11 +309,12 @@ export class Tornado {
     const al = Math.hypot(this.away.x, this.away.z) || 1, ax = this.away.x / al, az = this.away.z / al;
     const wall = clamp(s.r1 * 1.05 + 110, 190, 440);
     const h = s.h + eye * 260;
-    // Never quite the same from one moment to the next: it swells, tightens, and lifts its foot now and then.
+    // Never quite the same from one moment to the next: it tightens a little as it strengthens, and lifts its foot now and then. The parent
+    // storm is far too big to change in seconds, so nothing about its size may come and go on a beat: that looks like breathing.
     const t = this.t, calm = 1 - eye;
     this.dip = Math.max(0, this.dip - dt);
     const lift = (this.dip > 0 ? Math.sin((this.dip / 5) * Math.PI) * 0.5 : 0) + 0.1 * Math.max(0, Math.sin(t * 0.23 + 1) - 0.4);
-    const beat = calm * (0.65 * Math.sin(t * 0.26) + 0.35 * Math.sin(t * 0.61)), w0 = 1 - 0.09 * beat + calm * 0.05 * Math.sin(t * 1.43 + 2), w1 = 1 + calm * (0.1 * Math.sin(t * 0.37 + 1) + 0.05 * Math.sin(t * 0.93));
+    const beat = calm * (0.65 * Math.sin(t * 0.26) + 0.35 * Math.sin(t * 0.61)), w0 = 1 - 0.06 * beat, w1 = 1 + calm * 0.05 * Math.sin(t * 0.09 + 1);
     U.uTR.value.set(s.r0 * w0, s.r1 * w1, h, this.strength);
     // Its strength comes and goes. It draws in as it strengthens, a rush of inflow comes first, and a dying one breathes out along the ground.
     const rc0 = s.r0 * 1.4 + 12, dying = this.want < 0.5 && this.strength > 0.04 ? 1 : 0;
@@ -321,20 +322,21 @@ export class Tornado {
     const V = U.uTV.value;
     V.set(s.tip, this.peak, damp(V.z, dying ? -1 : 1 + 0.4 * calm * Math.cos(t * 0.26 - 0.5), 1.2, dt), 0);
     this.swirl(dt, rc0, s.sub * this.strength);
-    const F = this.form, wc = wall * (1 + 0.07 * Math.sin(t * 0.19)) * (1 - 0.4 * F.smooth);
-    U.uCell.value.set(wc, h + 165 + F.base + 16 * Math.sin(t * 0.11 + 2), (780 + wall) * F.wide, (620 + 130 * Math.sin(t * 0.15)) * (1 - 0.45 * F.smooth));
-    U.uForm.value.set(F.smooth, F.cut * calm * (0.86 + 0.14 * Math.sin(t * 0.13 + 1)), F.twist, F.deck);
-    U.uTower.value.set(Math.max(F.r, wc + 45) * (1 + 0.03 * Math.sin(t * 0.17)), F.flare, F.plate, F.lip);
+    const F = this.form, wc = wall * (1 - 0.4 * F.smooth);
+    U.uCell.value.set(wc, h + 165 + F.base, (780 + wall) * F.wide, (640 + 90 * Math.sin(t * 0.021)) * (1 - 0.45 * F.smooth));
+    U.uForm.value.set(F.smooth, F.cut * calm * 0.93, F.twist, F.deck);
+    U.uTower.value.set(Math.max(F.r, wc + 45), F.flare, F.plate, F.lip);
     U.uBands.value.set(F.arm, F.hook, F.hail, F.flank);
     U.uCurve.value = F.curve;
-    const lean = Math.max(60, (wall + 620 - d) * (0.6 + 0.24 * F.smooth)) * clamp((d - 15) / 90, 0, 1) * (1 - eye);
-    const tx = ax * lean + clamp(-vx * 1.5, -50, 50) + Math.sin(this.t * 0.31) * 46 + Math.sin(this.t * 0.77) * 14;
-    const tz = az * lean + clamp(-vz * 1.5, -50, 50) + Math.cos(this.t * 0.27) * 46 + Math.cos(this.t * 0.69) * 14;
+    const lean = Math.min(150 + 1.1 * s.r1, Math.max(60, (wall + 620 - d) * (0.6 + 0.24 * F.smooth))) // a thin funnel pulled out further than this looks like a bent pipe
+       * clamp((d - 15) / 90, 0, 1) * (1 - eye);
+    const tx = ax * lean + clamp(-vx * 1.5, -50, 50) + Math.sin(this.t * 0.17) * 46;
+    const tz = az * lean + clamp(-vz * 1.5, -50, 50) + Math.cos(this.t * 0.14) * 46;
     U.uTTop.value.x = dt ? damp(U.uTTop.value.x, tx, 0.7, dt) : tx;
     U.uTTop.value.y = dt ? damp(U.uTTop.value.y, tz, 0.7, dt) : tz;
     // Rain falls to the right of the storm as the truck sees it, leaving a bright slot behind the funnel.
     U.uRainDir.value.set(ax * 0.2 - az * 0.98, az * 0.2 + ax * 0.98).normalize();
-    U.uTShape.value.set(s.rope * (1 + 0.25 * Math.sin(t * 0.43)), t * 0.8, s.debris * (0.6 + 0.4 * this.strength) * (1 + 0.14 * Math.sin(t * 0.83)), s.dh * (1 + 0.22 * Math.sin(t * 0.57 + 1)));
+    U.uTShape.value.set(s.rope * (1 + 0.2 * Math.sin(t * 0.13)), t * 0.45, s.debris * (0.6 + 0.4 * this.strength) * (1 + 0.08 * Math.sin(t * 0.31)), s.dh * (1 + 0.12 * Math.sin(t * 0.23 + 1)));
     U.uTRot.value.x += dt * s.spin;
     U.uTRot.value.y = s.power;
     U.uTRot.value.z = s.ground * this.strength * (1 - lift * calm);

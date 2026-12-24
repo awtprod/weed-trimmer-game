@@ -24,31 +24,47 @@ void main(){
   outColor = vec4(0.5 + a * 0.62, 0.5 + (r - 0.44) * 0.9, 0.5 + (b - 0.47) * 1.25, 1.0);
 }`;
 
+/** Rounded lumps of cloud with some softness, and which way each spot of them slopes, read off the first volume. */
+const SLOPE = /* glsl */ `
+precision highp float; precision highp sampler3D; in vec2 vUv; out vec4 outColor; uniform float uZ; uniform sampler3D uSrc;
+float v(vec3 p){ vec4 a = textureLod(uSrc, p, 0.0); return a.b * 0.72 + a.r * 0.28; }
+void main(){
+  vec3 p = vec3(vUv, uZ); const float e = 1.0 / 128.0;
+  vec3 g = vec3(v(p + vec3(e, 0, 0)) - v(p - vec3(e, 0, 0)), v(p + vec3(0, e, 0)) - v(p - vec3(0, e, 0)), v(p + vec3(0, 0, e)) - v(p - vec3(0, 0, e))) / (2.0 * e);
+  outColor = vec4(v(p), 0.5 + g / 20.0);
+}`;
+
 /**
  * The tornado's own noise, made on the graphics card at start-up: twice as fine as the shared one, smooth between steps, and with
  * smaller copies for distance so far-off detail blurs instead of crawling. R soft billows, G fine ridges, B rounded lumps.
  */
 export function buildStormNoise(r: THREE.WebGLRenderer) {
   const N = 128;
-  const rt = new THREE.WebGL3DRenderTarget(N, N, N, { type: THREE.UnsignedByteType, format: THREE.RGBAFormat, depthBuffer: false, minFilter: THREE.LinearMipmapNearestFilter, magFilter: THREE.LinearFilter, generateMipmaps: false });
-  const t = rt.texture;
-  t.wrapS = t.wrapT = t.wrapR = THREE.RepeatWrapping;
-  const mat = new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, uniforms: { uZ: { value: 0 } }, vertexShader: 'in vec3 position; out vec2 vUv; void main(){ vUv = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); }', fragmentShader: FRAG, depthTest: false, depthWrite: false });
+  const vol = () => {
+    const rt = new THREE.WebGL3DRenderTarget(N, N, N, { type: THREE.UnsignedByteType, format: THREE.RGBAFormat, depthBuffer: false, minFilter: THREE.LinearMipmapNearestFilter, magFilter: THREE.LinearFilter, generateMipmaps: false });
+    rt.texture.wrapS = rt.texture.wrapT = rt.texture.wrapR = THREE.RepeatWrapping;
+    return rt;
+  };
   const geo = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.frustumCulled = false;
-  const scene = new THREE.Scene().add(mesh);
   const cam = new THREE.Camera();
-  for (let z = 0; z < N; z++) {
-    // The smaller copies are made once, after the last slice.
-    if (z === N - 1) t.generateMipmaps = true;
-    mat.uniforms.uZ.value = (z + 0.5) / N;
-    r.setRenderTarget(rt, z);
-    r.render(scene, cam);
-  }
-  r.setRenderTarget(null);
-  t.generateMipmaps = false;
+  const fill = (rt: THREE.WebGL3DRenderTarget, fragmentShader: string, src: THREE.Texture | null) => {
+    const mat = new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, uniforms: { uZ: { value: 0 }, uSrc: { value: src } }, vertexShader: 'in vec3 position; out vec2 vUv; void main(){ vUv = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); }', fragmentShader, depthTest: false, depthWrite: false });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.frustumCulled = false;
+    const scene = new THREE.Scene().add(mesh);
+    for (let z = 0; z < N; z++) {
+      // The smaller copies are made once, after the last slice.
+      if (z === N - 1) rt.texture.generateMipmaps = true;
+      mat.uniforms.uZ.value = (z + 0.5) / N;
+      r.setRenderTarget(rt, z);
+      r.render(scene, cam);
+    }
+    r.setRenderTarget(null);
+    rt.texture.generateMipmaps = false;
+    mat.dispose();
+    return rt.texture;
+  };
+  U.uStormN.value = fill(vol(), FRAG, null);
+  U.uBillow.value = fill(vol(), SLOPE, U.uStormN.value);
   geo.dispose();
-  mat.dispose();
-  U.uStormN.value = t;
 }

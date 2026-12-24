@@ -7,6 +7,8 @@ export const U = {
   uNoise3: { value: null as THREE.Data3DTexture | null },
   /** The tornado's finer noise, see noise.ts. */
   uStormN: { value: null as THREE.Texture | null },
+  /** Lumps of cloud and their slope, see noise.ts. */
+  uBillow: { value: null as THREE.Texture | null },
   /** Ground contact point. */
   uTPos: { value: new THREE.Vector3(0, 0, -900) },
   /** Horizontal offset of the funnel top from its base. */
@@ -67,6 +69,11 @@ export const U = {
   uVeg: { value: new THREE.Vector4(1, 0.015, 0, 1) },
 };
 
+/** How far a funnel has leaned toward its top at a share t of its height: upright at the ground and again where it enters the cloud. leanAt and snakeAt match leanOf and snakeOf below. */
+export const leanAt = (t: number) => t * (0.5 + t * (1.5 - t));
+/** How far it snakes sideways there: most in its lower half, easing out well before the cloud so it never enters on an elbow. */
+export const snakeAt = (t: number) => 4.3 * t * (1 - t) ** 1.5;
+
 /** The funnel's centreline and radius, and the wind around it. */
 export const GLSL_STORM = /* glsl */ `
 uniform float uTime;
@@ -80,18 +87,18 @@ uniform vec4 uSub[6];
 uniform float uEye;
 uniform vec2 uWind; uniform vec2 uGust;
 uniform vec2 uTMove;
+float leanOf(float t){ return t * (0.5 + t * (1.5 - t)); }
+float snakeOf(float t){ return 4.3 * t * pow(1.0 - t, 1.5); }
 vec2 funnelCenter(float h){
   float t = clamp(h / uTR.z, 0.0, 1.0);
-  float k = pow(t, 1.1);
-  float w = sin(t * 3.14159) * uTShape.x;
+  float k = leanOf(t);
+  float w = snakeOf(t) * uTShape.x;
   float q = -9.0 * t - uTShape.y * 2.3;
   return uTPos.xz + uTTop * k + w * (vec2(sin(t * 3.3 + uTShape.y), cos(t * 2.8 + uTShape.y * 0.83)) + 0.17 * vec2(cos(q), sin(q)));
 }
 float funnelRadius(float h){
   float t = clamp(h / uTR.z, 0.0, 1.0);
-  // Bulges climb the funnel.
-  float b = 1.0 + 0.085 * sin(h * 0.031 - uTime * 2.6) + 0.055 * sin(h * 0.067 - uTime * 4.1 + 1.3);
-  return mix(uTR.x * uTV.x, uTR.y, pow(t, uTRot.y)) * b + uTR.y * 0.9 * pow(t, 9.0);
+  return mix(uTR.x * uTV.x, uTR.y, pow(t, uTRot.y));
 }
 // Horizontal wind in m/s at a ground position: ambient plus the vortex, counter-clockwise from above.
 vec2 stormWind(vec2 p){

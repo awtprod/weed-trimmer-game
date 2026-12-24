@@ -84,6 +84,7 @@ These drive the real game in Chrome with a GPU. Start the dev server first.
     node tools/loft.mjs                         # the tornado taking the truck and the radar trailer, in pictures
     node tools/tow.mjs full,some,off            # radar trailer: straight line, speed, folding, and whether clumsy drivers get it there
     node tools/spin.mjs                         # which way the tornado and the cloud above it turn; they must match
+    node tools/pulse.mjs backup:cone:420 24 now # does the storm breathe? films it and measures how steady it holds
     node tools/talk.mjs 4 backup                # how soon anything Weed says repeats, over several runs
     node tools/listen.mjs backup 20 out.webm    # records the sound
 

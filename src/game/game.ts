@@ -408,6 +408,8 @@ export class Game {
     this.wx.rainAmount = m.rain;
     this.wx.hailAmount = m.hail;
     this.wx.boltEvery = m.bolts;
+    // At night the flicker inside the cloud is what you see the storm by.
+    this.tornado.flicker = m.mood === 'night' ? 2.6 : 9;
     this.hero.pad.visible = m.kind === 'cows';
     this.hero.load(m.kind === 'probes' ? this.probeStock : 0);
     if (m.kind === 'trailer') {
@@ -1201,7 +1203,8 @@ export class Game {
         this.strainV *= Math.exp(-1.7 * dt);
         this.strain = clamp(this.strain + this.strainV * dt, -1, 1);
         h.balance = this.strain;
-        h.big = `${Math.ceil(13 - this.insideT)} seconds`;
+        const left = Math.ceil(13 - this.insideT);
+        h.big = left === 1 ? '1 second' : `${left} seconds`;
         h.hint = '';
         this.shake(dt * 0.9);
         if (Math.abs(this.strain) > 0.93) {

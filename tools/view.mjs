@@ -12,7 +12,7 @@ let n = 0;
 p.on('pageerror', (e) => console.log('[pageerror]', e.stack?.slice(0, 600)));
 p.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !m.text().includes('ReadPixels') && n++ < 6) console.log(`[${m.type()}]`, (m.text().match(/ERROR:.*/g)?.slice(0, 6).join(' | ') ?? m.text()).slice(0, 1200)); });
 await p.addInitScript((q) => localStorage.setItem('back-up-save', JSON.stringify({ v: 1, seenHelp: true, quality: q })), process.env.Q || 'high');
-await p.goto('http://127.0.0.1:5199/?manual'); await p.waitForFunction(() => window.bu, null, { timeout: 60000 });
+await p.goto((process.env.URL || 'http://127.0.0.1:5199/') + '?manual'); await p.waitForFunction(() => window.bu, null, { timeout: 60000 });
 const files = [];
 for (const [i, v] of views.entries()) {
   const [[mission, form = 'classic', mood = '', place = ''], shape, gap, yaw, pitch, fov, up = 2.2, side = 0, at = ''] = v.split(':').map((q, i) => (i ? q : q.split('@')));
@@ -31,9 +31,9 @@ for (const [i, v] of views.entries()) {
     g.cine = false; if (g.phase === 'play') g.phase = 'paused';
     const px = new Uint8Array(4), rd = () => bu.r.getContext().readPixels(0, 0, 1, 1, 6408, 5121, px);
     for (let k = 0; k < 16; k++) { bu.U.uTime.value += 1 / 60; cam(); bu.draw(1 / 60); } rd();
-    const t = performance.now(); for (let k = 0; k < 6; k++) { cam(); bu.draw(1 / 60); } rd(); return [(performance.now() - t) / 6, made, bu.world.partCount, bu.world.structures.length];
+    const t = performance.now(); for (let k = 0; k < 6; k++) { cam(); bu.draw(1 / 60); } rd(); const t6 = (performance.now() - t) / 6, v = bu.view, best = []; for (let q = 0; q < 6; q++) { const a = performance.now(); for (let k = 0; k < 6; k++) v.pAtmos.draw(bu.r, v.atmos); bu.r.setRenderTarget(null); rd(); best.push((performance.now() - a) / 6); } return [t6, made, bu.world.partCount, bu.world.structures.length, Math.min(...best)];
   }, { mission, form, mood, place, shape, gap: +gap, yaw: +yaw, pitch: +pitch, fov: +fov, up: +up, side: +side, at });
-  files.push(`tools/shots/${name}-${i}.png`); await p.screenshot({ path: files.at(-1) }); console.log(v, ms[0].toFixed(1), 'ms', ms[1] ? `built in ${ms[1].toFixed(0)} ms` : '', ms[2], 'parts', ms[3], 'things');
+  files.push(`tools/shots/${name}-${i}.png`); await p.screenshot({ path: files.at(-1) }); console.log(v, ms[0].toFixed(1), 'ms, storm', ms[4].toFixed(1), 'ms', ms[1] ? `built in ${ms[1].toFixed(0)} ms` : '', ms[2], 'parts', ms[3], 'things');
 }
 await b.close();
 const c = files.length < 2 ? 1 : 2, W = Math.min(960, width);

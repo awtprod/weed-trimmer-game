@@ -127,18 +127,24 @@ void main(){
 
 /** Blends this frame's noisy sky with where the same patch of sky was last frame. */
 const HIST = /* glsl */ `
-precision highp float; in vec2 vUv; out vec4 outColor; uniform sampler2D uNew; uniform sampler2D uOld; uniform sampler2D uDepth; uniform mat4 uInvViewProj; uniform mat4 uPrev; uniform vec3 uCam; uniform vec2 uPx; uniform float uKeep;
+precision highp float; in vec2 vUv; out vec4 outColor; uniform sampler2D uNew; uniform sampler2D uOld; uniform sampler2D uDepth; uniform mat4 uInvViewProj; uniform mat4 uPrev; uniform vec3 uCam; uniform vec2 uPx; uniform vec2 uShift; uniform float uKeep;
 ${GLSL_SANE}
 void main(){
-  vec4 n = texture(uNew, vUv); n.rgb = sane(n.rgb, 32.0); if (texture(uDepth, vUv).r < 1.0){ outColor = vec4(n.rgb, max(n.a, 0.004)); return; }
-  vec4 p = uInvViewProj * vec4(vUv * 2.0 - 1.0, 1.0, 1.0); vec4 q = uPrev * vec4(uCam + normalize(p.xyz / p.w - uCam) * 6000.0, 1.0);
-  vec3 m1 = vec3(0.0), m2 = vec3(0.0); float w = 0.0;
-  for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++){ vec2 u = vUv + vec2(x, y) * uPx; float k = step(1.0, texture(uDepth, u).r); vec3 c = texture(uNew, u).rgb; m1 += c * k; m2 += c * c * k; w += k; }
+  // The new picture is coarser than this one and looks at a different spot in each of its pixels every frame, so over a few frames all the detail arrives.
+  bool sky = texture(uDepth, vUv).r >= 1.0; vec2 g = (vUv - uShift) / uPx - 0.5, b = floor(g + 0.5), f = g - b;
+  vec3 m1 = vec3(0.0), m2 = vec3(0.0), n = vec3(0.0); float w = 0.0, wn = 0.0, a = 0.0;
+  for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++){
+    vec2 o = vec2(x, y), u = (b + o + 0.5) * uPx; bool s = texture(uDepth, u + uShift).r >= 1.0; if (s != sky) continue;
+    vec4 c = texture(uNew, u); c.rgb = sane(c.rgb, 32.0); vec2 e = o - f; float k = exp(-dot(e, e) * 2.2); m1 += c.rgb; m2 += c.rgb * c.rgb; w += 1.0; n += c.rgb * k; a += c.a * k; wn += k;
+  }
+  if (w < 0.5){ vec4 c = texture(uNew, vUv); m1 = n = sane(c.rgb, 32.0); m2 = m1 * m1; a = sky ? 0.0 : c.a; w = wn = 1.0; }
+  n /= wn; a /= wn; if (!sky){ outColor = vec4(n, max(a, 0.004)); return; }
   m1 /= w; vec3 sd = sqrt(max(m2 / w - m1 * m1, 0.0)) * 1.6 + 0.004;
-  vec2 u = q.xy / q.w * 0.5 + 0.5; vec3 c = m1;
-  if (q.w > 0.0 && u.x > 0.0 && u.y > 0.0 && u.x < 1.0 && u.y < 1.0){ vec4 o = texture(uOld, u); if (o.a < 0.002) c = mix(n.rgb, clamp(o.rgb, m1 - sd, m1 + sd), uKeep * (1.0 - 0.42 * n.a)); }
+  vec4 p = uInvViewProj * vec4(vUv * 2.0 - 1.0, 1.0, 1.0); vec4 q = uPrev * vec4(uCam + normalize(p.xyz / p.w - uCam) * 6000.0, 1.0);
+  vec2 u = q.xy / q.w * 0.5 + 0.5; vec3 c = n;
+  if (q.w > 0.0 && u.x > 0.0 && u.y > 0.0 && u.x < 1.0 && u.y < 1.0){ vec4 o = texture(uOld, u); if (o.a < 0.002){ float near = exp(-dot(f, f) * 2.0); c = mix(n, clamp(o.rgb, m1 - sd, m1 + sd), 1.0 - (1.0 - uKeep * (1.0 - 0.36 * a)) * (0.55 + 0.45 * near)); } }
   // Below zero marks open sky; how far below, how much of it is funnel.
-  outColor = vec4(sane(c, 32.0), -0.001 * n.a);
+  outColor = vec4(sane(c, 32.0), -0.001 * a);
 }`;
 
 const DOWN = /* glsl */ `
@@ -310,6 +316,9 @@ const haze = () => ({
 /** Depth is shared with the soft-particle materials drawn after the atmosphere. */
 export const FX = { uDepthTex: { value: null as THREE.Texture | null }, uRes: { value: new THREE.Vector2(1, 1) } };
 
+/** The storm is drawn at this share of its size each frame, each way, and filled in over several. */
+const COARSE = 0.62;
+
 /** One camera's full chain: opaque scene, volumetric sky and funnel at reduced size, fog, effects, bloom. */
 export class View {
   private scene!: THREE.WebGLRenderTarget;
@@ -322,7 +331,7 @@ export class View {
   private pAtmos: Pass;
   private pComp: Pass;
   private pAo: Pass;
-  private pHist = new Pass(HIST, { uNew: { value: null }, uOld: { value: null }, uDepth: { value: null }, uInvViewProj: { value: this.inv }, uPrev: { value: new THREE.Matrix4() }, uCam: { value: this.pos }, uPx: { value: new THREE.Vector2() }, uKeep: { value: 0.88 } });
+  private pHist = new Pass(HIST, { uNew: { value: null }, uOld: { value: null }, uDepth: { value: null }, uInvViewProj: { value: this.inv }, uPrev: { value: new THREE.Matrix4() }, uCam: { value: this.pos }, uPx: { value: new THREE.Vector2() }, uShift: { value: new THREE.Vector2() }, uKeep: { value: 0.88 } });
   private hist: THREE.WebGLRenderTarget[] = [];
   private aoT?: THREE.WebGLRenderTarget;
   private vp = new THREE.Matrix4();
@@ -336,8 +345,8 @@ export class View {
 
   constructor(private r: THREE.WebGLRenderer, public opts: ViewOpts) {
     this.pAtmos = new Pass(ATMOS_FRAG, {
-      ...haze(), uTime: U.uTime, uNoise3: U.uNoise3, uStormN: U.uStormN, uTPos: U.uTPos, uTTop: U.uTTop, uTR: U.uTR, uTShape: U.uTShape, uTRot: U.uTRot, uTV: U.uTV, uSub: U.uSub, uEye: U.uEye, uWind: U.uWind, uTMove: U.uTMove, uDust: U.uDust, uCell: U.uCell, uForm: U.uForm, uTower: U.uTower, uBands: U.uBands, uCurve: U.uCurve, uGlow: U.uGlow, uTwin: U.uTwin,
-      uDepth: { value: null }, uInvViewProj: { value: this.inv }, uCam: { value: this.pos }, uFrame: { value: 0 }, uSkySteps: { value: 16 }, uFunnelSteps: { value: 40 },
+      ...haze(), uTime: U.uTime, uNoise3: U.uNoise3, uStormN: U.uStormN, uBillow: U.uBillow, uTPos: U.uTPos, uTTop: U.uTTop, uTR: U.uTR, uTShape: U.uTShape, uTRot: U.uTRot, uTV: U.uTV, uSub: U.uSub, uEye: U.uEye, uWind: U.uWind, uTMove: U.uTMove, uDust: U.uDust, uCell: U.uCell, uForm: U.uForm, uTower: U.uTower, uBands: U.uBands, uCurve: U.uCurve, uGlow: U.uGlow, uTwin: U.uTwin,
+      uDepth: { value: null }, uInvViewProj: { value: this.inv }, uCam: { value: this.pos }, uFrame: { value: 0 }, uSkySteps: { value: 16 }, uFunnelSteps: { value: 40 }, uShift: { value: new THREE.Vector2() },
     });
     this.pComp = new Pass(COMP, {
       ...haze(), uScene: { value: null }, uDepth: { value: null }, uAtmos: { value: null }, uAtmosSize: { value: new THREE.Vector2() },
@@ -368,7 +377,10 @@ export class View {
     this.scene = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: this.opts.samples, depthTexture });
     const lin = { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter } as const;
     this.atmos = new THREE.WebGLRenderTarget(Math.ceil(w * this.opts.atmosScale), Math.ceil(h * this.opts.atmosScale), lin);
-    this.hist = [0, 1].map(() => this.atmos!.clone());
+    const full = { w: this.atmos.width, h: this.atmos.height };
+    this.atmos.setSize(Math.ceil(full.w * COARSE), Math.ceil(full.h * COARSE));
+    this.atmos.texture.minFilter = this.atmos.texture.magFilter = THREE.NearestFilter;
+    this.hist = [0, 1].map(() => new THREE.WebGLRenderTarget(full.w, full.h, lin));
     this.comp = new THREE.WebGLRenderTarget(w, h, lin);
     if (this.opts.ao) {
       this.aoT = new THREE.WebGLRenderTarget(Math.ceil(w / 2), Math.ceil(h / 2), { type: THREE.HalfFloatType, format: THREE.RGFormat, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
@@ -413,6 +425,9 @@ export class View {
     a.uFrame.value = this.frame++;
     a.uSkySteps.value = this.opts.skySteps;
     a.uFunnelSteps.value = this.opts.funnelSteps;
+    // Eight spots spread evenly over a pixel, in turn.
+    const J = this.frame % 8 + 1, van = (n: number, b: number) => { let f = 1, v = 0; for (; n; n = Math.floor(n / b)) v += (f /= b) * (n % b); return v - 0.5; };
+    (a.uShift.value as THREE.Vector2).set(van(J, 2) / atmos.width, van(J, 3) / atmos.height);
     this.pAtmos.draw(r, atmos);
     const hs = this.pHist.u;
     hs.uNew.value = atmos.texture;
@@ -420,6 +435,7 @@ export class View {
     hs.uDepth.value = this.scene.depthTexture;
     hs.uPrev.value.copy(this.vp);
     hs.uPx.value.set(1 / atmos.width, 1 / atmos.height);
+    (hs.uShift.value as THREE.Vector2).copy(a.uShift.value as THREE.Vector2);
     this.pHist.draw(r, this.hist[0]);
     this.hist.reverse();
     const c = this.pComp.u;
@@ -443,7 +459,7 @@ export class View {
     c.uScene.value = this.scene.texture;
     c.uDepth.value = this.scene.depthTexture;
     c.uAtmos.value = this.hist[1].texture;
-    c.uAtmosSize.value.set(atmos.width, atmos.height);
+    c.uAtmosSize.value.set(this.hist[0].width, this.hist[0].height);
     c.uFar.value = cam.far;
     c.uNear.value = cam.near;
     this.pComp.draw(r, this.comp);

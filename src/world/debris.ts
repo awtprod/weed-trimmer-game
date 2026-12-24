@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { clamp } from '../core/math';
-import { U } from '../storm/shared';
+import { U, leanAt } from '../storm/shared';
 import { Land } from './land';
 import { BROKEN, Broken } from './broken';
 import { GEO, Part, Prim } from './parts';
@@ -26,7 +26,7 @@ export function windAt(x: number, y: number, z: number, out: THREE.Vector3) {
   out.set(U.uWind.value.x + U.uGust.value.x, 0, U.uWind.value.y + U.uGust.value.y);
   if (R.w < 0.02) return out;
   const h = Math.max(0, y - p.y);
-  const k = Math.pow(clamp(h / R.z, 0, 1), 1.1);
+  const k = leanAt(clamp(h / R.z, 0, 1));
   const dx = x - p.x - U.uTTop.value.x * k;
   const dz = z - p.z - U.uTTop.value.y * k;
   const r = Math.hypot(dx, dz) + 0.01;

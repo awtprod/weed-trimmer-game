@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { clamp, damp, Rng, sat } from '../core/math';
-import { U } from '../storm/shared';
+import { U, leanAt } from '../storm/shared';
 import { luck, stance } from '../storm/survey';
 import { Act, Extras } from '../chars/extras';
 import { FOLK, part } from '../core/assets';
@@ -247,7 +247,7 @@ export class Traffic {
     q.h += up * dt;
     q.r = damp(q.r, 0.86 * (rc + 0.22 * q.h), 0.8, dt);
     q.a -= (round / Math.max(6, q.r)) * dt;
-    const k = Math.pow(clamp(q.h / R.z, 0, 1), 1.1), ca = Math.cos(q.a), sa = Math.sin(q.a);
+    const k = leanAt(clamp(q.h / R.z, 0, 1)), ca = Math.cos(q.a), sa = Math.sin(q.a);
     c.p.set(tp.x + top.x * k + ca * q.r, 0, tp.z + top.y * k + sa * q.r);
     c.p.y = Math.max(tp.y, this.world.land.ground(c.p.x, c.p.z)) + q.h;
     c.v.set(sa * round + U.uTMove.value.x, up, -ca * round + U.uTMove.value.y);
