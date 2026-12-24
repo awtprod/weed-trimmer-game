@@ -135,6 +135,12 @@ gdx = dFdx(p); gdy = dFdy(p); bool det = dist < 140.0; bool dual = dist < 65.0;
 float k1 = dual ? texture(uNoise3, vec3(p * 0.047, 0.22)).r : 0.5;
 vec3 pc = vec3(1.0), t3; vec4 pn = vec4(0.0, 0.0, 0.6, 0.5), t4;
 if (det) { lay(p, LA, 2.7, k1, dual, pc, pn); float m0 = fine * 0.55 + n * 0.45; if (m0 > 0.36) { lay(p + 7.3, LB, 2.3, k1, dual, t3, t4); float mb = smoothstep(0.42, 0.6, m0 + (t4.w - pn.w) * 0.22); pc = mix(pc, t3, mb); pn = mix(pn, t4, mb); } float df = smoothstep(95.0, 140.0, dist); pc = mix(pc, vec3(1.0), df); }
+// No two fields are quite the same colour, even with the same thing growing in them.
+if (ty != 5) col *= mix(vec3(0.76, 0.84, 0.78), vec3(1.2, 1.08, 0.96), mod(ld.a * 255.0, 128.0) / 120.0);
+// Wheels have gone the same way through the wheat every time it was sprayed.
+if (ty == 1) { float rw = ld.a > 0.5 ? p.x : p.y, fw = max(length(gdx), length(gdy)) + 0.05, t = abs(abs(mod(rw, 21.0) - 10.5) - 1.0); col = mix(col, uPal[13] * 0.8, (1.0 - smoothstep(0.32 - fw, 0.32 + fw, t)) * min(1.0, 0.5 / fw) * 0.8); }
+// Cattle walk in single file.
+if (ty == 0 && dist > 30.0) { float tr = abs(texture(uNoise3, vec3(p * 0.0057, 0.37)).r - 0.5); col = mix(col, mix(uPal[13], uPal[14], fine) * 0.85, smoothstep(0.0075, 0.003, tr) * smoothstep(30.0, 80.0, dist) * smoothstep(700.0, 300.0, dist) * 0.75 * smoothstep(0.4, 0.55, n)); }
 col *= mix(vec3(1.0), pc, 0.9);
 float lawn = ty == 5 ? smoothstep(0.05, 0.1, ld.g) * (1.0 - smoothstep(0.2, 0.3, ld.g)) * smoothstep(2.0, 4.0, vRoad) : 0.0;
 // Between standing plants the ground is in their shade. Further off, ground and grass are one colour.
@@ -157,7 +163,7 @@ if (uVeg.z > 0.01){
 }
 vec3 gc = vec3(1.0); vec4 gn = vec4(0.0, 0.0, 0.6, 0.5); if (det && vRoad < 5.0) lay(p, ${Tex.Gravel}.0, 2.1, k1, dual, gc, gn);
 float sh = 1.0 - smoothstep(0.2, 2.6, vRoad + (fine - 0.5) * 2.4 + (0.5 - gn.w) * 1.1);
-col = mix(col, vec3(0.25, 0.215, 0.175) * gc, sh); pn = mix(pn, gn, sh);
+col = mix(col, vec3(0.27, 0.232, 0.19) * gc * (0.55 + 0.5 * gc), sh); pn = mix(pn, gn, sh);
 // Ground scoured by the vortex.
 float scour = (1.0 - smoothstep(0.5, 1.25, length(p - uTPos.xz) / (uTR.x * 1.5 + 14.0) + (n - 0.5))) * uTR.w;
 col = mix(col, dirtC * 0.7, scour * 0.85); pn = mix(pn, dn, scour);
@@ -166,7 +172,10 @@ col = mix(vec3(dot(col, vec3(0.3, 0.6, 0.1))), col, ty == 5 ? 0.7 : 0.84);
 float tuft = texture(uNoise3, vec3(p * 0.024, 0.52)).r, clump = texture(uNoise3, vec3(p * 0.09, 0.13)).r;
 col *= 0.62 + 0.42 * smoothstep(0.3, 0.68, tuft) + 0.36 * smoothstep(0.3, 0.7, clump) * (1.0 - 0.6 * sh);
 col = mix(col, col * vec3(1.22, 1.06, 0.78), smoothstep(0.45, 0.7, texture(uNoise3, vec3(p * 0.0031, 0.9)).r) * 0.7);
-float puddle = uWet * low * smoothstep(0.75, 0.55, fine + (pn.w - 0.45) * 0.35); gPud = puddle; gN = vec3(pn.x, 0.0, pn.y);
+// Rain stands in the ditch, and it is damp there on any day.
+float dit = vRoad > 5.0 && vRoad < 12.0 && max(abs(p.x), abs(p.y)) > 290.0 ? smoothstep(5.0, 7.2, vRoad) * smoothstep(12.0, 8.6, vRoad) * smoothstep(0.44, 0.56, texture(uNoise3, vec3(p * 0.0071, 0.28)).r) : 0.0;
+col *= 1.0 - 0.35 * dit;
+float puddle = uWet * low * smoothstep(0.75, 0.55, fine + (pn.w - 0.45) * 0.35); puddle = max(puddle, dit * smoothstep(0.62, 0.44, fine * 0.7 + clump * 0.3 - 0.12 * uWet) * clamp(uWet * 1.25 - 0.1, 0.0, 1.0)); gPud = puddle; gN = vec3(pn.x, 0.0, pn.y);
 col *= 1.0 - 0.38 * uWet;
 float ice = hailOn(p, max(length(gdx), length(gdy)), 0.45 + 1.1 * smoothstep(0.35, 0.65, fine * 0.5 + clump * 0.5)); col = mix(col, vec3(0.60, 0.64, 0.66) * min(ice * 1.6, 1.0), clamp(ice * 1.4, 0.0, 0.95)); puddle *= 1.0 - ice; gPud = puddle;
 gRough = mix(0.98 - 0.25 * uWet * pn.z, 0.08, puddle * 0.85);
@@ -394,6 +403,11 @@ export function buildRiver(land: Land) {
     pos.push(r.x - tz * w, y, r.z + tx * w, r.x + tz * w, y, r.z - tx * w);
     if (i) idx.push(i * 2 - 2, i * 2 - 1, i * 2, i * 2 - 1, i * 2 + 1, i * 2);
   });
+  for (const p of land.ponds) {
+    const c = pos.length / 3, n = 28;
+    pos.push(p.x, p.y, p.z);
+    for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2; pos.push(p.x + Math.cos(a) * p.r * 1.12, p.y, p.z + Math.sin(a) * p.r * 1.12); idx.push(c, c + 1 + ((i + 1) % n), c + 1 + i); }
+  }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setIndex(idx);
@@ -405,7 +419,7 @@ export function buildRiver(land: Land) {
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vW;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvW = position;');
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', '#include <common>\nprecision highp sampler3D; uniform sampler3D uNoise3; uniform float uTime; varying vec3 vW;')
-      .replace('#include <normal_fragment_maps>', `{ vec2 q = vW.xz; vec3 wn = vec3(texture(uNoise3, vec3(q * 0.09, uTime * 0.06)).r + 0.5 * texture(uNoise3, vec3(q * 0.33, uTime * 0.13)).r - 0.78, 0.0, texture(uNoise3, vec3(q * 0.09 + 0.5, uTime * 0.05)).r + 0.5 * texture(uNoise3, vec3(q * 0.33 + 0.5, uTime * 0.12)).r - 0.78) * 0.5; normal = normalize((viewMatrix * vec4(normalize(vec3(0.0, 1.0, 0.0) + wn), 0.0)).xyz); }`);
+      .replace('#include <normal_fragment_maps>', `{ vec2 q = vW.xz; vec3 wn = vec3(texture(uNoise3, vec3(q * 0.09, uTime * 0.06)).r + 0.5 * texture(uNoise3, vec3(q * 0.33, uTime * 0.13)).r - 0.78, 0.0, texture(uNoise3, vec3(q * 0.09 + 0.5, uTime * 0.05)).r + 0.5 * texture(uNoise3, vec3(q * 0.33 + 0.5, uTime * 0.12)).r - 0.78) * 0.5 / (1.0 + length(vViewPosition) * 0.035); normal = normalize((viewMatrix * vec4(normalize(vec3(0.0, 1.0, 0.0) + wn), 0.0)).xyz); }`);
   };
   const mesh = new THREE.Mesh(g, m);
   mesh.receiveShadow = true;

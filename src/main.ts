@@ -20,7 +20,8 @@ import { Photo } from './ui/photo';
 import { loadSurfaces, SURFACE_FILES } from './world/textures';
 import { loadTrees } from './world/flora';
 import { PLACE_IDS, PlaceId, PLACES } from './world/places';
-import { WIRE_VIEW, World } from './world/world';
+import { WIRE_VIEW } from './world/parts';
+import { World } from './world/world';
 
 interface Tier { tex: number; trees: number; grass: number; shadow: number; fx: number; dist: number; ratio: number; pipEvery: number; main: ViewOpts; pip: ViewOpts }
 const TIERS: Record<Quality, Tier> = {

@@ -138,7 +138,7 @@ export class Debris {
 
   spawn(p: Part, vel: THREE.Vector3, spin = 4, as?: Broken) {
     const size = [p.size.x, p.size.y, p.size.z], by = [0, 1, 2].sort((a, b) => size[b] - size[a]);
-    let form: Form = p.prim === 'cyl' ? 'pole' : (p.prim as Form);
+    let form: Form = p.prim === 'cyl' ? 'pole' : p.prim === 'rock' ? 'chunk' : (p.prim as Form);
     _t.identity();
     if (p.prim === 'box') {
       const [l, m, t] = by.map((i) => size[i]);

@@ -6,11 +6,12 @@ import { Debris, windAt } from './debris';
 import { Forest, Grass, Tree } from './flora';
 import * as Kit from './kit';
 import * as Marks from './marks';
+import * as Country from './country';
 import { paletteOf, Place, PlaceId, PLACES } from './places';
 import { Field, Land } from './land';
 import { BUILDINGS, Panel, panelsOf } from './panels';
-import { Builder, Collider, Part, PartField, partMaterial, Structure } from './parts';
-import { HALF, Road } from './roads';
+import { Builder, Collider, Part, PartField, partMaterial, Structure, WIRE_VIEW } from './parts';
+import { HALF, Road, RoadSample } from './roads';
 import { BILLBOARDS, SHOPS, Sign, Signs } from './signs';
 import { Orbit } from './orbit';
 import { Verge } from './verge';
@@ -20,7 +21,7 @@ import { bakeSurfaces, Surfaces, Tex } from './textures';
 /** A place a car stands: its heading, and how far above the ground if on a slab. */
 export interface Spot { x: number; z: number; h: number; up: number }
 export interface BreakEvent { kind: string; x: number; y: number; z: number; by: 'storm' | 'car' }
-interface Span { a: Structure; b: Structure; start: number; n: number; on: boolean }
+interface Span { a: Structure; b: Structure; big: boolean; /** Straight stays, as pairs of points from the foot of `a`. */ stays?: number[]; start: number; n: number; on: boolean }
 
 const _w = new THREE.Vector3();
 const _d = new THREE.Vector3();
@@ -32,7 +33,6 @@ const _brick = new THREE.Color(), _white = new THREE.Color(1, 1, 1);
 const AXES = ['x', 'y', 'z'] as const;
 
 /** Drawing size in pixels, for lines that must not get thinner than one. */
-export const WIRE_VIEW = { value: new THREE.Vector2(1280, 720) };
 /** The whole of Mulch County: ground, roads, everything built on it, and how it comes apart. */
 export class World {
   readonly scene = new THREE.Scene();
@@ -117,6 +117,7 @@ export class World {
     this.town();
     this.farms();
     this.landmarks();
+    this.country();
     this.roadside();
     this.vegetation();
     this.land.commit();
@@ -415,6 +416,149 @@ export class World {
     }
   }
 
+  /** The rest of the county: homes, gates, lanes, ponds, machinery, old barns, a big power line. */
+  private country() {
+    const r = new Rng(1207), L = this.land, f = this.field, P = this.place, X = P.extra, roads = L.roads.roads.filter((q) => q.kind !== 'street');
+    const Y = (x: number, z: number) => L.terrain(x, z);
+    const flat = (x: number, z: number, d: number, k = 0.16) => [[d, 0], [-d, 0], [0, d], [0, -d]].every(([a, b]) => Math.abs(Y(x + a, z + b) - Y(x, z)) < d * k);
+    const spots = (n: number, a: number, b: number, pad: number, put: (x: number, z: number, face: number, s: RoadSample, side: number) => boolean | void) => {
+      for (let i = 0, made = 0; i < n * 16 && made < n; i++) {
+        const road = r.pick(roads), s = r.pick(road.samples), side = r.chance(0.5) ? 1 : -1, off = road.half + r.range(a, b), x = s.x - s.tz * off * side, z = s.z + s.tx * off * side;
+        if (s.bridge || Math.max(Math.abs(x), Math.abs(z)) < 440 || !this.free(x, z, pad) || !this.clearOfRoad(x, z, a * 0.85) || L.roads.riverAt(x, z, 70).dist < 30 + pad) continue;
+        if (put(x, z, Math.atan2(s.x - x, s.z - z), s, side) !== false) made++;
+      }
+    };
+    /** A drive over the ditch, with a pipe under it, out to `far` metres from the road's edge. */
+    const drive = (s: RoadSample, side: number, far: number) => {
+      const at = (o: number) => ({ x: s.x - s.tz * side * (s.road.half + o), z: s.z + s.tx * side * (s.road.half + o) }), p = at(7.5), low = Y(p.x, p.z), top = (Y(at(3).x, at(3).z) + Y(at(14).x, at(14).z)) / 2;
+      if (s.road.kind === 'highway' && top - low > 0.3) this.reg(Country.culvert(f, r, p.x, low - 0.08, p.z, Math.atan2(s.tz * side, -s.tx * side) + Math.PI / 2, 3.1));
+      if (top > low) L.flatten(p.x, p.z, 2.2, top - 0.08);
+      for (let o = 1; o < far; o += 3) { const q = at(o); L.paint(q.x, q.z, 3.4, Field.Yard, 0.85); }
+      return at;
+    };
+    // Houses with a car outside.
+    spots(X.homes, 34, 62, 26, (x, z, face, s, side) => {
+      if (!flat(x, z, 14)) return false;
+      const y = L.flatten(x, z, 19), at = (a: number, b: number) => [x + a * Math.cos(face) + b * Math.sin(face), z - a * Math.sin(face) + b * Math.cos(face)] as const, k = r.next();
+      L.paint(x, z, 24, Field.Yard, 0.12);
+      drive(s, side, Math.hypot(s.x - x, s.z - z) - s.road.half - 9);
+      this.reg(k < 0.42 ? Kit.ranch(f, r, x, y, z, face) : k < 0.72 ? Kit.farmhouse(f, r, x, y, z, face) : Kit.mobileHome(f, r, x, y, z, face), 13);
+      const c = at(0.5, 13); L.paint(c[0], c[1], 5, Field.Yard, 0.8);
+      this.drives.push({ x: c[0], z: c[1], h: face + r.range(-0.2, 0.2) + (r.chance(0.5) ? Math.PI : 0), up: 0 });
+      const p = at(-12, -6); this.reg(Kit.propane(f, p[0], Y(...p), p[1], face + Math.PI / 2));
+      if (r.chance(0.6)) { const q = at(13, -10); this.reg(Kit.shed(f, r, q[0], Y(...q), q[1], face), 5); }
+      if (r.chance(0.35)) { const q = at(-14, 6); this.reg(Country.trailer(f, r, q[0], Y(...q), q[1], face + r.range(-0.3, 0.3), 'stock'), 4); }
+      for (let i = 0; i < 6; i++) { const q = at(r.range(-19, 19), r.chance(0.7) ? r.range(-20, -12) : r.range(9, 18)); if (Math.abs(q[0] - c[0]) + Math.abs(q[1] - c[1]) > 9) this.forest.plant(q[0], Y(...q) - 0.1, q[1], r.pick(P.trees.kinds.filter((v) => v !== 3)), r.range(...P.trees.size), r.range(0, 6)); }
+      const m = s.road.half + 2.3, mx = s.x - s.tz * side * m + s.tx * 6, mz = s.z + s.tx * side * m + s.tz * 6;
+      this.reg(Kit.mailbox(f, r, mx, Y(mx, mz), mz, Math.atan2(s.tx, s.tz) + (side * Math.PI) / 2));
+      this.addOccupied(x, z, 22);
+      return true;
+    });
+    // Ponds the cattle drink from.
+    spots(X.ponds, 34, 120, 30, (x, z) => {
+      const R = r.range(9, 17);
+      if (!flat(x, z, R, 0.1) || L.field(x, z) !== Field.Pasture) return false;
+      L.pond(x, z, R);
+      this.addOccupied(x, z, R + 3);
+      for (let i = r.int(2, 6); i > 0; i--) { const a = r.range(0, 6.28), d = R + r.range(4, 9), px = x + Math.cos(a) * d, pz = z + Math.sin(a) * d; if (this.clearOfRoad(px, pz, 7)) this.forest.plant(px, Y(px, pz) - 0.1, pz, r.chance(0.5) ? 4 : r.pick(P.trees.kinds), r.range(...P.trees.size), r.range(0, 6)); }
+      return true;
+    });
+    // Machinery, bales and trailers left where the work stopped.
+    spots(X.gear, 15, 85, 9, (x, z, face) => {
+      const t = L.field(x, z);
+      if (t === Field.Yard || t === Field.Corn || !flat(x, z, 6, 0.2)) return false;
+      const y = Y(x, z), h = face + r.range(0, 6), k = r.next();
+      if (t === Field.Plowed) this.reg(Country.tractor(f, r, x, y, z, h, r.chance(0.6) ? 'disc' : 'planter'), 8);
+      else if (t === Field.Cut) this.reg(k < 0.4 ? Country.tractor(f, r, x, y, z, h, 'baler') : k < 0.7 ? Country.trailer(f, r, x, y, z, h, 'hay') : Country.stack(f, r, x, y, z, h), 8);
+      else if (t === Field.Wheat) this.reg(Country.trailer(f, r, x, y, z, h, 'tank'), 6);
+      else this.reg(k < 0.2 ? Country.tractor(f, r, x, y, z, h, 'none') : k < 0.42 ? Country.trailer(f, r, x, y, z, h, 'stock') : k < 0.62 ? Country.stack(f, r, x, y, z, h) : k < 0.84 ? Country.feeder(f, x, y, z, h) : Country.blind(f, x, y, z, h), 8);
+      return true;
+    });
+    spots(X.ruins, 22, 90, 15, (x, z, face) => {
+      if (!flat(x, z, 7)) return false;
+      this.reg(Country.ruin(f, r, x, L.flatten(x, z, 9), z, face + r.range(-0.8, 0.8)), 12);
+      for (let i = 0; i < 4; i++) { const a = r.range(0, 6.28), px = x + Math.cos(a) * 10, pz = z + Math.sin(a) * 10; if (this.clearOfRoad(px, pz, 8)) this.forest.plant(px, Y(px, pz) - 0.1, pz, r.pick([3, 4, 4, ...P.trees.kinds]), r.range(...P.trees.size), r.range(0, 6)); }
+      return true;
+    });
+    const tones = P.pal.rock.map((c) => `#${new THREE.Color(Math.min(1, c[0] * 1.15), Math.min(1, c[1] * 1.15), Math.min(1, c[2] * 1.15)).getHexString()}`);
+    spots(X.rocks, 9, 90, 3, (x, z) => { if (L.field(x, z) === Field.Plowed) return false; this.reg(Country.boulders(f, r, x, Y, z, 0.35 + 1.5 * r.next() ** 2.2, tones), 3); return true; });
+    spots(4, 60, 240, 34, (x, z) => { if (!flat(x, z, 8, 0.2)) return false; const m = this.reg(Country.mast(f, x, L.flatten(x, z, 10), z, r.range(0, 6)), 9), stays: number[] = [];
+      for (const h of [28, 57]) for (let k = 0; k < 3; k++) { const a = k * 2.094, R = 27, gx = Math.sin(a) * R, gz = Math.cos(a) * R; stays.push(0, h, 0, gx, Y(x + gx, z + gz) - m.y, gz); }
+      this.span(m, m, false, stays);
+      return true;
+    });
+    // Lanes into the fields: a gate, and a pipe under it for the ditch.
+    for (const road of roads) for (let i = 24 + r.int(0, 30); i < road.samples.length - 20; i += r.int(28, 64)) {
+      const s = road.samples[i], side = r.chance(0.5) ? 1 : -1, o = road.half + 11, x = s.x - s.tz * o * side, z = s.z + s.tx * o * side;
+      if (s.bridge || Math.max(Math.abs(s.x), Math.abs(s.z)) < 330 || !this.free(x, z, 8) || !this.clearOfRoad(x, z, 9) || L.roads.riverAt(x, z, 60).dist < 34) continue;
+      const crop = L.field(s.x - s.tz * (o + 14) * side, s.z + s.tx * (o + 14) * side), at = drive(s, side, r.range(20, 60)), face = Math.atan2(s.x - x, s.z - z);
+      if (crop === Field.Pasture || r.chance(0.3)) this.reg(Country.gate(f, x, Y(x, z), z, face, r.chance(0.7) ? 0 : r.range(0.9, 1.6), r.pick(['#8f9693', '#8f9693', '#7d2f27', '#35593f'])));
+      for (const q of [0, 5, 11]) this.addOccupied(at(11 + q).x, at(11 + q).z, 2.6);
+    }
+    // Reflector posts down both sides of the highway.
+    for (const road of roads) if (road.kind === 'highway') for (let i = 6; i < road.samples.length - 4; i += 14) {
+      const s = road.samples[i], side = (i / 14) % 2 < 1 ? 1 : -1, x = s.x - s.tz * (road.half + 1.9) * side, z = s.z + s.tx * (road.half + 1.9) * side;
+      if (!s.bridge && s.cross < 0.02 && Math.max(Math.abs(x), Math.abs(z)) > 290 && this.clearOfRoad(x, z, 1.4) && this.free(x, z, 0)) this.reg(Country.marker(f, x, Y(x, z), z, Math.atan2(s.tx, s.tz), side < 0));
+    }
+    // The big line crosses the county in long straight runs and takes no notice of anything.
+    for (const [x0, z0, x1, z1] of [[-2900, 760, 2900, 1240], [-980, -2900, -1500, 2900]]) {
+      let prev: Structure | null = null;
+      const l = Math.hypot(x1 - x0, z1 - z0), n = Math.round(l / 235), h = Math.atan2(x1 - x0, z1 - z0);
+      for (let i = 0; i <= n; i++) {
+        let hit: Structure | null = null;
+        // Shuffled along until its feet are clear.
+        for (const d of [0, 14, -14, 28, -28, 42, -42, 60, -60]) {
+          const t = (i / n) * l + d, x = x0 + ((x1 - x0) * t) / l, z = z0 + ((z1 - z0) * t) / l;
+          if (Math.max(Math.abs(x), Math.abs(z)) > HALF - 80 || !this.free(x, z, 7) || !this.clearOfRoad(x, z, 12) || L.roads.riverAt(x, z, 60).dist < 26) continue;
+          hit = this.reg(Country.pylon(f, x, Y(x, z), z, h), 7);
+          break;
+        }
+        if (prev && hit) this.span(prev, hit, true);
+        prev = hit;
+      }
+    }
+    this.edges(r);
+  }
+
+  /** Where one field stops and the next starts: hedges, tree lines, wire, or a lane for the tractor. */
+  private edges(r: Rng) {
+    const L = this.land, f = this.field, P = this.place, [sx, sz] = P.size, [hedge, trees, wire, lane] = P.edges;
+    // Only near enough to a road to be seen from it.
+    const close = new Set<number>(), C = 48, cell = (x: number, z: number) => Math.floor((x + HALF) / C) * 1000 + Math.floor((z + HALF) / C);
+    for (const road of L.roads.roads) if (road.kind !== 'street') for (let i = 0; i < road.samples.length; i += 8) { const s = road.samples[i]; for (let a = -5; a <= 5; a++) for (let b = -5; b <= 5; b++) if (a * a + b * b < 27) close.add(cell(s.x + a * C, s.z + b * C)); }
+    // The fields are bent out of square, so a point on the grid is found by undoing the bend.
+    const real = (wx: number, wz: number) => {
+      let x = wx, z = wz;
+      if (!P.pivots) for (let i = 0; i < 4; i++) { const a = wx - (noise2(x / 420, z / 420 + 50) - 0.5) * 60, b = wz - (noise2(x / 420 + 80, z / 420) - 0.5) * 60; x = a; z = b; }
+      return [x, z] as const;
+    };
+    const run = (ax: number, az: number, bx: number, bz: number, id: number) => {
+      const l = Math.hypot(bx - ax, bz - az), k = hash2(id * 1.7, id * 0.31 + 9), kind = k < hedge ? 0 : k < hedge + trees ? 1 : k < hedge + trees + wire ? 2 : k < hedge + trees + wire + lane ? 3 : 4;
+      if (kind === 4) return;
+      const step = [3.4, 7.5, 8, 4][kind], tree = r.pick(P.trees.kinds.filter((v) => v !== 3)), old = r.chance(0.4), gap = r.range(0.1, 0.9);
+      for (let d = 0; d < l; d += step) {
+        const [x, z] = real(ax + ((bx - ax) * d) / l, az + ((bz - az) * d) / l);
+        if (!close.has(cell(x, z)) || Math.max(Math.abs(x), Math.abs(z)) < 420 || Math.max(Math.abs(x), Math.abs(z)) > HALF - 80) continue;
+        if (!this.free(x, z, 3) || !this.clearOfRoad(x, z, kind === 3 ? 1 : 13) || L.roads.riverAt(x, z, 50).dist < 28) continue;
+        const y = L.terrain(x, z);
+        if (kind === 0) {
+          if (Math.abs(d / l - gap) < 0.03 || r.chance(0.1)) continue;
+          this.forest.plant(x + r.range(-0.8, 0.8), y - 0.08, z + r.range(-0.8, 0.8), r.chance(0.07) ? tree : 4, r.chance(0.07) ? r.range(...P.trees.size) : r.range(0.7, 1.5), r.range(0, 6));
+        } else if (kind === 1) { if (!r.chance(0.14)) this.forest.plant(x + r.range(-1, 1), y - 0.1, z + r.range(-1, 1), r.chance(0.8) ? tree : r.pick(P.trees.kinds), r.range(...P.trees.size), r.range(0, 6)); if (r.chance(0.4)) this.forest.plant(x + r.range(-3, 3), y - 0.08, z + r.range(-3, 3), 4, r.range(0.5, 1.2), r.range(0, 6)); }
+        else if (kind === 2) {
+          const [x1, z1] = real(ax + ((bx - ax) * (d + step)) / l, az + ((bz - az) * (d + step)) / l), y1 = L.terrain(x1, z1), len = Math.hypot(x1 - x, z1 - z);
+          if (len < 12) this.reg(Country.wire(f, (x + x1) / 2, (y + y1) / 2, (z + z1) / 2, Math.atan2(x1 - x, z1 - z), len, y1 - y, old));
+        } else L.paint(x, z, 3.1, Field.Yard, 0.75);
+      }
+    };
+    const n0 = Math.ceil(HALF / sx), m0 = Math.ceil(HALF / sz);
+    for (let i = -n0; i <= n0; i++) for (let j = -m0; j <= m0; j++) {
+      const h = (i & 1) * 0.5;
+      run(i * sx, j * sz, i * sx, (j + 1) * sz, i * 131 + j * 7 + 3000);
+      run(i * sx, (j - h) * sz, (i + 1) * sx, (j - h) * sz, i * 97 + j * 13 + 9000);
+    }
+  }
+
   private roadside() {
     const r = new Rng(5);
     const L = this.land;
@@ -603,8 +747,8 @@ export class World {
       }
   }
 
-  private span(a: Structure, b: Structure) {
-    const s: Span = { a, b, start: 0, n: 0, on: true };
+  private span(a: Structure, b: Structure, big = false, stays?: number[]) {
+    const s: Span = { a, b, big, stays, start: 0, n: 0, on: true };
     this.spans.push(s);
     for (const q of [a, b]) {
       const l = this.spansOf.get(q);
@@ -617,6 +761,19 @@ export class World {
     const pos: number[] = [];
     for (const s of this.spans) {
       s.start = pos.length / 3;
+      if (s.stays) {
+        for (let i = 0; i < s.stays.length; i += 3) pos.push(s.a.x + s.stays[i], s.a.y + s.stays[i + 1], s.a.z + s.stays[i + 2]);
+        s.n = pos.length / 3 - s.start;
+        continue;
+      }
+      if (s.big) {
+        // The big line: long, deep curves from arm to arm.
+        const l = Math.hypot(s.b.x - s.a.x, s.b.z - s.a.z), nx = (s.b.z - s.a.z) / l, nz = -(s.b.x - s.a.x) / l;
+        for (const [ax, ay] of Country.ARMS) for (let k = 0; k < 16; k++) for (const t of [k / 16, (k + 1) / 16])
+          pos.push(s.a.x + nx * ax + (s.b.x - s.a.x) * t, s.a.y + ay + (s.b.y - s.a.y) * t - 4 * (ax ? l * 0.026 : l * 0.018) * t * (1 - t), s.a.z + nz * ax + (s.b.z - s.a.z) * t);
+        s.n = pos.length / 3 - s.start;
+        continue;
+      }
       const pa = s.a.parts[1];
       const pb = s.b.parts[1];
       for (const off of [-1.15, 0.4, 1.15]) {

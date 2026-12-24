@@ -1,11 +1,11 @@
 import * as THREE from 'three';
-import { clamp } from '../core/math';
+import { clamp, noise2 } from '../core/math';
 import { linkStorm, U } from '../storm/shared';
 import { GLSL_SURF, Surfaces, TEX_METAL, TEX_ROUGH, TEX_SCALE, Tex } from './textures';
 import { HALF } from './roads';
 
-export type Prim = 'box' | 'cyl' | 'prism' | 'ball' | 'cone';
-export const PRIMS: Prim[] = ['box', 'cyl', 'prism', 'ball', 'cone'];
+export type Prim = 'box' | 'cyl' | 'prism' | 'ball' | 'cone' | 'rock';
+export const PRIMS: Prim[] = ['box', 'cyl', 'prism', 'ball', 'cone', 'rock'];
 
 function prismGeo() {
   // Gable wedge: 1 wide (x), 1 tall (y), ridge along z.
@@ -14,13 +14,24 @@ function prismGeo() {
   g.translate(0, 0, -0.5);
   return g;
 }
+/** A boulder: a rough ball with flat faces, no two the same way up. */
+function rockGeo() {
+  const g = new THREE.IcosahedronGeometry(0.5, 1), p = g.getAttribute('position'), v = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); v.multiplyScalar(0.72 + 0.62 * noise2(v.x * 3.7 + 9, v.y * 3.1 + v.z * 4.3 + 5)); p.setXYZ(i, v.x, v.y, v.z); }
+  g.computeVertexNormals();
+  return g;
+}
 export const GEO: Record<Prim, THREE.BufferGeometry> = {
   box: new THREE.BoxGeometry(1, 1, 1),
   cyl: new THREE.CylinderGeometry(0.5, 0.5, 1, 14, 1),
   prism: prismGeo(),
   ball: new THREE.SphereGeometry(0.5, 12, 8),
   cone: new THREE.CylinderGeometry(0.02, 0.5, 1, 14, 1),
+  rock: rockGeo(),
 };
+
+/** Size of the main picture, so thin things can be kept from falling between its pixels. */
+export const WIRE_VIEW = { value: new THREE.Vector2(1280, 720) };
 
 /** Surface material shared by every static and flying piece. UVs are in metres, so any size of part tiles correctly. */
 export function partMaterial(tex: Surfaces) {
@@ -29,6 +40,7 @@ export function partMaterial(tex: Surfaces) {
     linkStorm(s);
     s.uniforms.uSurf = { value: tex.col };
     s.uniforms.uSurfN = { value: tex.nrm };
+    s.uniforms.uView = WIRE_VIEW;
     s.uniforms.uNoise3 = U.uNoise3;
     s.uniforms.uHorizon = U.uHorizon;
     s.uniforms.uCloudDark = U.uCloudDark;
@@ -39,9 +51,11 @@ export function partMaterial(tex: Surfaces) {
     s.uniforms.uNightLights = NIGHT;
     s.vertexShader = s.vertexShader
       .replace('#include <common>', `#include <common>
-attribute vec2 iSurf; attribute vec3 aFace; flat varying float vLayer; flat varying float vEmis; varying vec2 vSuv; flat varying vec3 vPane; varying vec3 vWp; varying float vUpN; uniform float uScaleL[16];`)
+attribute vec2 iSurf; attribute vec3 aFace; flat varying float vLayer; flat varying float vEmis; varying vec2 vSuv; flat varying vec3 vPane; varying vec3 vWp; varying float vUpN; uniform float uScaleL[16]; uniform vec2 uView;`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
 vec3 psc = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
+// Far off, a strut thinner than a pixel would break into dashes: it is drawn about a pixel wide instead.
+{ float px = min(1.7 * distance(instanceMatrix[3].xyz, cameraPosition) / (projectionMatrix[1][1] * uView.y), 0.45); transformed *= mix(vec3(1.0), max(vec3(1.0), px / max(psc, vec3(1e-3))), step(vec3(0.045), psc)); }
 vec3 pm = position * psc; vec3 fn = dot(aFace, aFace) > 0.5 ? aFace : normal, an = abs(fn);
 vLayer = iSurf.x; vEmis = iSurf.y; vWp = (instanceMatrix * vec4(position, 1.0)).xyz; vUpN = normalize(mat3(instanceMatrix) * (normal / (psc * psc))).y;
 vPane = vec3(an.z > 0.5 ? psc.x : psc.z, psc.y, fract(sin(dot(instanceMatrix[3].xyz, vec3(12.9, 4.1, 78.2))) * 43758.5));
@@ -161,7 +175,9 @@ export class PartField {
   constructor(readonly mat: THREE.Material) {}
 
   add(p: Part) {
-    const k = `${p.prim}|${Math.floor((p.pos.x + HALF) / REGION)}|${Math.floor((p.pos.z + HALF) / REGION)}`;
+    // Wire and small fittings go in batches of their own, which stop being drawn where they could no longer be seen.
+    const { x, y, z } = p.size, big = Math.max(x, y, z), mid = x + y + z - big - Math.min(x, y, z), reach = mid < 0.045 ? 260 : big < 1.8 ? 650 : 0;
+    const k = `${p.prim}|${Math.floor((p.pos.x + HALF) / REGION)}|${Math.floor((p.pos.z + HALF) / REGION)}|${reach}`;
     const a = this.pending.get(k);
     if (a) a.push(p);
     else this.pending.set(k, [p]);
@@ -190,6 +206,7 @@ export class PartField {
       mesh.boundingSphere.radius += 14;
       mesh.castShadow = mesh.receiveShadow = true;
       mesh.matrixAutoUpdate = false;
+      mesh.userData.reach = +k.split('|')[3] || 1e9;
       this.group.add(mesh);
     }
     this.pending.clear();
@@ -211,7 +228,7 @@ export class PartField {
     for (const o of this.group.children as THREE.InstancedMesh[]) {
       const b = o.boundingSphere!;
       const d = Math.hypot(b.center.x - cam.x, b.center.z - cam.z) - b.radius;
-      o.visible = d < max;
+      o.visible = d < Math.min(max, o.userData.reach);
       o.castShadow = d < 90;
     }
   }

@@ -307,10 +307,26 @@ export class Land {
   }
 
   /** Levels a pad so buildings sit flat. Call `commit` afterwards. */
-  flatten(x: number, z: number, r: number) {
-    const y = this.terrain(x, z);
+  flatten(x: number, z: number, r: number, y = this.terrain(x, z)) {
     this.stamp(x, z, r * 1.7, (d, h) => lerp(y, h, smooth(r, r * 1.7, d)));
     return y;
+  }
+
+  /** Farm ponds: where they are and how high the water stands. */
+  readonly ponds: { x: number; z: number; r: number; y: number }[] = [];
+  /** Digs a pond with a low bank round it. */
+  pond(x: number, z: number, r: number) {
+    let low = 1e9;
+    for (let a = 0; a < 6.28; a += 0.4) low = Math.min(low, this.terrain(x + Math.cos(a) * r * 1.25, z + Math.sin(a) * r * 1.25));
+    const y = low - 0.35;
+    this.stamp(x, z, r * 2, (d, h) => (d < r ? y - 1.6 * (1 - (d / r) ** 2) - 0.02 : lerp(Math.max(y + 0.55, h - (h - y) * 0.5), h, smooth(r * 1.15, r * 2, d)) * smooth(r, r * 1.2, d) + y * (1 - smooth(r, r * 1.2, d))));
+    this.ponds.push({ x, z, r, y });
+    this.soak(x, z, r + 5);
+  }
+  private soak(x: number, z: number, r: number) {
+    const px = WORLD / MAP, R = r / px, ci = (x + HALF) / px - 0.5, cj = (z + HALF) / px - 0.5;
+    for (let j = Math.max(0, Math.floor(cj - R)); j <= Math.min(MAP - 1, cj + R); j++) for (let i = Math.max(0, Math.floor(ci - R)); i <= Math.min(MAP - 1, ci + R); i++)
+      if ((i - ci) ** 2 + (j - cj) ** 2 < R * R) { const k = (j * MAP + i) * 4; this.landData[k] = Field.Pasture; this.landData[k + 2] = 255; }
   }
 
   terrain(x: number, z: number) {
@@ -376,7 +392,7 @@ export class Land {
       for (let i = 0; i < MAP; i++) {
         const x = (i + 0.5) * px - HALF;
         let type: Field = Field.Pasture;
-        let dir = 0;
+        let dir = 0, tone = 60;
         let hitPivot = false;
         if (pivots) {
           const pcx = Math.floor(x * invSx), pcz = Math.floor(z * invSz);
@@ -387,6 +403,7 @@ export class Land {
             if (dx * dx + dz * dz < pivR2) {
               type = ph < 0.2 ? Field.Corn : ph < 0.42 ? Field.Wheat : ph < 0.48 ? Field.Plowed : Field.Cut;
               dir = ph > 0.3 ? 1 : 0;
+              tone = (ph * 4391) % 120;
             } else {
               type = Field.Pasture;
             }
@@ -401,12 +418,14 @@ export class Land {
           const fh = hash2(cx * 3 + 7, cz * 5 + 1);
           type = fh < f0 ? Field.Pasture : fh < f1 ? Field.Wheat : fh < f2 ? Field.Corn : fh < f3 ? Field.Plowed : Field.Cut;
           dir = hash2(cx, cz + 77) > 0.5 ? 1 : 0;
+          tone = hash2(cx + 31, cz * 3 + 5) * 120;
         }
         if (az < 300 && Math.abs(x) < 300) type = Field.Yard;
         const k = (row + i) * 4;
         data[k] = type;
         if (type === Field.Yard) data[k + 1] = 30;
-        data[k + 3] = dir * 255;
+        // Which way the rows run, and a shade of this field's own.
+        data[k + 3] = dir * 128 + tone;
       }
     }
     // Stamp river corridor directly from river samples instead of 1M spatial queries.

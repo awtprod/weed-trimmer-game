@@ -86,7 +86,9 @@ int ty = int(ld.r * 255.0 + 0.5);
 float d = distance(wp, uCam) / (S * 0.5);
 float keep = ty == 3 ? 0.0 : step(d, 0.55 + 0.45 * rnd.w) * smoothstep(0.3, 1.1, hr.y - rnd.z * 1.1) * (1.0 - smoothstep(0.35, 0.6, ld.b)) * (1.0 - step(0.3, ld.g));
 if (ty == 2) keep *= step(rnd.w, 0.86);
-if (ty == 0) keep *= step(rnd.y, uVeg.x);
+float luck = fract(rnd.x * 17.31 + rnd.y * 29.17 + rnd.z * 7.13);
+if (ty == 0) keep *= step(luck, uVeg.x);
+if (ty == 1) keep *= step(0.42, abs(abs(mod(ld.a > 0.5 ? wp.x : wp.y, 21.0) - 10.5) - 1.0));
 if (uVeg.z > 0.01) keep *= step(length(heightAt4(wp).zw), uVeg.w + 0.08);
 if (keep < 0.01) { vCol = vTop = vTip = vec3(0.0); gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
 float H = 0.34; vec3 c0 = vec3(0.10, 0.125, 0.04), c1 = vec3(0.25, 0.27, 0.10); float wd = 1.0;
@@ -97,7 +99,7 @@ else if (ty == 2) { H = 1.75 + 0.55 * rnd.z; c0 = vec3(0.028, 0.042, 0.014); c1 
   // Planted in rows.
   float rw = ld.a > 0.5 ? wp.x : wp.y; float snap = (floor(rw / 0.95) + 0.5) * 0.95 - rw + (rnd.x - 0.5) * 0.2; if (ld.a > 0.5) { wp.x += snap; lp.x += snap; } else { wp.y += snap; lp.y += snap; } }
 else if (ty == 4) { H = 0.13; c0 = vec3(0.25, 0.2, 0.09); c1 = vec3(0.47, 0.40, 0.19); }
-else { H = 0.13 + 0.10 * rnd.z + 0.16 * smoothstep(4.0, 8.0, hr.y); c0 = uPal[22] * 0.52; c1 = uPal[22]; }
+else { H = 0.13 + 0.10 * rnd.z + 0.20 * smoothstep(4.0, 8.0, hr.y) + 0.16 * smoothstep(5.5, 8.0, hr.y) * smoothstep(12.0, 9.0, hr.y); c0 = uPal[22] * 0.52; c1 = uPal[22]; }
 // Lawns: kept short and even, greener than the verge.
 float lawn = ty == 5 ? smoothstep(0.05, 0.1, ld.g) : 0.0;
 if (lawn > 0.0) { dry *= 1.0 - 0.8 * lawn; H = mix(H, 0.085 + 0.03 * rnd.z, lawn); c1 = mix(c1, uPal[22] * vec3(0.86, 1.08, 0.8), lawn); }
@@ -105,7 +107,7 @@ H *= uGrow[ty];
 if (ty == 0 || ty == 5) { c1 = mix(c1, uPal[19], dry * 0.75 * rnd.w); H *= 0.8 + 0.5 * dry; }
 if (rnd.w > 1.0 - uVeg.y && ty == 0) { c1 = mix(c1, rnd.x > 0.5 ? vec3(0.75, 0.6, 0.12) : vec3(0.66, 0.62, 0.68), 0.6); H *= 1.25; }
 // Which picture: turf, taller grass gone to seed, wheat or corn, two of each.
-float pic = ty == 1 ? 4.0 : ty == 2 ? 6.0 : (ty != 4 && lawn < 0.5 && (rnd.y * 0.55 + dry * 0.55 > 0.52 || H > 0.6)) ? 2.0 : 0.0; pic += step(0.5, fract(rnd.w * 7.3));
+float pic = ty == 1 ? 4.0 : ty == 2 ? 6.0 : (ty != 4 && lawn < 0.5 && (luck * 0.55 + dry * 0.55 > 0.52 || H > 0.6)) ? 2.0 : 0.0; pic += step(0.5, fract(rnd.w * 7.3));
 // Tall stems keep back from the asphalt, or the wind lays them across it.
 if (pic > 1.5 && hr.y < 1.5 + rnd.z) pic -= 2.0, H = min(H, 0.2);
 wd = (ty == 1 ? 0.95 : ty == 2 ? 1.15 : ty == 4 ? 0.55 : 0.62 + 0.3 * rnd.x) * ${far ? '1.7' : '1.0'};
@@ -124,14 +126,19 @@ q.xz += normalize(w + 0.001) * bt * 1.05;
 q.y -= bt * bend * 0.55;
 // Shorter toward the edge of what is drawn, so it never appears from nowhere.
 q.y *= 1.0 - 0.75 * smoothstep(0.78, 1.0, d);
-vec3 transformed = vec3(lp.x, hr.x - 0.03, lp.y) + q;
+vec3 transformed = vec3(lp.x, hr.x - 0.03 - 0.05 * min(H, 0.5), lp.y) + q;
 float br = (0.8 + 0.4 * rnd.w);
 // Further off a clump takes on the colour of the field, so the far ring joins the painted ground without dots.
 if (ty == 0 || ty == 5 || ty == 4) { vec3 gr = ty == 0 ? mix(uPal[0], uPal[1], 0.55) : ty == 4 ? mix(uPal[8], uPal[9], 0.4) : mix(uPal[10], uPal[11], 0.6); float fk = 0.75 * smoothstep(18.0, 85.0, distance(wp, cameraPosition.xz)); c0 = mix(c0, gr * 0.9, fk); c1 = mix(c1, gr * 1.15, fk); }
-vCol = c0 * br; vTop = mix(c0, c1, 0.70 + 0.32 * gw) * br * (ty == 0 || ty == 5 ? 0.86 : 1.05); vTip = vec3(aT.x, t, pic);`);
+vCol = c0 * br; vTop = mix(c0, c1, 0.70 + 0.32 * gw) * br * (ty == 0 || ty == 5 ? 0.86 : 1.05); if (ty != 5) { vec3 tone = mix(vec3(0.78, 0.86, 0.80), vec3(1.18, 1.07, 0.97), mod(ld.a * 255.0, 128.0) / 120.0); vCol *= tone; vTop *= tone; }
+// Short grass is a row of small tufts, not one tuft squashed flat.
+float rep = pic > 1.5 ? 1.0 : clamp(floor(wd / (H * 1.25) + 0.5), 1.0, 4.0);
+vTip = vec3(aT.x, t, pic + rep * 0.2);`);
       s.fragmentShader = s.fragmentShader
         .replace('#include <common>', '#include <common>\ncentroid varying vec3 vCol; centroid varying vec3 vTop; varying vec3 vTip; uniform sampler2D uBlades;')
-        .replace('#include <map_fragment>', `float pc = floor(vTip.z + 0.5); vec2 bu = (vec2(mod(pc, 4.0), 1.0 - floor(pc / 4.0)) + 0.006 + vec2(vTip.x, vTip.y) * 0.988) / vec2(4.0, 2.0);
+        .replace('#include <map_fragment>', `float pc = floor(vTip.z), bq = vTip.x * floor(fract(vTip.z) * 5.0 + 0.5); vec2 bu = (vec2(mod(pc, 4.0), 1.0 - floor(pc / 4.0)) + 0.006 + vec2(1.0 - abs(mod(bq, 2.0) - 1.0), vTip.y) * 0.988) / vec2(4.0, 2.0);
+// Blades come out of the ground one by one, not along a line.
+if (vTip.y < 0.13 * fract(sin(floor(bq * 26.0) * 12.9898) * 43758.5453)) discard;
 vec4 bx = texture2D(uBlades, bu); float bd = length(vViewPosition);
 if (bx.a < mix(0.42, 0.16, smoothstep(8.0, 60.0, bd))) discard;
 diffuseColor.rgb = mix(vCol, vTop, smoothstep(0.0, 0.65, vTip.y)) * mix(vec3(dot(bx.rgb * bx.rgb, vec3(0.6, 1.1, 0.3))), 2.0 * bx.rgb * bx.rgb, mix(0.5, 0.15, smoothstep(20.0, 80.0, bd)));`)
