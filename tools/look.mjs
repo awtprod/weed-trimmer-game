@@ -1,82 +1,34 @@
-// Close-up stills of the truck, cast, traffic and cattle inside the running game. Dev server must be up.
-// Usage: node tools/look.mjs [truck,face,cars,folk,cow] [mood]
+// Looks round the way a player does: mouse held by the game, mouse dragged, a finger, keys, in every camera; then lets go and drives. node tools/look.mjs
 import { chromium } from 'playwright-core';
-const want = (process.argv[2] ?? 'truck,face,cars,folk,cow').split(',');
-const [width, height] = (process.env.SIZE ?? '1600x900').split('x').map(Number);
 const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox', '--ignore-gpu-blocklist', '--use-angle=vulkan', '--enable-features=Vulkan'] });
-const p = await b.newPage({ viewport: { width, height } });
-let n = 0;
-p.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !m.text().includes('ReadPixels') && n++ < 8) console.log(`[${m.type()}]`, (m.text().match(/ERROR:.*/g)?.join(' | ') ?? m.text()).slice(0, 900)); });
-p.on('pageerror', (e) => console.log('[pageerror]', e.stack?.slice(0, 900)));
-await p.addInitScript(() => localStorage.setItem('back-up-save', JSON.stringify({ v: 1, seenHelp: true, quality: 'high' })));
-const t0 = Date.now();
-await p.goto(`${process.env.URL || 'http://127.0.0.1:5199/'}?manual`);
-await p.waitForFunction(() => window.bu || /failed|did not/.test(document.getElementById('boot-msg')?.textContent ?? ''), null, { timeout: 60000 });
-console.log('boot', Date.now() - t0, 'ms');
-await p.evaluate(() => {
-  const g = bu.game;
-  bu.menu.h.play(bu.missions[0]);
-  for (let i = 0; i < 30; i++) g.update(1 / 60);
-  bu.scale = 1;
-  document.getElementById('menu').style.opacity = 0;
-  document.getElementById('hud').hidden = true;
-  // Free camera in the truck's own frame, or the world's.
-  window.view = (eye, at, fov, world) => {
-    const v = (a) => { const q = new bu.THREE.Vector3(...a); return world ? q : q.applyMatrix4(g.hero.root.matrixWorld); };
-    g.hero.root.updateMatrixWorld(true);
-    g.cam.position.copy(v(eye)); g.cam.up.set(0, 1, 0); g.cam.lookAt(v(at)); g.cam.fov = fov; g.trauma = 0;
-    for (let i = 0; i < 3; i++) bu.draw(1 / 60);
-  };
-});
-const snap = async (name, eye, at, fov, world) => {
-  await p.evaluate((a) => view(...a), [eye, at, fov, world]);
-  await p.screenshot({ path: `tools/shots/look-${name}.png` });
+let bad = 0; const errs = [], ok = (n, v, d = '') => { console.log(v ? 'ok  ' : 'FAIL', n, d); if (!v) bad++; };
+const open = async (o) => {
+  const c = await b.newContext({ viewport: { width: 960, height: 540 }, ...o }), p = await c.newPage(); p.on('pageerror', (e) => errs.push(e.message));
+  await p.addInitScript(() => { if (!localStorage.getItem('back-up-save')) localStorage.setItem('back-up-save', JSON.stringify({ v: 1, seenHelp: true, quality: 'low' })); });
+  await p.goto(process.env.URL || 'http://127.0.0.1:5199/'); await p.waitForFunction(() => window.bu, null, { timeout: 45000 }); return p;
 };
-if (want.includes('truck')) {
-  await snap('truck1', [4.6, 1.5, 5.6], [0, 0.1, 0.2], 38);
-  await snap('truck2', [-4.4, 1.9, -5.8], [0, 0.1, -0.3], 38);
-  await snap('truck3', [1.7, 1.0, 2.6], [-0.1, 0.8, 0.2], 40);
-}
-if (want.includes('face')) {
-  await p.evaluate(() => { document.getElementById('hud').hidden = false; bu.game.cine = false; for (let i = 0; i < 8; i++) bu.draw(1 / 60); document.getElementById('hud').hidden = true; });
-  for (const [i, o] of [[0, 0.02], [1, 0.95]]) {
-    const png = await p.evaluate(async ([o, i]) => {
-      const g = bu.game, f = g.face;
-      f.weed.gesture = i ? 'hands' : 'point';
-      for (let k = 0; k < 50; k++) { f.weed.lookYaw = 0.1; f.update(1 / 60, 3 + k / 60, 10, o, i ? 1 : 0.2, 0, 0); }
-      const c = f.cam.clone(); const v = bu.view; const a = c.aspect; f.cam.aspect = innerWidth / innerHeight; f.cam.updateProjectionMatrix();
-      f.render(v, bu.r, true); v.present({ ...bu.light.mood.look, bloom: 0, exposure: 1.05, tint: [1, 1, 1] }, null); f.cam.aspect = a; f.cam.updateProjectionMatrix();
-      return bu.r.domElement.toDataURL('image/png');
-    }, [o, i]);
-    (await import('node:fs')).writeFileSync(`tools/shots/look-face${i}.png`, Buffer.from(png.split(',')[1], 'base64'));
+const yaw = (p) => p.evaluate(() => { const d = bu.game.cam.getWorldDirection(new bu.THREE.Vector3()), f = bu.game.truck.forward(new bu.THREE.Vector3()); let a = Math.atan2(d.x, d.z) - Math.atan2(f.x, f.z); a = Math.atan2(Math.sin(a), Math.cos(a)); return [a, Math.asin(d.y), bu.input.look.x, bu.input.look.y].map((v) => +v.toFixed(2)); });
+const gap = (a, c) => Math.abs(Math.atan2(Math.sin(a - c), Math.cos(a - c)));
+{
+  const p = await open({}); await p.click('[data-do=play]'); await p.waitForFunction(() => bu.game.phase === 'play' && bu.game.openT > 3.05, null, { timeout: 30000 }); await p.evaluate(() => setInterval(() => { const g = bu.game, T = g.tornado, t = g.truck.p; T.chase = null; T.aim = null; if (Math.hypot(T.x - t.x, T.z - t.z) < 500) { const f = g.truck.forward(new bu.THREE.Vector3()); T.x = t.x + f.x * 600; T.z = t.z + f.z * 600; } g.truck.health = 100; }, 100));
+  ok('the game takes the mouse', await p.evaluate(() => !!document.pointerLockElement));
+  await p.mouse.move(480, 270); await p.evaluate(() => bu.input.recentre());
+  for (let i = 0; i < 3; i++) {
+    const mode = await p.evaluate(() => bu.game.mode), a = await yaw(p);
+    for (let k = 1; k <= 8; k++) await p.mouse.move((i % 2 ? 800 - k * 40 : 480 + k * 40), 270 - k * 4);  await p.waitForTimeout(500);
+    const c = await yaw(p); ok(`${mode}: mouse turns the view`, gap(a[0], c[0]) > 0.35, `${a} -> ${c}`);
+    if (i === 0) { await p.waitForTimeout(3000); const d = await yaw(p); ok('it stays put while the truck stands still', gap(c[0], d[0]) < 0.25, String(d)); await p.keyboard.down('KeyS'); await p.waitForTimeout(6500); const e = await yaw(p); ok('it comes back once you drive', Math.abs(e[2]) < 0.1, String(e)); await p.keyboard.up('KeyS'); }
+    await p.keyboard.down('KeyJ'); await p.waitForTimeout(700); await p.keyboard.up('KeyJ'); const f = await yaw(p); ok(`${mode}: J turns it back`, f[2] < (i ? c[2] : 0) || i === 1 && f[2] < 0, String(f));
+    await p.keyboard.press('KeyC'); await p.waitForTimeout(400);
   }
+  await p.evaluate(() => document.exitPointerLock()); await p.waitForTimeout(400); ok('letting go of the mouse pauses', (await p.evaluate(() => bu.game.phase)) === 'paused' || !!(await p.$('[data-do=resume]')));
+  await p.click('[data-do=resume]'); await p.waitForTimeout(400); ok('carrying on takes it again, or dragging works', (await p.evaluate(() => bu.game.phase)) === 'play');
+  await p.close();
 }
-if (want.includes('cars') || want.includes('folk') || want.includes('cow')) {
-  const at = await p.evaluate(() => {
-    const g = bu.game, t = g.truck.p, L = bu.world.land, h = g.truck.heading;
-    const fx = Math.sin(h), fz = Math.cos(h);
-    const P = (a, s) => [t.x + fx * a + fz * s, t.z + fz * a - fx * s];
-    g.traffic.clear(); g.crowd.clear(); g.cattle.clear();
-    const kinds = ['sedan', 'pickup', 'suv', 'police', 'tour', 'news', 'tractor', 'sedan', 'sedan', 'pickup', 'semi'];
-    const used = new Set();
-    kinds.forEach((k, i) => {
-      const c = g.traffic.cars.find((q) => q.kind === k && !used.has(q)); used.add(c);
-      const [x, z] = P(-14 - (i % 4) * 7.5 - Math.floor(i / 4) * 1.5, 10 + Math.floor(i / 4) * 5.5 + (k === 'semi' ? 4 : 0));
-      c.group.visible = true; c.group.position.set(x, L.ground(x, z) + 0.03, z); c.group.rotation.set(0, h - 0.5, 0);
-    });
-    // Everyone in the cast, each doing something else, facing the lens.
-    const acts = ['film', 'photo', 'nervous', 'call', 'look', 'talk', 'film', 'wave', 'cheer', 'point', 'nervous', 'film', 'wave', 'look', 'talk', 'film'];
-    for (let i = 0; i < 16; i++) {
-      const [x, z] = P(12 + (i % 8) * 1.15, 9 + Math.floor(i / 8) * 1.7); g.crowd.add(x, z, 'film', i);
-      const f = g.crowd.folk.filter((q) => q.on).at(-1); f.h = h - Math.PI / 2 + (i % 3 - 1) * 0.35; f.act = window.ACT ?? acts[i]; f.secs = 1.1 + i * 0.7; g.crowd.cast[i].frame(f.act, f.secs, f.f);
-    }
-    for (let i = 0; i < 5; i++) { const [x, z] = P(28 + i * 2.6, 9 + (i % 2) * 2); const c = g.cattle.spawn(x, z); c.speed = 3; g.cattle.pose(c, 1.3); }
-    g.cattle.flush();
-    const e = (a, s, y) => { const [x, z] = P(a, s); return [x, L.ground(x, z) + y, z]; };
-    return { cars: [e(-24, -3, 2.6), e(-26, 14, 0.6)], cars2: [e(-14, 4, 1.7), e(-15.5, 10, 0.8)], folk: [e(16, 3.4, 1.6), e(15.9, 10, 0.95)], folk2: [e(13.2, 7.1, 1.6), e(13.3, 9, 1.4)], folk3: [e(17.2, 7.1, 1.6), e(17.3, 9, 1.4)], cow: [e(31, 3, 1.5), e(32.5, 10, 0.8)] };
-  });
-  if (want.includes('cars')) { await snap('cars', ...at.cars, 58, true); await snap('cars2', ...at.cars2, 48, true); }
-  if (want.includes('folk')) { await snap('folk', ...at.folk, 48, true); await snap('folk2', ...at.folk2, 45, true); await snap('folk3', ...at.folk3, 45, true); }
-  if (want.includes('cow')) await snap('cow', ...at.cow, 50, true);
+{
+  const p = await open({ hasTouch: true, isMobile: true, viewport: { width: 844, height: 390 } }); await p.tap('[data-do=play]'); await p.waitForFunction(() => bu.game.phase === 'play' && bu.game.openT > 3.05, null, { timeout: 30000 }); await p.evaluate(() => setInterval(() => { const g = bu.game, T = g.tornado, t = g.truck.p; T.chase = null; T.aim = null; if (Math.hypot(T.x - t.x, T.z - t.z) < 500) { const f = g.truck.forward(new bu.THREE.Vector3()); T.x = t.x + f.x * 600; T.z = t.z + f.z * 600; } g.truck.health = 100; }, 100));
+  const s = await p.context().newCDPSession(p), t = (type, pts) => s.send('Input.dispatchTouchEvent', { type, touchPoints: pts }), a = await yaw(p);
+  await t('touchStart', [{ x: 420, y: 150, id: 1 }]); for (let k = 1; k <= 8; k++) { await t('touchMove', [{ x: 420 - k * 18, y: 150, id: 1 }]); await p.waitForTimeout(30); } await p.waitForTimeout(300); const c = await yaw(p); await t('touchEnd', []);
+  ok('a finger drags the view', gap(a[0], c[0]) > 0.3, `${a} -> ${c}`); ok('no mouse hold on a phone', await p.evaluate(() => !document.pointerLockElement)); await p.screenshot({ path: 'tools/shots/look-touch.png' }); await p.close();
 }
-await b.close();
+ok('no errors', !errs.length, errs.join('; ').slice(0, 300)); await b.close(); process.exitCode = bad ? 1 : 0;

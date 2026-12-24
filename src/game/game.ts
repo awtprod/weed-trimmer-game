@@ -954,6 +954,7 @@ export class Game {
       h.progress = this.prog / m.length;
       if (m.kind === 'trailer') h.hint = `Radar condition ${Math.round(this.trailer.health)}%${this.trailer.jack > 0.05 ? '. It is folding! Let go of the wheel and slow down.' : this.save.help === 'off' ? '. Steer left to go right.' : this.input.usingTouch ? '. Hold Back up to speed up, let go to slow down.' : '. Hold S to speed up, let go to slow down.'}`;
       else if (this.t < 14) h.hint = this.input.usingTouch ? 'Hold Back up to speed up, let go to slow down. Brake for bends.' : 'Hold S to speed up, let go to slow down. W brakes, then drives forward. Space to scream.';
+      else if (this.t < 21) h.hint = this.input.usingTouch ? 'Drag the picture to look around. View changes the camera.' : `${this.input.freeLook ? 'Move the mouse' : 'Drag with the mouse'} to look around. C changes the camera.`;
       if (left < m.length / 2 && left > m.length / 2 - 40) this.voice.say('dana_half', 4, 60);
       if (left <= 0) this.win();
     } else if (m.kind === 'film') {

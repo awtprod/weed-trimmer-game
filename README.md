@@ -12,6 +12,10 @@ Eight places, from the Texas Caprock to the Iowa corn, and six kinds of supercel
 
 ![The eight places, each under a different kind of storm](docs/places.jpg)
 
+The weather changes through a run: rain, downpours, hail from peas to softballs, and now and then the sun. You can look around in all three cameras.
+
+![Downpour, softball hail on the windshield, a rainbow, hail bouncing on the road, blowing rain, baseball hail](docs/weather.jpg)
+
 ## Run it
 
     npm ci
@@ -29,6 +33,8 @@ Needs WebGL 2. If it runs slowly it lowers its own resolution; Settings has four
 | `src/game/missions.ts` | The eight missions, endless and open chase: goals, storm, traffic, medal scores |
 | `src/storm/` | Tornado movement, cloud and funnel ray-marcher, rain, hail, lightning, light moods |
 | `src/world/` | Terrain, roads, buildings, crops, trees, wires, and how they break |
+| `src/world/country.ts` | Gates, tractors, pylons, ponds, old barns and the rest of the countryside |
+| `src/game/skies.ts` | What the weather does during a run |
 | `src/world/places.ts` | The eight locations: ground, roads, crops, trees, colours, landmarks |
 | `src/storm/forms.ts` | The kinds of parent storm |
 | `src/vehicle/` | Truck physics and model, traffic, trailer |
