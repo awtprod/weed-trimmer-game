@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { hypot } from '../core/math';
 import type { Part, Structure } from './parts';
 import { Tex } from './textures';
 
@@ -50,7 +51,7 @@ export function panelsOf(s: Structure): Panel[] {
     // Floor slabs and steps are low enough to drive over; roofs and signs are out of reach.
     if (y1 < s.y + 0.72 || y0 > s.y + 2.6) continue;
     _x.set(1, 0, 0).applyQuaternion(p.quat);
-    const l = Math.hypot(_x.x, _x.z) || 1;
+    const l = hypot(_x.x, _x.z) || 1;
     const round = p.prim === 'cyl';
     const [hold, kg, stuff] = SPEC[p.tex] ?? [1.4, 40, 'metal' as Stuff];
     const wide = Math.max(p.size.x, p.size.z), thin = Math.min(p.size.x, p.size.z);

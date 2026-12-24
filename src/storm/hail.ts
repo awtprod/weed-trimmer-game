@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { hypot } from '../core/math';
 import { U } from './shared';
 
 const MAX = 420, REACH = 26;
@@ -108,7 +109,7 @@ export class Hailstones {
           const v = -s.vy;
           s.y = g;
           if (v > 6) {
-            const road = this.onRoad(s.x, s.z), d = Math.hypot(s.x - cam.x, s.z - cam.z);
+            const road = this.onRoad(s.x, s.z), d = hypot(s.x - cam.x, s.z - cam.z);
             this.onHit(this.v.set(s.x, g, s.z), s.r * 200, road ? 'road' : 'ground', d, this.u);
             // Ice that size often bursts on pavement. The biggest piece is what is left.
             if (road && s.r > 0.018 && Math.random() < 0.3) { s.r *= 0.55; s.sy = 0.55; }
@@ -125,7 +126,7 @@ export class Hailstones {
             s.vy = 0;
             s.vx *= f;
             s.vz *= f;
-            s.spin = Math.hypot(s.vx, s.vz) / s.r;
+            s.spin = hypot(s.vx, s.vz) / s.r;
             if (s.vx * s.vx + s.vz * s.vz < 0.02) s.still = true;
           }
         } else if (s.vy < -9) stretch = Math.min(1.7, (-s.vy / 95) * 0.5 / s.r * 0.35);

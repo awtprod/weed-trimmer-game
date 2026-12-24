@@ -1,4 +1,4 @@
-import { clamp, lerp, noise2, smooth, SpatialHash } from '../core/math';
+import { clamp, hypot, lerp, noise2, smooth, SpatialHash } from '../core/math';
 import { Place, shift } from './places';
 
 export const WORLD = 6144;
@@ -62,14 +62,14 @@ function catmull(p: number[][], closed: boolean, step: number) {
   }
   dense.push(closed ? dense[0] : p[n - 1]);
   let total = 0;
-  for (let i = 1; i < dense.length; i++) total += Math.hypot(dense[i][0] - dense[i - 1][0], dense[i][1] - dense[i - 1][1]);
+  for (let i = 1; i < dense.length; i++) total += hypot(dense[i][0] - dense[i - 1][0], dense[i][1] - dense[i - 1][1]);
   const count = Math.round(total / step);
   const d = total / count;
   const out: number[][] = [];
   let acc = 0;
   let next = 0;
   for (let i = 1; i < dense.length && out.length <= count; i++) {
-    const l = Math.hypot(dense[i][0] - dense[i - 1][0], dense[i][1] - dense[i - 1][1]);
+    const l = hypot(dense[i][0] - dense[i - 1][0], dense[i][1] - dense[i - 1][1]);
     while (next <= acc + l + 1e-6 && out.length <= count) {
       const t = l > 0 ? (next - acc) / l : 0;
       out.push([lerp(dense[i - 1][0], dense[i][0], t), lerp(dense[i - 1][1], dense[i][1], t)]);
@@ -79,7 +79,7 @@ function catmull(p: number[][], closed: boolean, step: number) {
   }
   return { pts: out, length: total };
 }
-const nearestOf = (l: RoadSample[], p: number[]) => l.reduce((a, b) => (Math.hypot(b.x - p[0], b.z - p[1]) < Math.hypot(a.x - p[0], a.z - p[1]) ? b : a));
+const nearestOf = (l: RoadSample[], p: number[]) => l.reduce((a, b) => (hypot(b.x - p[0], b.z - p[1]) < hypot(a.x - p[0], a.z - p[1]) ? b : a));
 /** Opens out any bend tighter than `r` metres, the way a road crew would, and spaces the points evenly again. */
 function ease(pts: number[][], closed: boolean, r: number, step: number) {
   const n = closed ? pts.length - 1 : pts.length, W = 5;
@@ -89,7 +89,7 @@ function ease(pts: number[][], closed: boolean, r: number, step: number) {
     const tight: number[] = [];
     let worst = 0;
     for (let i = 0; i < n; i++) {
-      const a = at(i - W), b = at(i), c = at(i + W), ux = b[0] - a[0], uz = b[1] - a[1], vx = c[0] - b[0], vz = c[1] - b[1], l = Math.hypot(ux, uz) + Math.hypot(vx, vz);
+      const a = at(i - W), b = at(i), c = at(i + W), ux = b[0] - a[0], uz = b[1] - a[1], vx = c[0] - b[0], vz = c[1] - b[1], l = hypot(ux, uz) + hypot(vx, vz);
       const k = l > 1 && (closed || (i >= W && i < n - W)) ? (Math.abs(Math.atan2(ux * vz - uz * vx, ux * vx + uz * vz)) * 2) / l : 0;
       worst = Math.max(worst, k);
       tight.push(clamp(k * r - 0.82, 0, 0.5));
@@ -104,7 +104,7 @@ function ease(pts: number[][], closed: boolean, r: number, step: number) {
   }
   if (closed) p.push([...p[0]]);
   const run = [0];
-  for (let i = 1; i < p.length; i++) run.push(run[i - 1] + Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]));
+  for (let i = 1; i < p.length; i++) run.push(run[i - 1] + hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]));
   const length = run[run.length - 1], count = Math.round(length / step), out: number[][] = [];
   for (let k = 0, i = 1; k <= count; k++) {
     const s = (k / count) * length;
@@ -122,7 +122,7 @@ function lengths(p: number[][], closed: boolean) {
     let l = 0, px = b[0], pz = b[1];
     for (let k = 1; k <= 60; k++) {
       const t = k / 60, f = (j: number) => 0.5 * (2 * b[j] + (c[j] - a[j]) * t + (2 * a[j] - 5 * b[j] + 4 * c[j] - d[j]) * t * t + (3 * b[j] - a[j] - 3 * c[j] + d[j]) * t * t * t), x = f(0), z = f(1);
-      l += Math.hypot(x - px, z - pz);
+      l += hypot(x - px, z - pz);
       px = x;
       pz = z;
     }
@@ -205,7 +205,7 @@ export class RoadNet {
         if (i && i < own.length - 1) return q;
         for (const t of this.trunk) {
           let best = 0, bd = 1e9;
-          t.was.forEach((c, j) => { const d = Math.hypot(c[0] - q[0], c[1] - q[1]); if (d < bd) { bd = d; best = j; } });
+          t.was.forEach((c, j) => { const d = hypot(c[0] - q[0], c[1] - q[1]); if (d < bd) { bd = d; best = j; } });
           if (bd < 90) return t.now[Math.min(t.now.length - 1, Math.round((best / (t.was.length - 1)) * (t.now.length - 1)))];
         }
         return q;
@@ -222,14 +222,14 @@ export class RoadNet {
         if (j === knots.length - 1) return length;
         const q = p[j % p.length], c = Math.round(((s / w) * length) / STEP);
         let best = c, bd = 1e9;
-        for (let i = Math.max(0, c - 40); i <= Math.min(pts.length - 1, c + 40); i++) { const d = Math.hypot(pts[i][0] - q[0], pts[i][1] - q[1]); if (d < bd) { bd = d; best = i; } }
+        for (let i = Math.max(0, c - 40); i <= Math.min(pts.length - 1, c + 40); i++) { const d = hypot(pts[i][0] - q[0], pts[i][1] - q[1]); if (d < bd) { bd = d; best = i; } }
         return (best / (pts.length - 1)) * length;
       });
     }
     // A dirt road starts on the tarmac, wherever that went.
     if (kind === 'dirt') for (const e of [0, pts.length - 1]) for (const r of this.roads) if (r.kind === 'highway') for (const s of r.samples) {
       const dx = s.x - pts[e][0], dz = s.z - pts[e][1];
-      if (Math.hypot(dx, dz) > 40 || s !== nearestOf(r.samples, pts[e])) continue;
+      if (hypot(dx, dz) > 40 || s !== nearestOf(r.samples, pts[e])) continue;
       for (let i = 0; i < 40; i++) { const q = pts[e ? e - i : i], k = (1 - i / 40) ** 2; q[0] += dx * k; q[1] += dz * k; }
       break;
     }
@@ -238,7 +238,7 @@ export class RoadNet {
     for (let i = 0; i < n; i++) {
       const a = pts[i === 0 ? (closed ? n - 2 : 0) : i - 1];
       const b = pts[i === n - 1 ? (closed ? 1 : n - 1) : i + 1];
-      const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+      const l = hypot(b[0] - a[0], b[1] - a[1]) || 1;
       road.samples.push({
         road, i, x: pts[i][0], z: pts[i][1], y: 0, tx: (b[0] - a[0]) / l, tz: (b[1] - a[1]) / l,
         s: (i / (n - 1)) * length, cross: 0, bridge: false,
@@ -260,7 +260,7 @@ export class RoadNet {
     let best = 1e9;
     let w = 10;
     this.riverHash.query(x, z, reach, (r) => {
-      const d = Math.hypot(r.x - x, r.z - z);
+      const d = hypot(r.x - x, r.z - z);
       if (d < best) {
         best = d;
         w = r.w;
@@ -304,9 +304,9 @@ export class RoadNet {
       for (const s of r.samples)
         h.query(s.x, s.z, 5, (o) => {
           if (o.road.order <= r.order) return;
-          const d = Math.hypot(o.x - s.x, o.z - s.z);
+          const d = hypot(o.x - s.x, o.z - s.z);
           if (d > 5) return;
-          const e = found.find((f) => f.a.road === r && f.b.road === o.road && Math.hypot(f.a.x - s.x, f.a.z - s.z) < 90);
+          const e = found.find((f) => f.a.road === r && f.b.road === o.road && hypot(f.a.x - s.x, f.a.z - s.z) < 90);
           if (!e) found.push({ a: s, b: o, d });
           else if (d < e.d) Object.assign(e, { a: s, b: o, d });
         });
@@ -327,7 +327,7 @@ export class RoadNet {
       this.crossings.push({ x: f.a.x, z: f.a.z, a: f.a.road, b: f.b.road });
       for (const c of [f.a, f.b])
         for (const s of c.road.samples) {
-          const d = Math.hypot(s.x - c.x, s.z - c.z);
+          const d = hypot(s.x - c.x, s.z - c.z);
           s.cross = Math.max(s.cross, 1 - smooth(9, 15, d));
         }
     }
@@ -366,16 +366,16 @@ export class RoadNet {
     if (b.road.closed) j = ((j % (n - 1)) + (n - 1)) % (n - 1);
     else j = clamp(j, 0, n - 1);
     const o = ss[j];
-    const l = Math.hypot(o.x - b.x, o.z - b.z) || 1;
+    const l = hypot(o.x - b.x, o.z - b.z) || 1;
     const t = clamp(((x - b.x) * (o.x - b.x) + (z - b.z) * (o.z - b.z)) / (l * l), 0, 1);
     const px = lerp(b.x, o.x, t);
     const pz = lerp(b.z, o.z, t);
     let tx = lerp(b.tx, o.tx, t);
     let tz = lerp(b.tz, o.tz, t);
-    const tl = Math.hypot(tx, tz) || 1;
+    const tl = hypot(tx, tz) || 1;
     tx /= tl;
     tz /= tl;
-    const dist = Math.hypot(x - px, z - pz);
+    const dist = hypot(x - px, z - pz);
     const side = (x - px) * -tz + (z - pz) * tx;
     return {
       road: b.road, dist: Number.isFinite(dist) ? dist : fallback, side,
@@ -404,8 +404,8 @@ export class RoadNet {
   curvature(road: Road, s: number) {
     const a = this.at(road, s - 14);
     const b = this.at(road, s + 14);
-    const la = Math.hypot(a.tx, a.tz) || 1;
-    const lb = Math.hypot(b.tx, b.tz) || 1;
+    const la = hypot(a.tx, a.tz) || 1;
+    const lb = hypot(b.tx, b.tz) || 1;
     return Math.asin(clamp((a.tx * b.tz - a.tz * b.tx) / (la * lb), -1, 1)) / 28;
   }
 }

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { hypot } from '../core/math';
 import { GLSL_HAIL, GLSL_STORM, linkStorm, U } from '../storm/shared';
 import { CELL, GRID, Land } from './land';
 import { GLSL_SURF, Surfaces, Tex } from './textures';
@@ -353,7 +354,7 @@ diffuseColor.rgb = col;`)
           const wob = dirt && Math.abs(a) < 0.6 ? trackAt(q.s) : 0, off = a * road.half + wob, fade = dirt ? 1 - q.cross : 0;
           const up = fade * wornAt(off, q.s), tilt = fade * (wornAt(off + 0.1, q.s) - wornAt(off - 0.1, q.s)) * 5;
           pos.push(q.x - q.tz * off, q.y + 0.1 + up + road.order * 0.004 * (road.kind === 'street' ? 0 : 1) - Math.abs(a) ** 2 * 0.05, q.z + q.tx * off);
-          const nl = Math.hypot(slope, 1);
+          const nl = hypot(slope, 1);
           nor.push((-q.tx * slope) / nl - q.tz * (a * 0.03 - tilt), 1 / nl, (-q.tz * slope) / nl + q.tx * (a * 0.03 - tilt));
           tan.push(q.tx, q.tz);
           att.push(off, q.s, kindId[road.kind], q.cross);
@@ -385,7 +386,7 @@ export function buildRiver(land: Land) {
   rv.forEach((r, i) => {
     const a = rv[Math.max(0, i - 1)];
     const b = rv[Math.min(rv.length - 1, i + 1)];
-    const l = Math.hypot(b.x - a.x, b.z - a.z);
+    const l = hypot(b.x - a.x, b.z - a.z);
     const tx = (b.x - a.x) / l;
     const tz = (b.z - a.z) / l;
     // Smooth the water level so it never climbs a hill.

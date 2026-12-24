@@ -1,4 +1,4 @@
-import { clamp, wrapAngle } from './math';
+import { clamp, hypot, wrapAngle } from './math';
 
 export type Action = 'camera' | 'use' | 'horn' | 'radio' | 'pause' | 'restart' | 'confirm' | 'photo';
 const MAP: Record<string, Action> = { KeyC: 'camera', KeyE: 'use', KeyH: 'horn', KeyM: 'radio', Escape: 'pause', KeyP: 'pause', KeyR: 'restart', Enter: 'confirm', KeyT: 'photo' };
@@ -128,7 +128,7 @@ export class Input {
         if (gp.buttons[b]?.pressed && !this.pads[b]) this.onAction(a);
         this.pads[b] = !!gp.buttons[b]?.pressed;
       }
-      if (Math.hypot(gp.axes[2], gp.axes[3]) > 0.15) {
+      if (hypot(gp.axes[2], gp.axes[3]) > 0.15) {
         const f = (v: number) => v * Math.abs(v) * 3.1;
         this.rate.x += f(gp.axes[2]);
         this.rate.y += f(gp.axes[3]) * 0.7;

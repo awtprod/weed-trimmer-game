@@ -403,11 +403,13 @@ export class Music {
       ring[i] = lp;
     }
     const dec = 0.4985 - (n > 70 ? 0.0012 : 0);
-    for (let i = 0; i < d.length; i++) {
-      const j = i % N;
-      const a = ring[j];
-      ring[j] = (a + ring[(j + 1) % N]) * dec;
-      d[i] = a * Math.exp((-i / c.sampleRate) * (bright > 0.7 ? 3.2 : 1.6));
+    // Made while the game runs, so it has to be quick: the fade is one multiply a sample.
+    const fade = Math.exp((bright > 0.7 ? -3.2 : -1.6) / c.sampleRate);
+    for (let i = 0, j = 0, v = 1; i < d.length; i++, v *= fade) {
+      const a = ring[j], k = j + 1 === N ? 0 : j + 1;
+      ring[j] = (a + ring[k]) * dec;
+      d[i] = a * v;
+      j = k;
     }
     this.cache.set(k, b);
     return b;

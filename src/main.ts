@@ -2,14 +2,17 @@ import * as THREE from 'three';
 import './ui/style.css';
 import { Music, Sound } from './audio/engine';
 import { Voice } from './audio/voice';
-import { actorsLoaded, loadActorAssets, loadCoreAssets } from './core/assets';
+import { loadActorAssets, loadCoreAssets } from './core/assets';
 import { Input } from './core/input';
 import { firstVisit, load, Quality, store } from './core/save';
 import { FaceCam } from './game/facecam';
 import { ALL, MISSIONS } from './game/missions';
 import { Game, Phase } from './game/game';
 import { guardMaterials } from './render/guard';
+import { Pace } from './render/pace';
 import { View, ViewOpts } from './render/pipeline';
+import { pose } from './render/pose';
+import { warm } from './render/warm';
 import { Weather } from './storm/fx';
 import { Lighting, Mood } from './storm/moods';
 import { buildStormNoise } from './storm/noise';
@@ -23,12 +26,12 @@ import { PLACE_IDS, PlaceId, PLACES } from './world/places';
 import { WIRE_VIEW } from './world/parts';
 import { World } from './world/world';
 
-interface Tier { tex: number; trees: number; grass: number; shadow: number; fx: number; dist: number; ratio: number; pipEvery: number; main: ViewOpts; pip: ViewOpts }
+interface Tier { tex: number; trees: number; grass: number; shadow: number; fx: number; dist: number; ratio: number; main: ViewOpts; pip: ViewOpts }
 const TIERS: Record<Quality, Tier> = {
-  low: { tex: 512, trees: 0.5, grass: 0.3, shadow: 1024, fx: 0.4, dist: 1100, ratio: 0.8, pipEvery: 5, main: { ao: 0, ssr: false, samples: 0, skySteps: 8, funnelSteps: 22, atmosScale: 0.35, bloomLevels: 3 }, pip: { samples: 0, skySteps: 5, funnelSteps: 12, atmosScale: 0.35, bloomLevels: 0 } },
-  medium: { tex: 1024, trees: 0.8, grass: 0.6, shadow: 2048, fx: 0.7, dist: 1700, ratio: 1, pipEvery: 4, main: { ao: 6, ssr: true, samples: 0, skySteps: 11, funnelSteps: 28, atmosScale: 0.4, bloomLevels: 4 }, pip: { samples: 0, skySteps: 6, funnelSteps: 12, atmosScale: 0.35, bloomLevels: 0 } },
-  high: { tex: 1024, trees: 1, grass: 1, shadow: 2048, fx: 1, dist: 2600, ratio: 1, pipEvery: 4, main: { ao: 8, ssr: true, samples: 0, skySteps: 14, funnelSteps: 34, atmosScale: 0.42, bloomLevels: 4 }, pip: { samples: 0, skySteps: 6, funnelSteps: 14, atmosScale: 0.35, bloomLevels: 0 } },
-  ultra: { tex: 1024, trees: 1.6, grass: 1.5, shadow: 4096, fx: 1.4, dist: 3600, ratio: 1.5, pipEvery: 2, main: { ao: 12, ssr: true, samples: 2, skySteps: 20, funnelSteps: 52, atmosScale: 0.55, bloomLevels: 5 }, pip: { samples: 0, skySteps: 8, funnelSteps: 20, atmosScale: 0.42, bloomLevels: 0 } },
+  low: { tex: 512, trees: 0.5, grass: 0.3, shadow: 1024, fx: 0.4, dist: 1100, ratio: 0.8, main: { ao: 0, ssr: false, samples: 0, skySteps: 8, funnelSteps: 22, atmosScale: 0.35, bloomLevels: 3 }, pip: { samples: 0, skySteps: 5, funnelSteps: 12, atmosScale: 0.35, bloomLevels: 0 } },
+  medium: { tex: 1024, trees: 0.8, grass: 0.6, shadow: 2048, fx: 0.7, dist: 1700, ratio: 1, main: { ao: 6, ssr: true, samples: 0, skySteps: 11, funnelSteps: 28, atmosScale: 0.4, bloomLevels: 4 }, pip: { samples: 0, skySteps: 6, funnelSteps: 12, atmosScale: 0.35, bloomLevels: 0 } },
+  high: { tex: 1024, trees: 1, grass: 1, shadow: 2048, fx: 1, dist: 2600, ratio: 1, main: { ao: 8, ssr: true, samples: 0, skySteps: 14, funnelSteps: 34, atmosScale: 0.42, bloomLevels: 4 }, pip: { samples: 0, skySteps: 6, funnelSteps: 14, atmosScale: 0.35, bloomLevels: 0 } },
+  ultra: { tex: 1024, trees: 1.6, grass: 1.5, shadow: 4096, fx: 1.4, dist: 3600, ratio: 1.5, main: { ao: 12, ssr: true, samples: 2, skySteps: 20, funnelSteps: 52, atmosScale: 0.55, bloomLevels: 5 }, pip: { samples: 0, skySteps: 8, funnelSteps: 20, atmosScale: 0.42, bloomLevels: 0 } },
 };
 
 /** Middles of the truck and the trailer, from their own origins. */
@@ -127,11 +130,9 @@ async function main() {
       voice.preload();
       menu.close();
       if (!game.actorsReady) {
-        if (!actorsLoaded) {
-          $('boot').classList.remove('gone');
-          await boot('Loading traffic', 0.2);
-          await actorsP;
-        }
+        $('boot').classList.remove('gone');
+        await boot('Loading traffic', 0.2);
+        await actorsP;
         game.initActors();
       }
       const go = game.plan(m, stay);
@@ -144,6 +145,11 @@ async function main() {
       layout();
       game.start(m, go);
       input.capture(true);
+      if (!ready.has(shade())) {
+        $('boot').classList.remove('gone');
+        await boot('Warming up the engine', 0.8);
+        prime();
+      }
       if ($('boot').classList.contains('gone')) return;
       draw(1 / 60);
       $('boot-bar').style.width = '100%';
@@ -177,10 +183,10 @@ async function main() {
   const photo: Photo = new Photo($('photo'), canvas, {
     cam: game.cam, view, subject: () => game.truck.p.clone().setY(game.truck.p.y + 0.7), ground: (x, z) => world.land.ground(x, z), clear: (a, b) => game.sight(a, b),
     shoot(full) {
-      const was = scale;
-      if (full && scale < 1) { scale = 1; layout(); }
+      const small = pace.scale < 1;
+      if (full && small) { whole = true; size(); }
       for (let i = full ? 0 : 1; i < 2; i++) draw(0);
-      if (full && was < 1) { scale = was; restore = true; }
+      if (full && small) { whole = false; restore = true; }
     },
     leave() {
       game.outside(false);
@@ -250,20 +256,26 @@ async function main() {
     return t;
   };
 
-  let scale = 1;
+  const pace = new Pace(r.getContext() as WebGL2RenderingContext, `${save.quality} ${innerWidth}x${innerHeight}`, () => { size(); world.lush = [1, 0.65, 0.4][pace.trim]; });
+  /** Full size for a picture, whatever the game is running at. */
+  let whole = false;
   /** Drop back to the working resolution after a full-size picture. */
   let restore = false;
   const own = [new THREE.Matrix4(), new THREE.Matrix4()], last3 = new THREE.Vector3();
-  let cap = 1;
   let rPip = { x: 0, y: 0, w: 1, h: 1 };
   let rFace = { x: 0, y: 0, w: 1, h: 1 };
+  /** Changes the size of the main picture and nothing else. Touching the canvas or the page here would show as a hitch. */
+  const size = () => {
+    const pr = Math.min(devicePixelRatio, tier.ratio), k = whole ? 1 : pace.scale;
+    view.resize(innerWidth * pr * k, innerHeight * pr * k);
+    WIRE_VIEW.value.set(view.w, view.h);
+  };
   const layout = () => {
     const w = innerWidth, h = innerHeight;
     const pr = Math.min(devicePixelRatio, tier.ratio);
     r.setPixelRatio(pr);
     r.setSize(w, h, false);
-    view.resize(w * pr * scale, h * pr * scale);
-    WIRE_VIEW.value.set(view.w, view.h);
+    size();
     const p = hud.pip.getBoundingClientRect();
     const f = hud.face.getBoundingClientRect();
     const subPr = Math.min(pr, 1);
@@ -291,7 +303,7 @@ async function main() {
   const projView = new THREE.Matrix4();
   const look2 = () => ({ ...light.mood.look, bloom: 0 });
   const draw = (dt: number) => {
-    const m = light.mood;
+    const m = light.mood, still = frame === 0 || dt === 0;
     world.scene.environment = env(m);
     world.scene.environmentIntensity = m.look.night ? 0.5 : 0.38;
     game.cam.updateProjectionMatrix();
@@ -299,10 +311,14 @@ async function main() {
     game.cam.getWorldDirection(dir);
     projView.multiplyMatrices(game.cam.projectionMatrix, game.cam.matrixWorldInverse);
     frustum.setFromProjectionMatrix(projView);
-    world.update(dt, game.cam.position, dir, tier.dist, frustum);
+    const reach = tier.dist * [1, 0.7, 0.5][pace.trim];
+    world.update(dt, game.cam.position, dir, reach, frustum);
     game.crowd.place(game.cam);
     r.info.reset();
-    r.shadowMap.needsUpdate = frame === 0 || dt === 0 || frame % 2 === 0;
+    // Every frame: the truck drives half a metre in one, so a shadow drawn every other frame jumps back and forth under it.
+    r.shadowMap.needsUpdate = true;
+    pose(world.scene);
+    pose(wx.scene);
     view.wantBack = game.shield.see(game.cam.position);
     view.render(world.scene, wx.scene, game.cam);
     const u = view.pFinal.u;
@@ -321,12 +337,13 @@ async function main() {
     u.uLens.value = on && (!game.inCab || photo.on) ? Math.min(1, wx.rainAmount * 1.3) * 0.4 : 0;
     view.present(photo.on ? photo.look(m.look) : m.look, null);
     if (!$('hud').hidden && !game.cine) {
-      if (frame % tier.pipEvery === 0) {
+      // The two small pictures take turns, so every frame is about as much work as the last.
+      if (still || frame % 2 === 0) {
         game.pipCam.updateMatrixWorld(true);
         game.pipCam.getWorldDirection(dir);
         projView.multiplyMatrices(game.pipCam.projectionMatrix, game.pipCam.matrixWorldInverse);
         frustum.setFromProjectionMatrix(projView);
-        const pipDist = Math.min(tier.dist, 750);
+        const pipDist = Math.min(reach, 480);
         world.focus(game.pipCam.position, dir, frustum, pipDist);
         const h = game.hero;
         const wasCab = h.cabin.visible, wasWeed = h.weed.root.visible, wasDrv = h.driver.root.visible, wasCrowd = game.crowd.group.visible;
@@ -340,12 +357,12 @@ async function main() {
           h.driver.root.visible = wasDrv;
           game.crowd.group.visible = wasCrowd;
           world.setPipDetail(true);
-          if (pipDist < tier.dist) world.cullParts(game.cam.position, tier.dist);
+          world.cullParts(game.cam.position, reach);
         }
       }
       pip.pFinal.u.uMirror.value = game.pipMirror ? 1 : 0;
       pip.present(look2(), rPip);
-      if (frame === 0 || frame % 3 === 1) {
+      if (still || frame % 2 === 1) {
         face.through(pip.comp.texture, game.pipCam, !game.pipMirror, world.scene.environment);
         face.render(cam2, r, !!tier.main.ao);
       }
@@ -354,57 +371,65 @@ async function main() {
     frame++;
   };
 
-  // Single warmup pass compiles the main, PIP, and facecam pipelines while the boot screen is still up.
+  // Shaders come in two sets, by whether the truck's lamps are lit, so each is got ready before the first mission that needs it.
+  world.scene.matrixWorldAutoUpdate = wx.scene.matrixWorldAutoUpdate = false;
+  const ready = new Set<string>(), shade = () => (light.mood.look.night > 0.01 ? 'night' : 'day');
+  const prime = () => {
+    ready.add(shade());
+    const cine = game.cine, near = game.hero.weed.detail;
+    game.cine = false;
+    $('hud').hidden = false;
+    layout();
+    game.hero.weed.setDetail('full');
+    frame = 0;
+    warm(r, [{ scene: world.scene, cam: game.cam, target: view.scene }, { scene: wx.scene, cam: game.cam, target: view.comp }], [world.debris.group, game.traffic.group, game.cattle.group, game.crowd.group, game.trailer.group], () => draw(1 / 60));
+    game.hero.weed.setDetail(near);
+    game.cine = cine;
+  };
+  // Behind the title there is no traffic yet, so only what the title shows is drawn here.
   $('hud').hidden = false;
   layout();
   game.update(1 / 60);
-  game.hero.weed.setDetail('full');
   draw(1 / 60);
-  game.hero.weed.setDetail('far');
   $('hud').hidden = true;
   if (manual) {
     await actorsP;
     game.initActors();
-  }
+    prime();
+    $('hud').hidden = true;
+  } else void actorsP.then(() => {
+    // Done while the menu is up, unless somebody is quicker than that.
+    if (!menu.open || game.actorsReady) return;
+    game.initActors();
+    prime();
+    $('hud').hidden = true;
+    last = performance.now();
+  }).catch(() => undefined);
   await boot('Ready', 1);
   $('boot').classList.add('gone');
   menu.title();
 
-  let sum = 0, cnt = 0, calm = 0;
   last = performance.now();
+  let refresh = last;
   const tick = (now: number) => {
     if (!manual) requestAnimationFrame(tick);
     // Building a place moves the clock past this frame's own start, so never let time run backwards.
-    const raw = Math.max(0, (now - last) / 1000);
+    const raw = Math.max(0, now - last), gap = now - refresh;
+    refresh = now;
+    if (!pace.due(gap, raw)) return;
     last = now;
-    const dt = Math.min(0.05, raw);
+    const dt = Math.min(0.05, pace.step(raw)), t0 = performance.now();
     menu.poll();
-    if (restore && !(restore = false)) layout();
+    if (restore && !(restore = false)) size();
     if (photo.on) photo.update(dt);
     game.update(dt);
     U.uTime.value += game.phase === 'paused' ? 0 : dt;
+    pace.begin();
     draw(game.phase === 'paused' ? 0 : dt);
-    // Trade resolution for frame rate, and win it back slowly.
-    if (raw < 1.0 && !photo.on) {
-      sum += raw;
-      cnt++;
-      if (cnt === 40 || (cnt >= 10 && sum > 0.45)) {
-        const ms = (sum / cnt) * 1000;
-        if (ms > 21 && scale > 0.5) {
-          if (calm < 0) cap = Math.max(0.5, scale * 0.96);
-          scale = Math.max(0.5, scale * (ms > 40 ? 0.72 : ms > 30 ? 0.8 : 0.9));
-          calm = 0;
-          layout();
-        } else if (ms < 17.6 && ++calm > 8 && scale < cap) {
-          scale = Math.min(cap, scale * 1.08);
-          calm = -3;
-          layout();
-        }
-        sum = cnt = 0;
-      }
-    }
+    pace.end();
+    if (!photo.on && game.phase !== 'paused') pace.note(raw, performance.now() - t0);
   };
-  if (import.meta.env.DEV) Object.assign(window, { bu: { missions: ALL, game, world, wx, view, r, menu, photo, save, draw, tick, U, input, snd, voice, light, THREE, get scale() { return scale; }, set scale(v: number) { scale = cap = v; layout(); } } });
+  if (import.meta.env.DEV) Object.assign(window, { bu: { missions: ALL, game, world, wx, view, r, menu, photo, save, draw, tick, U, input, snd, voice, light, THREE, pace, get scale() { return pace.scale; }, set scale(v: number) { pace.lock(v); } } });
   document.title = 'Back up!';
   if (!manual) requestAnimationFrame(tick);
 }

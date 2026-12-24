@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { clamp, damp, sat } from '../core/math';
+import { clamp, damp, hypot, sat } from '../core/math';
 import { U } from '../storm/shared';
 import { windAt } from '../world/debris';
 import type { Panel } from '../world/panels';
@@ -166,7 +166,7 @@ export class Truck {
       // Traction control and anti-lock brakes: cornering has first call on the grip, drive and braking get what is left.
       const cap = mu * N;
       lon = Math.sign(lon) * Math.min(Math.abs(lon), Math.max(cap * 0.3, Math.sqrt(Math.max(0, cap * cap - lat * lat))));
-      const mag = Math.hypot(lat, lon);
+      const mag = hypot(lat, lon);
       const k = mag > cap ? cap / mag : 1;
       wh.slip = sat((Math.abs(vs) - 2.2) / 6) + (c.brake > 0.5 && Math.abs(vf) > 5 ? 0.6 : 0);
       wh.spin += (vf / RADIUS) * dt;
@@ -261,7 +261,8 @@ export class Truck {
       if (vn > 6 + t.s * 3) {
         const dv = vn * (0.22 + t.s * 0.13);
         this.impulse(o, dv);
-        this.world.fellTree(t, this.v);
+        // Which side of the middle it met, seen the way the truck is going.
+        this.world.fellTree(t, this.v, Math.sign(this.v.x * (t.z - this.p.z) - this.v.z * (t.x - this.p.x)) || 1);
         this.onHit({ speed: dv * 1.7, x: o.cx, y: this.p.y, z: o.cz, nx: o.nx, nz: o.nz, soft: false, kind: 'tree' });
       } else this.resolve(o, 2600, 'tree', null);
     });
@@ -320,7 +321,7 @@ export class Truck {
     const qz = clamp(lz, -HZ, HZ);
     let ex = lx - qx;
     let ez = lz - qz;
-    let d = Math.hypot(ex, ez);
+    let d = hypot(ex, ez);
     if (d >= r) return null;
     let depth = r - d;
     if (d < 1e-4) {

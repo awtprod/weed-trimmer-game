@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { clamp } from '../core/math';
+import { clamp, hypot } from '../core/math';
 import type { View, Look } from '../render/pipeline';
 
 const FILM: Record<string, { name: string; sat: number; tint: [number, number, number]; exp: number; grain: number }> = {
@@ -76,7 +76,7 @@ export class Photo {
       } else {
         // Two fingers: spread to walk forward, slide to step sideways or up.
         const o = [...this.fingers].find(([id]) => id !== e.pointerId)![1];
-        this.walk(-dx * 0.012, dy * 0.012, (Math.hypot(e.clientX - o.x, e.clientY - o.y) - Math.hypot(f.x - o.x, f.y - o.y)) * 0.03);
+        this.walk(-dx * 0.012, dy * 0.012, (hypot(e.clientX - o.x, e.clientY - o.y) - hypot(f.x - o.x, f.y - o.y)) * 0.03);
       }
       this.moved += Math.abs(dx) + Math.abs(dy);
       f.x = e.clientX;
@@ -117,7 +117,7 @@ export class Photo {
       d.copy(this.home).sub(this.pos);
     }
     this.yaw = Math.atan2(d.x, d.z);
-    this.pitch = Math.atan2(d.y, Math.hypot(d.x, d.z));
+    this.pitch = Math.atan2(d.y, hypot(d.x, d.z));
     this.roll = 0;
     this.film = 'live';
     const v = this.home.clone().project(c);

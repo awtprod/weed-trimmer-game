@@ -156,6 +156,7 @@ void main(){
   outColor = vec4(sane(c, 32.0), -0.001 * a);
 }`;
 
+const COPY = /* glsl */ `precision highp float; in vec2 vUv; out vec4 outColor; uniform sampler2D uTex; void main(){ outColor = texture(uTex, vUv); }`;
 const DOWN = /* glsl */ `
 precision highp float; in vec2 vUv; out vec4 outColor; uniform sampler2D uTex; uniform vec2 uPx; uniform float uFirst;
 ${GLSL_SANE}
@@ -314,6 +315,8 @@ class Pass {
     });
     this.mesh = new THREE.Mesh(tri, this.mat);
     this.mesh.frustumCulled = false;
+    this.mesh.matrixAutoUpdate = this.mesh.matrixWorldAutoUpdate = false;
+    this.scene.matrixWorldAutoUpdate = false;
     this.scene.add(this.mesh);
   }
   draw(r: THREE.WebGLRenderer, t: THREE.WebGLRenderTarget | null) {
@@ -338,7 +341,7 @@ const COARSE = 0.62;
 
 /** One camera's full chain: opaque scene, volumetric sky and funnel at reduced size, fog, effects, bloom. */
 export class View {
-  private scene!: THREE.WebGLRenderTarget;
+  scene!: THREE.WebGLRenderTarget;
   private atmos?: THREE.WebGLRenderTarget;
   comp!: THREE.WebGLRenderTarget;
   private mips: THREE.WebGLRenderTarget[] = [];
@@ -357,6 +360,7 @@ export class View {
   private pUp = new Pass(UP, { uTex: { value: null }, uAdd: { value: null }, uPx: { value: new THREE.Vector2() } });
   readonly pFinal: Pass;
   private pBack?: Pass;
+  private pCopy?: Pass;
   private back?: THREE.WebGLRenderTarget;
   /** Set when something in the effects scene needs `FX.uBack`. */
   wantBack = false;
@@ -386,6 +390,8 @@ export class View {
     w = Math.max(16, Math.round(w));
     h = Math.max(16, Math.round(h));
     if (w === this.w && h === this.h) return;
+    // The sky is built up over many frames. Carried over, a change of size does not show in it.
+    const past = this.hist.splice(1, 1)[0], prev = this.r.getRenderTarget();
     this.dispose();
     this.w = w;
     this.h = h;
@@ -402,6 +408,13 @@ export class View {
     this.atmos.setSize(Math.ceil(full.w * COARSE), Math.ceil(full.h * COARSE));
     this.atmos.texture.minFilter = this.atmos.texture.magFilter = THREE.NearestFilter;
     this.hist = [0, 1].map(() => new THREE.WebGLRenderTarget(full.w, full.h, lin));
+    if (past) {
+      this.pCopy ??= new Pass(COPY, { uTex: { value: null } });
+      this.pCopy.u.uTex.value = past.texture;
+      this.pCopy.draw(this.r, this.hist[1]);
+      this.r.setRenderTarget(prev);
+      past.dispose();
+    }
     this.comp = new THREE.WebGLRenderTarget(w, h, lin);
     if (this.opts.ao) {
       this.aoT = new THREE.WebGLRenderTarget(Math.ceil(w / 2), Math.ceil(h / 2), { type: THREE.HalfFloatType, format: THREE.RGFormat, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
@@ -539,7 +552,8 @@ export class View {
     u.uFxaa.value = this.opts.samples === 0 && !this.opts.direct ? 1 : 0;
     r.setRenderTarget(target);
     if (rect) {
-      const H = r.domElement.clientHeight || r.domElement.height;
+      // Asking the page for the canvas height here made the browser lay the whole page out again, twice a frame.
+      const H = r.getSize(_sz).y;
       r.setViewport(rect.x, H - rect.y - rect.h, rect.w, rect.h);
       r.setScissor(rect.x, H - rect.y - rect.h, rect.w, rect.h);
       r.setScissorTest(true);

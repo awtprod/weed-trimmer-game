@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { clamp, smooth } from '../core/math';
+import { clamp, hypot, smooth } from '../core/math';
 import { U } from '../storm/shared';
 import type { CarKind } from '../vehicle/cars';
 import type { Road } from '../world/roads';
@@ -191,7 +191,7 @@ export class Surprises {
       const poles: { s: Structure; d: number }[] = [];
       for (const s of g.world.structures) {
         if (s.kind !== 'pole' || !s.alive) continue;
-        const n = Math.hypot(s.x - g.truck.p.x, s.z - g.truck.p.z) < 330 ? g.world.land.roads.nearest(s.x, s.z, 16, c.road) : null;
+        const n = hypot(s.x - g.truck.p.x, s.z - g.truck.p.z) < 330 ? g.world.land.roads.nearest(s.x, s.z, 16, c.road) : null;
         if (!n) continue;
         let d = (n.s - c.s) * c.dir;
         if (c.road.closed && d < -c.road.length / 2) d += c.road.length;
@@ -220,7 +220,7 @@ export class Surprises {
       say('ev_gone');
     } else if (e === 'rfd') {
       // It comes round the back of the tornado and out across the road, mostly from the side.
-      const t = g.tornado, dx = g.truck.p.x - t.x, dz = g.truck.p.z - t.z, l = Math.hypot(dx, dz) || 1;
+      const t = g.tornado, dx = g.truck.p.x - t.x, dz = g.truck.p.z - t.z, l = hypot(dx, dz) || 1;
       this.blow.set((dx * 0.55 + dz * 0.84) / l, (dz * 0.55 - dx * 0.84) / l);
       this.gust = RFD;
       say('ev_rfd');

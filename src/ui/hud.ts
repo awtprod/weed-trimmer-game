@@ -1,4 +1,4 @@
-import { clamp, sat } from '../core/math';
+import { clamp, hypot, sat } from '../core/math';
 import type { Input } from '../core/input';
 import type { Line } from '../audio/voice';
 import type { World } from '../world/world';
@@ -10,7 +10,8 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', html = '') 
   return e;
 };
 const ARROW = '<svg viewBox="0 0 32 32" aria-hidden="true"><path fill="currentColor" d="M13 4 2 15l11 11v-7h7c3 0 5 2 5 5v4h5v-6c0-6-4-10-10-10h-7z"/></svg>';
-export const fmt = (n: number) => Math.round(n).toLocaleString('en-US');
+const NF = new Intl.NumberFormat('en-US');
+export const fmt = (n: number) => NF.format(Math.round(n));
 
 export interface HudState {
   /** The extra job, with how it is going. */
@@ -289,7 +290,7 @@ export class Hud {
     }
     if (goal) {
       let [gx, gy] = to(goal.x, goal.z);
-      const d = Math.hypot(gx - R, gy - R);
+      const d = hypot(gx - R, gy - R);
       if (d > 132) {
         gx = R + ((gx - R) / d) * 132;
         gy = R + ((gy - R) / d) * 132;

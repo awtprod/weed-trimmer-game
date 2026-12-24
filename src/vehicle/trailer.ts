@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { clamp } from '../core/math';
+import { clamp, hypot } from '../core/math';
 import { windAt } from '../world/debris';
 import type { World } from '../world/world';
 import { Mesher } from './mesher';
@@ -62,7 +62,7 @@ class Loose {
       if (d <= 0) continue;
       deep = Math.max(deep, d);
       const pv = _b.crossVectors(this.w, arm).add(this.v);
-      const down = -pv.y, sx = pv.x, sz = pv.z, slide = Math.hypot(sx, sz);
+      const down = -pv.y, sx = pv.x, sz = pv.z, slide = hypot(sx, sz);
       if (down <= 0) continue;
       hard = Math.max(hard, down);
       this.kick(arm, _n.set(0, 1, 0), down * 1.25);
@@ -176,7 +176,7 @@ export class Trailer {
     // The axle can only roll along its own length, so any hitch swing changes the angle.
     let dx = hx - this.ax;
     let dz = hz - this.az;
-    let l = Math.hypot(dx, dz) || 1;
+    let l = hypot(dx, dz) || 1;
     dx /= l;
     dz /= l;
     const pull = l - LEN;
@@ -212,7 +212,7 @@ export class Trailer {
       this.world.panelsNear(cx, cz, 1.2, (w) => {
         const lx = Math.abs((cx - w.x) * w.c - (cz - w.z) * w.s) - w.hx;
         const lz = Math.abs((cx - w.x) * w.s + (cz - w.z) * w.c) - (w.hz || w.hx);
-        if (Math.hypot(Math.max(0, lx), Math.max(0, lz)) > 1.05 || w.y0 > t.p.y + 1) return;
+        if (hypot(Math.max(0, lx), Math.max(0, lz)) > 1.05 || w.y0 > t.p.y + 1) return;
         if (w.hold < 1e6) this.world.breakPanel(w, t.v);
         t.v.multiplyScalar(w.hold < 1e6 ? 0.85 : 0.2);
         this.bump(t, w.hold < 1e6 ? 0.6 : 1);
@@ -224,7 +224,7 @@ export class Trailer {
         const qx = c.hz === 0 ? 0 : clamp(lx, -c.hx, c.hx);
         const qz = c.hz === 0 ? 0 : clamp(lz, -c.hz, c.hz);
         const r = 1.05 + (c.hz === 0 ? c.hx : 0);
-        const d = Math.hypot(lx - qx, lz - qz);
+        const d = hypot(lx - qx, lz - qz);
         if (d >= r) return;
         if (c.mass < 1e5) {
           this.world.smash(c.owner, t.v);

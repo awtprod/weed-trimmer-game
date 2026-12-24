@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { clamp, Rng } from '../core/math';
+import { clamp, hypot, Rng } from '../core/math';
 import { FX } from '../render/pipeline';
 import type { World } from '../world/world';
 import { GLSL_STORM, U } from './shared';
@@ -297,7 +297,7 @@ void main(){
     this.pm.visible = false;
 
     this.bolt = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.ShaderMaterial({
-      uniforms: { ...FX, uK: { value: 0 } }, transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide,
+      uniforms: { ...FX, uK: { value: 0 } }, transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
       // Brightest wins, so overlapping pieces of the channel do not add up into beads.
       blending: THREE.CustomBlending, blendEquation: THREE.MaxEquation, blendEquationAlpha: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
       vertexShader: `attribute vec3 aTo; attribute vec4 aB; uniform vec2 uRes; varying float vB; varying float vZ; varying vec3 vC; varying vec2 vP; varying float vL;
@@ -342,7 +342,7 @@ void main(){ if (vZ < sceneZ()) discard; float d = length(vec2(vP.x, vP.y - clam
 
   /** Where the truck is, so rain stays out of the cab and lands on the roof. */
   truck(inv: THREE.Matrix4, world: THREE.Matrix4, look: THREE.Vector3) {
-    const l = Math.hypot(look.x, look.z);
+    const l = hypot(look.x, look.z);
     if (l > 0.2) this.pf.set(look.x / l, 0, look.z / l);
     this.uTruckI.value.copy(inv);
     this.body.copy(world);
@@ -389,7 +389,7 @@ void main(){ if (vZ < sceneZ()) discard; float d = length(vec2(vP.x, vP.y - clam
     };
     // Every leg is split and split again, each time kinked by a share of its length.
     const jag = (p: number[], q: number[], w: number, br: number, d: number) => {
-      const l = Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]);
+      const l = hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]);
       if (d === 0 || l < 5) return seg(p, q, w, br);
       const k = l * 0.21, m = [0, 1, 2].map((i) => (p[i] + q[i]) / 2 + (R() - 0.5) * k * (i === 1 ? 0.5 : 1));
       jag(p, m, w, br, d - 1);
@@ -473,7 +473,7 @@ void main(){ if (vZ < sceneZ()) discard; float d = length(vec2(vP.x, vP.y - clam
       p.life += dt;
       const k = Math.exp(-p.drag * dt);
       const dx = p.x - tw.x, dz = p.z - tw.z;
-      const r = Math.hypot(dx, dz) + 1;
+      const r = hypot(dx, dz) + 1;
       const sw = (U.uTR.value.w * 1100 * p.wind) / (r + 30);
       p.vx = p.vx * k + ((dz / r) * sw - (dx / r) * sw * 0.7 + (U.uWind.value.x + U.uGust.value.x * 2) * p.wind * 0.5) * dt;
       p.vz = p.vz * k + ((-dx / r) * sw - (dz / r) * sw * 0.7 + (U.uWind.value.y + U.uGust.value.y * 2) * p.wind * 0.5) * dt;

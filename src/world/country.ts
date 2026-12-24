@@ -1,4 +1,4 @@
-import { Rng } from '../core/math';
+import { hypot, Rng } from '../core/math';
 import { Builder, PartField, Structure } from './parts';
 import { Tex } from './textures';
 
@@ -10,7 +10,7 @@ export function wire(f: PartField, x: number, y: number, z: number, rot: number,
   const b = new Builder(f, 'fence', x, y, z, rot, len * 0.55), rx = -Math.atan2(rise, len);
   b.box(0, 0.55 + rise / 2, len / 2, 0.1, 1.3, 0.1, Tex.Bark, old ? '#6f675b' : '#8c7c69', { hold: 38, rz: old ? 0.13 : 0 });
   b.box(0, 0.55, 0, 0.05, 1.2, 0.05, Tex.Rust, '#5b6a58', { hold: 38 });
-  for (const h of [0.42, 0.74, 1.04]) b.box(0, h, 0, 0.016, 0.016, Math.hypot(len, rise), Tex.Rust, '#8f8a83', { rx, hold: 34 });
+  for (const h of [0.42, 0.74, 1.04]) b.box(0, h, 0, 0.016, 0.016, hypot(len, rise), Tex.Rust, '#8f8a83', { rx, hold: 34 });
   b.collide(0, 0, 0.1, len / 2, 1.1, 30);
   return b.st;
 }
@@ -149,7 +149,7 @@ export function mast(f: PartField, x: number, y: number, z: number, rot: number)
   for (let i = 0; i < n; i++) {
     const h = H / n, y0 = i * h + h / 2, c = i % 2 ? '#e7e6e1' : '#b5402f', o = { hold: 78 - i * 2 };
     for (const [px, pz] of [[0, w], [-w * 0.87, -w / 2], [w * 0.87, -w / 2]]) b.box(px, y0, pz, 0.1, h + 0.02, 0.1, Tex.Plain, c, o);
-    for (const s of [-1, 1]) { b.box(0, y0, -w / 2, 0.05, Math.hypot(h, w * 1.7), 0.05, Tex.Plain, c, { ...o, rz: s * Math.atan2(w * 1.7, h) }); b.box(s * w * 0.43, y0, w * 0.25, 0.05, Math.hypot(h, w * 1.7), 0.05, Tex.Plain, c, { ...o, ry: s * 1.05, rz: Math.atan2(w * 1.7, h) }); }
+    for (const s of [-1, 1]) { b.box(0, y0, -w / 2, 0.05, hypot(h, w * 1.7), 0.05, Tex.Plain, c, { ...o, rz: s * Math.atan2(w * 1.7, h) }); b.box(s * w * 0.43, y0, w * 0.25, 0.05, hypot(h, w * 1.7), 0.05, Tex.Plain, c, { ...o, ry: s * 1.05, rz: Math.atan2(w * 1.7, h) }); }
   }
   for (const h of [47, 55]) for (let k = 0; k < 3; k++) { const a = k * 2.094 + 0.5; b.box(Math.sin(a) * 1.1, h, Math.cos(a) * 1.1, 0.34, 2.2, 0.16, Tex.Plain, '#e2e3df', { ry: a, hold: 56 }); b.box(Math.sin(a) * 0.7, h, Math.cos(a) * 0.7, 0.08, 0.08, 0.9, Tex.Plain, GALV, { ry: a, hold: 56 }); }
   b.add('cyl', 0.9, 38, 0, 1.3, 0.5, 1.3, Tex.Plain, '#e2e3df', { rz: Math.PI / 2, hold: 54 });
@@ -166,14 +166,14 @@ export const ARMS: [number, number][] = [[-5.6, 21], [5.6, 21], [-6.6, 26], [6.6
 export function pylon(f: PartField, x: number, y: number, z: number, rot: number): Structure {
   const b = new Builder(f, 'pylon', x, y, z, rot, 5), at = (h: number) => (h < 18 ? 3.3 - h * 0.125 : 1.05 - (h - 18) * 0.03), H = [0, 5, 9.5, 13.5, 17, 20.5, 25.5, 30.5, 34];
   for (let i = 0; i < H.length - 1; i++) {
-    const a = H[i], c = H[i + 1], ra = at(a), rc = at(c), l = c - a, o = { hold: 92 - i * 3 }, m = (a + c) / 2, w = ra + rc, d = Math.hypot(w, l), t = Math.atan2(w, l);
+    const a = H[i], c = H[i + 1], ra = at(a), rc = at(c), l = c - a, o = { hold: 92 - i * 3 }, m = (a + c) / 2, w = ra + rc, d = hypot(w, l), t = Math.atan2(w, l);
     for (const s of [-1, 1]) for (const q of [-1, 1]) b.box((s * w) / 2, m, (q * w) / 2, 0.17, l + 0.08, 0.17, Tex.Plain, GALV, { ...o, rz: s * Math.atan2(ra - rc, l), rx: -q * Math.atan2(ra - rc, l) });
     for (const s of [-1, 1]) for (const q of [-1, 1]) { b.box(0, m, (s * w) / 2, 0.08, d, 0.08, Tex.Plain, GALV, { ...o, rz: q * t }); b.box((s * w) / 2, m, 0, 0.08, d, 0.08, Tex.Plain, GALV, { ...o, rx: q * t }); }
   }
   for (const [ax, ay] of ARMS.slice(0, 6)) {
     const l = Math.abs(ax), s = Math.sign(ax);
     b.box(ax / 2, ay + 1.5, 0, l, 0.12, 0.3, Tex.Plain, GALV, { hold: 62 });
-    b.box(ax / 2, ay + 2.2, 0, Math.hypot(l, 1.4), 0.08, 0.1, Tex.Plain, GALV, { rz: -s * Math.atan2(1.4, l), hold: 62 });
+    b.box(ax / 2, ay + 2.2, 0, hypot(l, 1.4), 0.08, 0.1, Tex.Plain, GALV, { rz: -s * Math.atan2(1.4, l), hold: 62 });
     b.add('cyl', ax * 0.98, ay + 0.75, 0, 0.17, 1.5, 0.17, Tex.Plain, '#6f8b85', { hold: 58 });
   }
   b.add('cone', 0, 35.3, 0, 1.6, 2.6, 1.6, Tex.Plain, GALV, { hold: 60 });

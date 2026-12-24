@@ -1,4 +1,4 @@
-import { Rng } from '../core/math';
+import { hypot, Rng } from '../core/math';
 import { Builder, PartField, Structure } from './parts';
 import { Tex } from './textures';
 
@@ -38,7 +38,7 @@ export function pumpjack(f: PartField, x: number, y: number, z: number, rot: num
   { const [yy, zz] = at(4.55, -1.2); b.box(0, yy / 2, zz, 0.05, yy, 0.05, Tex.Plain, '#3b3d3c', { hold: 50 }); b.add('cyl', 0, 0.8, zz, 0.45, 1.6, 0.45, Tex.Rust, '#6b4a34', { hold: 90 }); }
   for (const e of [-1, 1]) {
     const [yy, zz] = at(-3.6);
-    b.box(e * 0.72, (yy + 1.7) / 2, (zz - 3.1) / 2, 0.12, Math.hypot(yy - 1.7, zz + 3.1), 0.12, Tex.Rust, paint, { rx: Math.atan2(zz + 3.1, yy - 1.7) * 0.5, hold: 54 });
+    b.box(e * 0.72, (yy + 1.7) / 2, (zz - 3.1) / 2, 0.12, hypot(yy - 1.7, zz + 3.1), 0.12, Tex.Rust, paint, { rx: Math.atan2(zz + 3.1, yy - 1.7) * 0.5, hold: 54 });
     b.box(e * 0.78, 1.8, -2.9, 0.26, 2.7, 1.05, Tex.Rust, '#3a3c3b', { rx: nod * 3, hold: 58 });
   }
   b.box(0, 1, -2.9, 1.1, 1.7, 1.3, Tex.Rust, '#5d625f', { hold: 66 });

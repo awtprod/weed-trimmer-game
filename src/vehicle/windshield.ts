@@ -1,11 +1,11 @@
 import * as THREE from 'three';
-import { clamp } from '../core/math';
+import { clamp, hypot } from '../core/math';
 import { FX } from '../render/pipeline';
 import { U } from '../storm/shared';
 import type { Hero } from './hero';
 
 /** Foot and head of the glass in the truck's own space, and its height along the slope. */
-const Y0 = 0.712, Z0 = 1.17, RISE = 0.467, RUN = 0.387, TALL = Math.hypot(RISE, RUN), HALF = 0.98;
+const Y0 = 0.712, Z0 = 1.17, RISE = 0.467, RUN = 0.387, TALL = hypot(RISE, RUN), HALF = 0.98;
 const MAX = 24;
 /** Where the wipers turn, how long they are, and how far they swing. */
 const PIV = [0.55, -0.38], ARM = 0.57, REST = 0.07, SWING = 1.95;
@@ -115,7 +115,7 @@ void main(){
   float k = max(smoothstep(0.0075, 0.0055, bl), smoothstep(0.0075, 0.0055, ar)); o = mix(o, vec4(vec3(0.012) + sky * 0.05 * smoothstep(0.004, 0.0, abs(bl - 0.003)), 1.0), k);
   if (o.a < 0.004) discard; gl_FragColor = o;
 }`,
-      transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide,
+      transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
     }));
     this.mesh.frustumCulled = false;
     this.mesh.matrixAutoUpdate = false;
@@ -137,8 +137,8 @@ void main(){
   }
   private add(x: number, y: number, R: number) {
     // Damaged glass breaks further instead of again.
-    const near = this.list.find((q) => Math.hypot(q.x - x, q.y - y) < 0.05);
-    if (near) near.R = Math.min(1.2, Math.hypot(near.R, R));
+    const near = this.list.find((q) => hypot(q.x - x, q.y - y) < 0.05);
+    if (near) near.R = Math.min(1.2, hypot(near.R, R));
     else {
       if (this.list.length >= MAX) this.list.splice(this.list.reduce((b, q, i, l) => (q.R < l[b].R ? i : b), 0), 1);
       this.list.push({ x, y, r: 0.004, R });
@@ -169,7 +169,7 @@ void main(){
   }
   /** Whether it needs a copy of the picture behind it to look through its water. */
   see(cam: THREE.Vector3) {
-    const m = this.mesh.matrix.elements, d = Math.hypot(m[12] - cam.x, m[13] - cam.y, m[14] - cam.z);
+    const m = this.mesh.matrix.elements, d = hypot(m[12] - cam.x, m[13] - cam.y, m[14] - cam.z);
     this.mesh.visible = d < 45;
     return this.mesh.visible && d < 14 && this.uWet.value > 0.01;
   }

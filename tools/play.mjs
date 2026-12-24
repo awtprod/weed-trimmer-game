@@ -51,6 +51,7 @@ for (const mark of marks) {
       g.update(1 / 60);
       bu.world.storm?.(1 / 60);
       bu.world.debris.update(1 / 60);
+      bu.world.timber?.update(1 / 60, bu.world.debris.body);
       { const n = bu.world.land.roads.nearest(g.truck.p.x, g.truck.p.z, 60); window.offn = n?.dist; window.latmax = Math.max(window.latmax ?? 0, n ? n.dist : 99); }
       if (k++ % (window.every ?? 600) === 0) rows.push(`t${g.t.toFixed(0)} ${g.phase} prog ${g.prog.toFixed(0)} gap ${g.tornado.gapTo(g.truck.p.x, g.truck.p.z).toFixed(0)} v ${g.truck.long.toFixed(1)} hp ${g.truck.health.toFixed(0)} score ${g.score.toFixed(0)} view ${g.viewers.toFixed(0)} cars ${g.traffic.active} lane ${(window.lane ?? 0).toFixed(1)} off ${latmax.toFixed(1)} now ${window.offn?.toFixed(1)} a ${g.trailer.angle.toFixed(2)} st ${bu.input.steer.toFixed(2)}`);
     }

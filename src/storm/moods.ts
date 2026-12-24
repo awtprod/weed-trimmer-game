@@ -66,6 +66,7 @@ export const MOODS = {
 } satisfies Record<string, Mood>;
 export type MoodId = keyof typeof MOODS;
 
+const _x = new THREE.Vector3(), _y = new THREE.Vector3();
 export class Lighting {
   readonly hemi = new THREE.HemisphereLight();
   readonly sun = new THREE.DirectionalLight();
@@ -124,10 +125,11 @@ export class Lighting {
   }
 
   update(focus: THREE.Vector3) {
-    // Snap to shadow-map texels so shadows do not shimmer as the truck moves.
-    const t = this.sun.target.position;
-    t.set(Math.round(focus.x / 2) * 2, focus.y, Math.round(focus.z / 2) * 2);
-    this.sun.position.copy(t).addScaledVector(this.from, 200);
+    // The shadow picture moves in steps of exactly one of its own pixels, across and up as the light sees it, so shadow edges stand still as the truck moves.
+    const t = this.sun.target.position, z = this.from, x = _x.set(z.z, 0, -z.x).normalize(), y = _y.crossVectors(z, x), px = 124 / this.sun.shadow.mapSize.x;
+    const a = Math.round(focus.dot(x) / px) * px, b = Math.round(focus.dot(y) / px) * px, c = Math.round(focus.dot(z) / 4) * 4;
+    t.set(0, 0, 0).addScaledVector(x, a).addScaledVector(y, b).addScaledVector(z, c);
+    this.sun.position.copy(t).addScaledVector(z, 200);
     this.bolt.target.position.copy(focus);
     this.bolt.position.copy(focus).addScaledVector(U.uFlashDir.value, 300);
     this.bolt.position.y += 160;

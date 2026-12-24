@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { clamp, damp, Rng } from '../core/math';
+import { clamp, damp, hypot, Rng } from '../core/math';
 import { Person } from '../chars/person';
 import { part } from '../core/assets';
 import { U } from '../storm/shared';
@@ -186,7 +186,7 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`);
     shProxy.receiveShadow = false;
     this.body.add(shProxy);
 
-    this.glass = new THREE.MeshStandardMaterial({ color: '#0d1413', transparent: true, opacity: 0.34, roughness: 0.03, metalness: 0.3, envMapIntensity: 2.4, side: THREE.DoubleSide, depthWrite: false });
+    this.glass = new THREE.MeshStandardMaterial({ color: '#0d1413', transparent: true, opacity: 0.34, roughness: 0.03, metalness: 0.3, envMapIntensity: 2.4, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false });
     const pane = put(part('hero', 'glass')!, this.glass, false);
     pane.renderOrder = 5;
     // Cracks spread as a net; the worst hit pieces of it are gone and you can see in.
@@ -459,7 +459,7 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`);
     for (const q of this.bolts) q.o.position.copy(q.rest).add(q.m.off);
     this.skirts.forEach((s) => (s.position.y = -0.28 - a * 0.36));
     this.spikes.forEach((s) => ((s.position.y = -0.08 - a * 0.85), (s.visible = a > 0.01)));
-    this.mast.rotation.y += dt * (3 + Math.min(40, Math.hypot(U.uWind.value.x, U.uWind.value.y) + t.speed));
+    this.mast.rotation.y += dt * (3 + Math.min(40, hypot(U.uWind.value.x, U.uWind.value.y) + t.speed));
     this.dish.rotation.y = time * 1.6;
     const bl = Math.sin(time * 9) > 0 ? 1 : 0.05;
     this.amber.emissiveIntensity = bl * (1.2 + night * 2.5);

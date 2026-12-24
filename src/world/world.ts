@@ -1,8 +1,10 @@
 import * as THREE from 'three';
-import { clamp, hash2, noise2, Rng, SpatialHash } from '../core/math';
+import { pose, settle } from '../render/pose';
+import { clamp, hash2, hypot, noise2, Rng, SpatialHash } from '../core/math';
 import { U } from '../storm/shared';
 import type { Broken } from './broken';
 import { Debris, windAt } from './debris';
+import { Timber } from './timber';
 import { Forest, Grass, Tree } from './flora';
 import * as Kit from './kit';
 import * as Marks from './marks';
@@ -41,6 +43,7 @@ export class World {
   land!: Land;
   forest!: Forest;
   debris!: Debris;
+  timber!: Timber;
   signs!: Signs;
   structures: Structure[] = [];
   colliders = new SpatialHash<Collider>(24);
@@ -74,6 +77,9 @@ export class World {
   private brokenSpans: Span[] = [];
   private wakeT = 0;
   private waited = 0;
+  /** Share of the grass to draw. */
+  lush = 1;
+  private oldParts: THREE.InstancedMesh[] = [];
   destroyed = 0;
   /** Gas station on Highway 9 where the first mission ends, and other named places. */
   places: Record<string, { x: number; z: number }> = {};
@@ -91,6 +97,7 @@ export class World {
     this.sweep();
     if (this.place) {
       this.old = this.all;
+      this.oldParts = this.field.meshes;
       this.waste = [this.land.heightTex, this.land.landTex, this.signs.tex];
     }
     this.waited = 0;
@@ -112,7 +119,7 @@ export class World {
     this.destroyed = 0;
     this.signs = new Signs();
     this.land = new Land(this.place);
-    this.forest = new Forest(this.detail);
+    this.forest = new Forest(this.detail, this.land.heightTex);
     this.field = new PartField(this.mat);
     this.town();
     this.farms();
@@ -128,13 +135,16 @@ export class World {
     this.terrain = new TerrainMesh(this.land, this.surf);
     this.grass = new Grass(this.land, this.grassDensity);
     this.verge = new Verge(this.land, Math.min(1.4, this.grassDensity));
-    this.debris = new Debris(this.land, this.mat, this.forest.farGeo, this.forest.mats);
+    this.debris = new Debris(this.land, this.mat);
+    this.timber = new Timber(this.land, this.forest);
     paletteOf(this.place.pal).forEach((c, i) => U.uPal.value[i].set(...c));
     U.uGrow.value = [...this.place.grow];
     U.uVeg.value.set(...this.place.veg);
     if (this.old) this.scene.remove(this.old);
     this.all = new THREE.Group();
-    this.all.add(this.terrain.group, buildRoads(this.land, this.surf), buildRiver(this.land), this.field.group, this.forest.group, this.signs.mesh, this.grass.group, this.verge.group, this.debris.group, this.wires);
+    this.all.add(this.terrain.group, buildRoads(this.land, this.surf), buildRiver(this.land), this.field.group, this.forest.group, this.signs.mesh, this.grass.group, this.verge.group, this.debris.group, this.timber.group, this.wires);
+    // None of it moves as a whole: pieces are written straight into the batches. Only the ground's rings follow the camera.
+    for (const o of this.all.children) if (o !== this.terrain.group) settle(o);
     this.scene.add(this.all);
   }
   /** Frees the last location. Its shaders are the same as this one's, so this waits until they are in use again. */
@@ -144,7 +154,7 @@ export class World {
     this.old = null;
     for (const t of this.waste) t.dispose();
     const kept = new Set<unknown>([this.mat]);
-    old.traverse((o) => {
+    const drop = (o: THREE.Object3D) => {
       const m = o as THREE.Mesh;
       if (!m.isMesh) return;
       m.geometry.dispose();
@@ -154,7 +164,11 @@ export class World {
         q.dispose();
       }
       if ((m as unknown as THREE.InstancedMesh).isInstancedMesh) (m as unknown as THREE.InstancedMesh).dispose();
-    });
+    };
+    // Batches out of sight are not in the scene, so they are named one by one.
+    this.oldParts.forEach(drop);
+    this.oldParts = [];
+    old.traverse((o) => { if (o.parent) drop(o); });
   }
 
   get partCount() {
@@ -169,7 +183,7 @@ export class World {
     this.near.add(s.x, s.z, s);
     // Buildings are met wall by wall. Everything else is one simple shape.
     if (BUILDINGS.has(s.kind)) this.buildings.add(s.x, s.z, s, s.r + 3);
-    else for (const c of s.colliders) this.colliders.add(c.x, c.z, c, Math.hypot(c.hx, c.hz));
+    else for (const c of s.colliders) this.colliders.add(c.x, c.z, c, hypot(c.hx, c.hz));
     if (pad) this.addOccupied(s.x, s.z, pad);
     return s;
   }
@@ -339,7 +353,7 @@ export class World {
       this.reg(Kit.fence(f, p.x, L.terrain(p.x, p.z), p.z, face + Math.PI / 2, true));
     }
     // Gravel drive back to the road.
-    const D = Math.hypot(road.x - x, road.z - z);
+    const D = hypot(road.x - x, road.z - z);
     for (let d = 8; d < D - 2; d += 3) L.paint(x + ((road.x - x) * d) / D, z + ((road.z - z) * d) / D, 4, Field.Yard, 0.9);
   }
 
@@ -405,7 +419,7 @@ export class World {
     // Sprinklers stretch from the middle of a round field to its edge, wherever they were when the power went.
     if (M.pivot) for (let cx = -4, made = 0; cx < 4 && made < M.pivot; cx++) for (let cz = -4; cz < 4; cz++) {
       const [sx, sz] = this.place.size, x = (cx + 0.5) * sx, z = (cz + 0.5) * sz;
-      if (Math.max(Math.abs(x), Math.abs(z)) > HALF - 90 || L.fieldAt(x, z).type === Field.Pasture || Math.hypot(x, z) < 560) continue;
+      if (Math.max(Math.abs(x), Math.abs(z)) > HALF - 90 || L.fieldAt(x, z).type === Field.Pasture || hypot(x, z) < 560) continue;
       const a = hash2(cx, cz + 5) * 6.28, S = 47;
       for (let i = 0; i < 8; i++) {
         const x0 = x + Math.sin(a) * S * i, z0 = z + Math.cos(a) * S * i, x1 = x0 + Math.sin(a) * S, z1 = z0 + Math.cos(a) * S;
@@ -441,7 +455,7 @@ export class World {
       if (!flat(x, z, 14)) return false;
       const y = L.flatten(x, z, 19), at = (a: number, b: number) => [x + a * Math.cos(face) + b * Math.sin(face), z - a * Math.sin(face) + b * Math.cos(face)] as const, k = r.next();
       L.paint(x, z, 24, Field.Yard, 0.12);
-      drive(s, side, Math.hypot(s.x - x, s.z - z) - s.road.half - 9);
+      drive(s, side, hypot(s.x - x, s.z - z) - s.road.half - 9);
       this.reg(k < 0.42 ? Kit.ranch(f, r, x, y, z, face) : k < 0.72 ? Kit.farmhouse(f, r, x, y, z, face) : Kit.mobileHome(f, r, x, y, z, face), 13);
       const c = at(0.5, 13); L.paint(c[0], c[1], 5, Field.Yard, 0.8);
       this.drives.push({ x: c[0], z: c[1], h: face + r.range(-0.2, 0.2) + (r.chance(0.5) ? Math.PI : 0), up: 0 });
@@ -503,7 +517,7 @@ export class World {
     // The big line crosses the county in long straight runs and takes no notice of anything.
     for (const [x0, z0, x1, z1] of [[-2900, 760, 2900, 1240], [-980, -2900, -1500, 2900]]) {
       let prev: Structure | null = null;
-      const l = Math.hypot(x1 - x0, z1 - z0), n = Math.round(l / 235), h = Math.atan2(x1 - x0, z1 - z0);
+      const l = hypot(x1 - x0, z1 - z0), n = Math.round(l / 235), h = Math.atan2(x1 - x0, z1 - z0);
       for (let i = 0; i <= n; i++) {
         let hit: Structure | null = null;
         // Shuffled along until its feet are clear.
@@ -533,7 +547,7 @@ export class World {
       return [x, z] as const;
     };
     const run = (ax: number, az: number, bx: number, bz: number, id: number) => {
-      const l = Math.hypot(bx - ax, bz - az), k = hash2(id * 1.7, id * 0.31 + 9), kind = k < hedge ? 0 : k < hedge + trees ? 1 : k < hedge + trees + wire ? 2 : k < hedge + trees + wire + lane ? 3 : 4;
+      const l = hypot(bx - ax, bz - az), k = hash2(id * 1.7, id * 0.31 + 9), kind = k < hedge ? 0 : k < hedge + trees ? 1 : k < hedge + trees + wire ? 2 : k < hedge + trees + wire + lane ? 3 : 4;
       if (kind === 4) return;
       const step = [3.4, 7.5, 8, 4][kind], tree = r.pick(P.trees.kinds.filter((v) => v !== 3)), old = r.chance(0.4), gap = r.range(0.1, 0.9);
       for (let d = 0; d < l; d += step) {
@@ -546,7 +560,7 @@ export class World {
           this.forest.plant(x + r.range(-0.8, 0.8), y - 0.08, z + r.range(-0.8, 0.8), r.chance(0.07) ? tree : 4, r.chance(0.07) ? r.range(...P.trees.size) : r.range(0.7, 1.5), r.range(0, 6));
         } else if (kind === 1) { if (!r.chance(0.14)) this.forest.plant(x + r.range(-1, 1), y - 0.1, z + r.range(-1, 1), r.chance(0.8) ? tree : r.pick(P.trees.kinds), r.range(...P.trees.size), r.range(0, 6)); if (r.chance(0.4)) this.forest.plant(x + r.range(-3, 3), y - 0.08, z + r.range(-3, 3), 4, r.range(0.5, 1.2), r.range(0, 6)); }
         else if (kind === 2) {
-          const [x1, z1] = real(ax + ((bx - ax) * (d + step)) / l, az + ((bz - az) * (d + step)) / l), y1 = L.terrain(x1, z1), len = Math.hypot(x1 - x, z1 - z);
+          const [x1, z1] = real(ax + ((bx - ax) * (d + step)) / l, az + ((bz - az) * (d + step)) / l), y1 = L.terrain(x1, z1), len = hypot(x1 - x, z1 - z);
           if (len < 12) this.reg(Country.wire(f, (x + x1) / 2, (y + y1) / 2, (z + z1) / 2, Math.atan2(x1 - x, z1 - z), len, y1 - y, old));
         } else L.paint(x, z, 3.1, Field.Yard, 0.75);
       }
@@ -742,7 +756,7 @@ export class World {
     for (let x = -HALF + 80; x < HALF - 80; x += 27)
       for (let z = -HALF + 80; z < HALF - 80; z += 31) {
         if (hash2(x, z) > 0.42 || L.field(x, z) !== Field.Cut || !this.clearOfRoad(x, z, 14) || !this.free(x, z, 3)) continue;
-        if (Math.hypot(x, z) > 2700) continue;
+        if (hypot(x, z) > 2700) continue;
         this.reg(Kit.hayBale(this.field, x + hash2(z, x) * 9, L.terrain(x, z), z, hash2(x, z) * 9));
       }
   }
@@ -768,7 +782,7 @@ export class World {
       }
       if (s.big) {
         // The big line: long, deep curves from arm to arm.
-        const l = Math.hypot(s.b.x - s.a.x, s.b.z - s.a.z), nx = (s.b.z - s.a.z) / l, nz = -(s.b.x - s.a.x) / l;
+        const l = hypot(s.b.x - s.a.x, s.b.z - s.a.z), nx = (s.b.z - s.a.z) / l, nz = -(s.b.x - s.a.x) / l;
         for (const [ax, ay] of Country.ARMS) for (let k = 0; k < 16; k++) for (const t of [k / 16, (k + 1) / 16])
           pos.push(s.a.x + nx * ax + (s.b.x - s.a.x) * t, s.a.y + ay + (s.b.y - s.a.y) * t - 4 * (ax ? l * 0.026 : l * 0.018) * t * (1 - t), s.a.z + nz * ax + (s.b.z - s.a.z) * t);
         s.n = pos.length / 3 - s.start;
@@ -793,7 +807,7 @@ export class World {
     g.setAttribute('aB', new THREE.InterleavedBufferAttribute(this.wireBuf, 3, 3));
     g.instanceCount = pos.length / 6;
     const wm = new THREE.ShaderMaterial({
-      side: THREE.DoubleSide, transparent: true, depthWrite: false, uniforms: { uView: WIRE_VIEW },
+      side: THREE.DoubleSide, forceSinglePass: true, transparent: true, depthWrite: false, uniforms: { uView: WIRE_VIEW },
       // Laid over whatever is behind by its share of the pixel. Alpha carries that share on to the sky, which is drawn later.
       blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
       vertexShader: `attribute vec3 aA; attribute vec3 aB; uniform vec2 uView; varying float vA; varying float vN; varying float vW;
@@ -835,14 +849,14 @@ void main(){ vec4 a = viewMatrix * vec4(aA, 1.0), b = viewMatrix * vec4(aB, 1.0)
     this.buildings.query(x, z, r, (s) => {
       if (this.seen.get(s) === id) return;
       this.seen.set(s, id);
-      if (s.alive && Math.hypot(s.x - x, s.z - z) < s.r + r + 4) f(s);
+      if (s.alive && hypot(s.x - x, s.z - z) < s.r + r + 4) f(s);
     });
   }
   /** Standing pieces of wall near a point. */
   panelsNear(x: number, z: number, r: number, f: (p: Panel) => void) {
     this.lots(x, z, r, (s) => {
       s.panels ??= panelsOf(s);
-      for (const p of s.panels) if (p.part.live && Math.hypot(p.x - x, p.z - z) < r + p.hx + p.hz) f(p);
+      for (const p of s.panels) if (p.part.live && hypot(p.x - x, p.z - z) < r + p.hx + p.hz) f(p);
     });
   }
 
@@ -858,7 +872,7 @@ void main(){ vec4 a = viewMatrix * vec4(aA, 1.0), b = viewMatrix * vec4(aB, 1.0)
         const { x: sx, y: sy, z: sz } = p.size;
         // Posts and trim flick past too quickly to be worth dodging.
         if (sx + sy + sz - Math.max(sx, sy, sz) - Math.min(sx, sy, sz) < 0.6) continue;
-        if (Math.hypot(p.pos.x - a.x, p.pos.z - a.z) > len + Math.max(sx, sy, sz)) continue;
+        if (hypot(p.pos.x - a.x, p.pos.z - a.z) > len + Math.max(sx, sy, sz)) continue;
         _iq.copy(p.quat).invert();
         _o.copy(a).sub(p.pos).applyQuaternion(_iq);
         _e.copy(b).sub(a).applyQuaternion(_iq);
@@ -905,7 +919,7 @@ void main(){ vec4 a = viewMatrix * vec4(aA, 1.0), b = viewMatrix * vec4(aB, 1.0)
       }
     }
     const g = this.signAt.get(s);
-    if (g?.alive && Math.hypot(g.x - k.x, g.z - k.z) < 3.4) this.dropSign(s);
+    if (g?.alive && hypot(g.x - k.x, g.z - k.z) < 3.4) this.dropSign(s);
     this.sag(s);
   }
   private drop(s: Structure, p: Part) {
@@ -963,7 +977,7 @@ void main(){ vec4 a = viewMatrix * vec4(aA, 1.0), b = viewMatrix * vec4(aB, 1.0)
       if (!p.live || (low.has(p) && up >= 0.5)) continue;
       let all = 0, now = 0;
       for (const k of walls) {
-        const w = 1 / (1 + Math.hypot(k.x - p.pos.x, k.z - p.pos.z));
+        const w = 1 / (1 + hypot(k.x - p.pos.x, k.z - p.pos.z));
         all += w;
         if (k.part.live) now += w;
       }
@@ -1011,6 +1025,7 @@ void main(){ vec4 a = viewMatrix * vec4(aA, 1.0), b = viewMatrix * vec4(aB, 1.0)
     this.brokenSpans = [];
     this.wireBackup.clear();
     this.debris.clear();
+    this.timber.clear();
     this.destroyed = 0;
   }
 
@@ -1054,13 +1069,13 @@ void main(){ vec4 a = viewMatrix * vec4(aA, 1.0), b = viewMatrix * vec4(aB, 1.0)
     const reach = R.x * 2.6 + 45;
     this.near.query(p.x, p.z, reach, (s) => {
       if (!s.alive) return;
-      const d = Math.hypot(s.x - p.x, s.z - p.z);
+      const d = hypot(s.x - p.x, s.z - p.z);
       if (d > reach + s.r) return;
       let n = 0;
       for (const part of s.parts) {
         if (!part.live) continue;
         windAt(part.pos.x, part.pos.y, part.pos.z, _w);
-        const v = Math.hypot(_w.x, _w.z) + _w.y * 0.5;
+        const v = hypot(_w.x, _w.z) + _w.y * 0.5;
         const over = v - part.hold;
         if (over <= 0 || Math.random() > over * 0.075 * dt * 4) continue;
         if (++n > 9) break;
@@ -1074,11 +1089,11 @@ void main(){ vec4 a = viewMatrix * vec4(aA, 1.0), b = viewMatrix * vec4(aB, 1.0)
     this.treeHash.query(p.x, p.z, reach, (t) => {
       if (!t.alive) return;
       windAt(t.x, t.y + 5, t.z, _w);
-      const v = Math.hypot(_w.x, _w.z);
+      const v = hypot(_w.x, _w.z);
       // Uprooted from about 40 m/s, snapped by 47.
       if (v > 40 && Math.random() < (v - 40) * 0.05 * dt) {
         this.forest.set(t, false);
-        this.debris.spawnTree(t);
+        this.timber.uproot(t);
         this.onBreak({ kind: 'tree', x: t.x, y: t.y, z: t.z, by: 'storm' });
       }
     });
@@ -1114,12 +1129,16 @@ void main(){ vec4 a = viewMatrix * vec4(aA, 1.0), b = viewMatrix * vec4(aB, 1.0)
     }
   }
 
-  /** Trees near a point, for collisions. */
-  fellTree(t: Tree, vel: THREE.Vector3) {
+  /** The truck breaks a tree off. `side`: which side of the truck met it. */
+  fellTree(t: Tree, vel: THREE.Vector3, side: number) {
     this.forest.set(t, false);
-    const d = this.debris.spawnTree(t);
-    d.v.set(vel.x * 0.35, 0.6, vel.z * 0.35);
-    d.w.set(vel.z * 0.09, (Math.random() - 0.5) * 0.5, -vel.x * 0.09);
+    this.timber.fell(t, vel, side);
+    // What is left standing where it broke off.
+    const md = this.forest.size(t.model), w = md.trunk * t.s * 2.1, h = 0.28 + Math.random() * 0.16;
+    if (w > 0.2) {
+      const d = this.debris.spawn({ prim: 'cyl', pos: new THREE.Vector3(t.x, this.land.ground(t.x, t.z) + h / 2 - 0.05, t.z), quat: new THREE.Quaternion(), size: new THREE.Vector3(w, h, w), color: new THREE.Color('#6b543b'), tex: Tex.BarnWood, emis: 0, hold: 0, index: 0, live: false }, _d.set(0, 0, 0), 0);
+      d.rest = 1.25;
+    }
     this.onBreak({ kind: 'tree', x: t.x, y: t.y, z: t.z, by: 'car' });
   }
   treesNear(x: number, z: number, r: number, f: (t: Tree) => void) {
@@ -1130,7 +1149,9 @@ void main(){ vec4 a = viewMatrix * vec4(aA, 1.0), b = viewMatrix * vec4(aB, 1.0)
     if (this.old && ++this.waited > 4) this.sweep();
     this.storm(dt);
     this.debris.update(dt);
+    this.timber.update(dt, this.debris.body);
     this.terrain.update(cam);
+    this.grass.share = this.lush;
     this.grass.update(cam, dir, frustum);
     this.verge.update(cam);
     this.orbit.update(frustum);
@@ -1141,13 +1162,18 @@ void main(){ vec4 a = viewMatrix * vec4(aA, 1.0), b = viewMatrix * vec4(aB, 1.0)
   /** Fast repositioning for a second camera in the same frame. */
   focus(cam: THREE.Vector3, _dir: THREE.Vector3, _frustum?: THREE.Frustum, viewDist?: number) {
     this.terrain.update(cam);
-    if (viewDist !== undefined) this.field.cull(cam, viewDist);
+    pose(this.terrain.group);
+    if (viewDist !== undefined) {
+      this.field.cull(cam, viewDist);
+      this.forest.reach(viewDist);
+    }
   }
   setPipDetail(on: boolean) {
     this.grass.group.visible = this.verge.group.visible = this.orbit.group.visible = on;
   }
   cullParts(cam: THREE.Vector3, viewDist: number) {
     this.field.cull(cam, viewDist);
+    this.forest.reach(viewDist);
   }
 
   road(id: string): Road {

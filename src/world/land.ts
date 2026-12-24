@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { clamp, hash2, lerp, noise2, sat, smooth } from '../core/math';
+import { clamp, hash2, hypot, lerp, noise2, sat, smooth } from '../core/math';
 import { Place } from './places';
 import { HALF, RoadNet, WORLD } from './roads';
 
@@ -363,7 +363,7 @@ export class Land {
     const { fields: F, size: [sx, sz], pivots } = this.place;
     if (pivots) {
       // Round irrigated fields inside square sections, with whatever grows on its own in the corners.
-      const cx = Math.floor(x / sx), cz = Math.floor(z / sz), h = hash2(cx * 3 + 7, cz * 5 + 1), r = Math.hypot(x - (cx + 0.5) * sx, z - (cz + 0.5) * sz);
+      const cx = Math.floor(x / sx), cz = Math.floor(z / sz), h = hash2(cx * 3 + 7, cz * 5 + 1), r = hypot(x - (cx + 0.5) * sx, z - (cz + 0.5) * sz);
       if (h < 0.55) return r < sx * 0.485 ? { type: h < 0.2 ? Field.Corn : h < 0.42 ? Field.Wheat : h < 0.48 ? Field.Plowed : Field.Cut, dir: h > 0.3 ? 1 : 0, id: h } : { type: Field.Pasture, dir: 0, id: h };
     }
     const wx = x + (noise2(x / 420, z / 420 + 50) - 0.5) * 60;

@@ -1,4 +1,4 @@
-import { clamp, damp, lerp, TAU } from '../core/math';
+import { clamp, damp, hypot, lerp, TAU } from '../core/math';
 import type { Road } from '../world/roads';
 import type { World } from '../world/world';
 import { build, FORM_KEYS, Form, FormId, FORMS } from './forms';
@@ -170,7 +170,7 @@ export class Tornado {
 
   /** Remaining distance from the core edge to a point. */
   gapTo(x: number, z: number) {
-    return Math.hypot(x - this.x, z - this.z) - this.core;
+    return hypot(x - this.x, z - this.z) - this.core;
   }
 
   /** Off the road and coming straight for the truck. */
@@ -221,7 +221,7 @@ export class Tornado {
         this.speed = damp(this.speed, Math.max(v, Math.min(c.max, 13)), 1.3, dt);
         const dx = truck.x - this.x;
         const dz = truck.z - this.z;
-        const d = Math.hypot(dx, dz) || 1;
+        const d = hypot(dx, dz) || 1;
         this.x += (dx / d) * Math.min(d, this.speed * dt);
         this.z += (dz / d) * Math.min(d, this.speed * dt);
         this.write(dt, (this.x - px) / Math.max(dt, 1e-4), (this.z - pz) / Math.max(dt, 1e-4));
@@ -243,7 +243,7 @@ export class Tornado {
     } else if (this.aim) {
       const dx = this.aim.x - this.x;
       const dz = this.aim.z - this.z;
-      const d = Math.hypot(dx, dz);
+      const d = hypot(dx, dz);
       this.speed = damp(this.speed, d > 4 ? this.aim.v : 0, 1, dt);
       if (d > 0.5) {
         this.x += (dx / d) * this.speed * dt;
@@ -251,7 +251,7 @@ export class Tornado {
       }
     } else if (this.wander) {
       const to = Math.atan2(truck.x - this.x, truck.z - this.z);
-      const d = Math.hypot(truck.x - this.x, truck.z - this.z);
+      const d = hypot(truck.x - this.x, truck.z - this.z);
       const bias = d > 900 ? 1 : 0.35;
       const turn = Math.atan2(Math.sin(to - this.heading), Math.cos(to - this.heading));
       this.heading += (turn * bias * 0.3 + Math.sin(this.t * 0.21) * 0.22 + Math.sin(this.t * 0.07 + 2) * 0.2) * dt;
@@ -281,7 +281,7 @@ export class Tornado {
       q.a += (dt * q.pace * this.peak) / (q.out * rc);
       for (const o of L) {
         if (o === q || o.t <= 0 || q.t <= 0 || o.size > q.size) continue;
-        const gap = Math.hypot(Math.cos(q.a) * q.out - Math.cos(o.a) * o.out, Math.sin(q.a) * q.out - Math.sin(o.a) * o.out);
+        const gap = hypot(Math.cos(q.a) * q.out - Math.cos(o.a) * o.out, Math.sin(q.a) * q.out - Math.sin(o.a) * o.out);
         if (gap < 0.8 * q.size) {
           o.t = 0;
           q.size = Math.min(0.27, q.size * 1.12);
@@ -296,17 +296,17 @@ export class Tornado {
     const s = this.shape;
     const y = this.world.land.terrain(this.x, this.z);
     U.uTPos.value.set(this.x, y, this.z);
-    const go = Math.min(1, 30 / (Math.hypot(vx, vz) + 0.01));
+    const go = Math.min(1, 30 / (hypot(vx, vz) + 0.01));
     U.uTMove.value.set(damp(U.uTMove.value.x, vx * go, 1.5, dt), damp(U.uTMove.value.y, vz * go, 1.5, dt));
     // Close to the truck the funnel leans back under its parent storm, so the wall cloud and base stand in view behind it instead of straight overhead.
     const eye = U.uEye.value;
-    const dx = this.x - this.seen.x, dz = this.z - this.seen.z, d = Math.hypot(dx, dz);
+    const dx = this.x - this.seen.x, dz = this.z - this.seen.z, d = hypot(dx, dz);
     if (d > 20) {
       const q = dt ? 1 - Math.exp(-0.55 * dt) : 1;
       this.away.x = lerp(this.away.x, dx / d, q);
       this.away.z = lerp(this.away.z, dz / d, q);
     }
-    const al = Math.hypot(this.away.x, this.away.z) || 1, ax = this.away.x / al, az = this.away.z / al;
+    const al = hypot(this.away.x, this.away.z) || 1, ax = this.away.x / al, az = this.away.z / al;
     const wall = clamp(s.r1 * 1.05 + 110, 190, 440);
     const h = s.h + eye * 260;
     // Never quite the same from one moment to the next: it tightens a little as it strengthens, and lifts its foot now and then. The parent

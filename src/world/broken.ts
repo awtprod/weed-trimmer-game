@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { Rng } from '../core/math';
+import { hypot, Rng } from '../core/math';
 
 type Bend = (p: THREE.Vector3, r: (salt: number) => number) => void;
 
@@ -113,7 +113,7 @@ export const BROKEN = {
   },
   /** A pole or pipe, long way up, snapped at both ends. */
   pole: (seed: number) => deform(new THREE.CylinderGeometry(0.5, 0.5, 1, 9, 3), seed, (p, r) => {
-    if (Math.abs(p.y) > 0.49 && Math.hypot(p.x, p.z) > 0.1) p.y -= Math.sign(p.y) * r(1) * 0.12;
+    if (Math.abs(p.y) > 0.49 && hypot(p.x, p.z) > 0.1) p.y -= Math.sign(p.y) * r(1) * 0.12;
     p.x += 0.25 * Math.sin(p.y * 3 + seed);
   }),
   /** Domes, tanks and round bushes: stove in and lumpy. */

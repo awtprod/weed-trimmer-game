@@ -75,7 +75,7 @@ export class Person {
   private headsetMesh: THREE.Mesh | null = null;
   private headsetStd: THREE.MeshStandardMaterial | null = null;
   private headsetFar: THREE.MeshLambertMaterial | null = null;
-  private detail: PersonDetail = 'full';
+  detail: PersonDetail = 'full';
   gesture: Gesture = 'brace';
   /** 0..1 from the voice level. */
   open = 0;

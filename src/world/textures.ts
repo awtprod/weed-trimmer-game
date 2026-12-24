@@ -1,6 +1,39 @@
 import * as THREE from 'three';
 
 /** Surface layers. Photo surfaces come from files (tools/art/surfaces.py), the rest are drawn on the GPU at load. */
+/** Shadows on grass and leaves: one softened look-up in a random spot instead of five. Nobody can see the difference on something that thin, and there is a lot of it. */
+export const THIN_SHADOW = THREE.ShaderChunk.shadowmap_pars_fragment.replace(/shadow = \(\s*texture\([\s\S]*?\) \* 0\.2;/, 'shadow = texture( shadowMap, vec3( shadowCoord.xy + ( vec2( phi / PI2, fract( phi * 7.31 ) ) - 0.5 ) * 1.6 * radius, shadowCoord.z ) );');
+
+/**
+ * Small plants: the sun's shadow is looked up at each corner of a leaf instead of at each dot of the picture. They stand several deep in front of each other, so
+ * most of those dots are never seen, and a blade is smaller than the blur at a shadow's edge anyway.
+ */
+export function shadeByCorner(s: { vertexShader: string; fragmentShader: string }) {
+  s.vertexShader = s.vertexShader
+    .replace('#include <shadowmap_pars_vertex>', `#include <shadowmap_pars_vertex>
+varying float vShade;
+#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
+uniform sampler2DShadow directionalShadowMap[ NUM_DIR_LIGHT_SHADOWS ];
+#endif`)
+    .replace('#include <shadowmap_vertex>', `#include <shadowmap_vertex>
+vShade = 1.0;
+#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
+{ vec3 c = vDirectionalShadowCoord[ 0 ].xyz / vDirectionalShadowCoord[ 0 ].w; float b = directionalLightShadows[ 0 ].shadowBias;
+#ifdef USE_REVERSED_DEPTH_BUFFER
+  c.z -= b;
+#else
+  c.z += b;
+#endif
+  if (c.x >= 0.0 && c.x <= 1.0 && c.y >= 0.0 && c.y <= 1.0 && c.z <= 1.0) {
+    vec2 e = 0.7 * directionalLightShadows[ 0 ].shadowRadius / directionalLightShadows[ 0 ].shadowMapSize;
+    vShade = mix(1.0, 0.5 * (textureLod(directionalShadowMap[ 0 ], vec3(c.xy + e, c.z), 0.0) + textureLod(directionalShadowMap[ 0 ], vec3(c.xy - e, c.z), 0.0)), directionalLightShadows[ 0 ].shadowIntensity);
+  } }
+#endif`);
+  s.fragmentShader = s.fragmentShader
+    .replace('#include <common>', '#include <common>\nvarying float vShade;')
+    .replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replace(/getShadow\( directionalShadowMap\[ i \][^;]*?vDirectionalShadowCoord\[ i \] \)/, 'vShade'));
+}
+
 export enum Tex {
   Plain, Clapboard, Shingle, Brick, Corrugated, BarnWood, Concrete, Rust, Hay, Bark, Hide, Stucco, Window, Door, Storefront, GarageDoor,
   Grass, Weeds, Dirt, Gravel, Asphalt, Soil,

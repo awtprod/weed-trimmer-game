@@ -172,6 +172,10 @@ export class PartField {
   readonly group = new THREE.Group();
   private pending = new Map<string, Part[]>();
   count = 0;
+  /** Every batch. Only those near enough to draw are hung in the scene, because just walking past the rest costs time in every pass. */
+  readonly meshes: THREE.InstancedMesh[] = [];
+  /** Middle, radius and reach of each batch. */
+  private spots = new Float32Array(0);
   constructor(readonly mat: THREE.Material) {}
 
   add(p: Part) {
@@ -207,8 +211,10 @@ export class PartField {
       mesh.castShadow = mesh.receiveShadow = true;
       mesh.matrixAutoUpdate = false;
       mesh.userData.reach = +k.split('|')[3] || 1e9;
-      this.group.add(mesh);
+      mesh.matrixWorldAutoUpdate = false;
+      this.meshes.push(mesh);
     }
+    this.spots = new Float32Array(this.meshes.flatMap((m) => { const b = m.boundingSphere!; return [b.center.x, b.center.z, b.radius, m.userData.reach]; }));
     this.pending.clear();
   }
 
@@ -225,11 +231,14 @@ export class PartField {
     p.mesh.instanceMatrix.needsUpdate = true;
   }
   cull(cam: THREE.Vector3, max: number) {
-    for (const o of this.group.children as THREE.InstancedMesh[]) {
-      const b = o.boundingSphere!;
-      const d = Math.hypot(b.center.x - cam.x, b.center.z - cam.z) - b.radius;
-      o.visible = d < Math.min(max, o.userData.reach);
-      o.castShadow = d < 90;
+    const near = this.group.children, S = this.spots, { x, z } = cam;
+    near.length = 0;
+    for (let i = 0, k = 0; i < this.meshes.length; i++, k += 4) {
+      const dx = S[k] - x, dz = S[k + 1] - z, reach = Math.min(max, S[k + 3]) + S[k + 2], d2 = dx * dx + dz * dz;
+      if (d2 >= reach * reach) continue;
+      const o = this.meshes[i];
+      o.castShadow = d2 < (90 + S[k + 2]) ** 2;
+      near.push(o);
     }
   }
 }

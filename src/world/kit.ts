@@ -1,4 +1,4 @@
-import { Rng } from '../core/math';
+import { hypot, Rng } from '../core/math';
 import { Builder, PartField, Structure } from './parts';
 import { Tex } from './textures';
 
@@ -58,7 +58,7 @@ function shutters(b: Builder, x: number, y: number, z: number, w: number, h: num
 
 /** Wall split into panels, so the storm can peel it one sheet at a time. */
 function wall(b: Builder, x0: number, z0: number, x1: number, z1: number, y0: number, h: number, tex: Tex, col: string, panel = 2.6) {
-  const L = Math.hypot(x1 - x0, z1 - z0);
+  const L = hypot(x1 - x0, z1 - z0);
   const n = Math.max(1, Math.round(L / panel));
   const alongX = Math.abs(x1 - x0) > Math.abs(z1 - z0);
   for (let i = 0; i < n; i++) {
@@ -72,7 +72,7 @@ function wall(b: Builder, x0: number, z0: number, x1: number, z1: number, y0: nu
 
 function gable(b: Builder, x: number, y: number, z: number, w: number, d: number, rise: number, roof: string, wallTex: Tex, wallCol: string, tex = Tex.Shingle, over = 0.45) {
   const a = Math.atan2(rise, w / 2);
-  const L = Math.hypot(w / 2, rise) + over;
+  const L = hypot(w / 2, rise) + over;
   const n = Math.max(2, Math.round(d / 2.6));
   for (const s of [-1, 1])
     for (let i = 0; i < n; i++)
@@ -111,7 +111,7 @@ export function farmhouse(f: PartField, r: Rng, x: number, y: number, z: number,
   gable(b, 0, 0.5 + h, 0, w, d, rise, roof, Tex.Clapboard, col);
   dress(b, r, w, d, 0.5 + h, 0.5, false);
   // Boards along the slopes of each gable end, a vent up in the peak, and a pipe or two through the roof.
-  const ga = Math.atan2(rise, w / 2), gl = Math.hypot(w / 2, rise) + 0.45;
+  const ga = Math.atan2(rise, w / 2), gl = hypot(w / 2, rise) + 0.45;
   for (const s of [-1, 1]) {
     for (const q of [-1, 1]) b.box(q * (w / 4 + 0.2), 0.5 + h + rise / 2 - 0.1, s * (d / 2 + 0.44), gl, 0.2, 0.05, Tex.Plain, TRIM, { rz: -q * ga, hold: 31 });
     b.box(0, 0.5 + h + rise * 0.55, s * (d / 2 + 0.03), 0.6, 0.8, 0.08, Tex.GarageDoor, '#d9d5c8', { hold: 40 });
@@ -166,7 +166,7 @@ export function ranch(f: PartField, r: Rng, x: number, y: number, z: number, rot
   const n = Math.round(w / 2.6);
   for (const s of [-1, 1])
     for (let i = 0; i < n; i++)
-      b.box(-(w + 1) / 2 + ((i + 0.5) / n) * (w + 1), 3 + rise / 2, s * (d / 4 + 0.2), (w + 1) / n, 0.12, Math.hypot(d / 2, rise) + 0.5, Tex.Shingle, roof, { rx: s * a, hold: 36 });
+      b.box(-(w + 1) / 2 + ((i + 0.5) / n) * (w + 1), 3 + rise / 2, s * (d / 4 + 0.2), (w + 1) / n, 0.12, hypot(d / 2, rise) + 0.5, Tex.Shingle, roof, { rx: s * a, hold: 36 });
   b.add('prism', 0, 3 + rise / 2, 0, d - 0.05, rise, w, Tex.Clapboard, col, { ry: Math.PI / 2, hold: 46 });
   dress(b, r, w, d, 3, 0.2, true);
   b.box(0, 3 + rise + 0.08, 0, w + 1, 0.1, 0.32, Tex.Plain, roof, { hold: 34 });
@@ -218,8 +218,8 @@ export function barn(f: PartField, r: Rng, x: number, y: number, z: number, rot:
   for (const s of [-1, 1])
     for (let i = 0; i < n; i++) {
       const zz = -(d + 0.8) / 2 + ((i + 0.5) / n) * (d + 0.8);
-      b.box(s * (w / 2 - lw / 2 + 0.12), h + lh / 2, zz, 0.12, Math.hypot(lw, lh) + 0.5, (d + 0.8) / n, Tex.Corrugated, red ? '#b9bcb8' : '#7f3a30', { rz: s * Math.atan2(lw, lh), hold: 34 });
-      b.box(s * (uw / 2), h + lh + uh / 2, zz, Math.hypot(uw, uh) + 0.1, 0.12, (d + 0.8) / n, Tex.Corrugated, red ? '#c4c7c2' : '#8a4034', { rz: -s * Math.atan2(uh, uw), hold: 31 });
+      b.box(s * (w / 2 - lw / 2 + 0.12), h + lh / 2, zz, 0.12, hypot(lw, lh) + 0.5, (d + 0.8) / n, Tex.Corrugated, red ? '#b9bcb8' : '#7f3a30', { rz: s * Math.atan2(lw, lh), hold: 34 });
+      b.box(s * (uw / 2), h + lh + uh / 2, zz, hypot(uw, uh) + 0.1, 0.12, (d + 0.8) / n, Tex.Corrugated, red ? '#c4c7c2' : '#8a4034', { rz: -s * Math.atan2(uh, uw), hold: 31 });
     }
   for (const s of [-1, 1]) {
     b.box(0, h + lh / 2, s * (d / 2 - 0.05), w - lw, lh, 0.14, Tex.BarnWood, col, { hold: 40 });
@@ -304,7 +304,7 @@ export function windmill(f: PartField, x: number, y: number, z: number, rot: num
 }
 
 export function shop(f: PartField, r: Rng, x: number, y: number, z: number, rot: number, w: number, d: number): Structure {
-  const b = new Builder(f, 'shop', x, y, z, rot, Math.hypot(w, d) / 2 + 1);
+  const b = new Builder(f, 'shop', x, y, z, rot, hypot(w, d) / 2 + 1);
   const col = r.pick(BRICK);
   const floors = r.chance(0.55) ? 2 : 1;
   const h = floors * 3.9 + 0.9;

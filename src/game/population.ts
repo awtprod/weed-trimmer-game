@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { clamp, damp, Rng, sat, smooth } from '../core/math';
+import { clamp, damp, hypot, Rng, sat, smooth } from '../core/math';
 import { U, leanAt } from '../storm/shared';
 import { luck, stance } from '../storm/survey';
 import { Act, Extras } from '../chars/extras';
@@ -105,7 +105,8 @@ export class Traffic {
   onHit: (c: Car, speed: number) => void = () => {};
   onNearMiss: (c: Car) => void = () => {};
   private gear = carMaterial(NIGHT);
-  private glass = new THREE.MeshStandardMaterial({ color: '#0b1012', transparent: true, opacity: 0.72, roughness: 0.04, metalness: 0.2, envMapIntensity: 2.2, side: THREE.DoubleSide });
+  // One pass, not back then front: three.js works the shader out again for each of those, for every car, every frame.
+  private glass = new THREE.MeshStandardMaterial({ color: '#0b1012', transparent: true, opacity: 0.72, roughness: 0.04, metalness: 0.2, envMapIntensity: 2.2, side: THREE.DoubleSide, forceSinglePass: true });
   private cracked = shatterproof(this.glass);
   private rng = new Rng(4);
 
@@ -218,24 +219,24 @@ export class Traffic {
   /** Pushed along on its wheels: it skids once the wind beats its tyres, swings end on like a weathervane, where there is less than half as much of it to push, and rolls only if the wind gets to its limit. */
   private slide(c: Car, dt: number) {
     windAt(c.p.x, c.p.y + 1, c.p.z, _w);
-    const wx = _w.x, wz = _w.z, blow = Math.hypot(wx, wz) * TEN, off = Math.atan2(wx, wz) - c.heading;
+    const wx = _w.x, wz = _w.z, blow = hypot(wx, wz) * TEN, off = Math.atan2(wx, wz) - c.heading;
     if (blow > c.odds.roll * stance(off)) {
       c.skid = false;
       // Over it goes, away from the wind.
       c.v.x += wx * 0.1;
       c.v.z += wz * 0.1;
       c.v.y += 3;
-      c.w.set(wz, 0, -wx).multiplyScalar(4 / Math.max(1, Math.hypot(wx, wz))).add(_v.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5));
+      c.w.set(wz, 0, -wx).multiplyScalar(4 / Math.max(1, hypot(wx, wz))).add(_v.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5));
       if (c.panes) c.panes.visible = false;
       return;
     }
-    const rx = wx - c.v.x, rz = wz - c.v.z, rl = Math.hypot(rx, rz), grip = 0.7 * 9.8, push = ((grip * (rl * TEN) ** 2) / c.odds.slide ** 2) * (c.v.x || c.v.z ? 0.42 + 0.58 * Math.abs(Math.sin(off)) : 1);
-    const ax = (rx / (rl + 0.01)) * push, az = (rz / (rl + 0.01)) * push, sp = Math.hypot(c.v.x, c.v.z);
+    const rx = wx - c.v.x, rz = wz - c.v.z, rl = hypot(rx, rz), grip = 0.7 * 9.8, push = ((grip * (rl * TEN) ** 2) / c.odds.slide ** 2) * (c.v.x || c.v.z ? 0.42 + 0.58 * Math.abs(Math.sin(off)) : 1);
+    const ax = (rx / (rl + 0.01)) * push, az = (rz / (rl + 0.01)) * push, sp = hypot(c.v.x, c.v.z);
     if (sp > 0.05 || push > grip) {
       c.v.x += ax * dt;
       c.v.z += az * dt;
       // Tyres scrub off a fixed amount however fast it goes, and it stops dead when that is more than it has.
-      const n = Math.hypot(c.v.x, c.v.z), f = Math.max(0, n - (grip + 0.7 * n) * dt) / (n + 1e-6);
+      const n = hypot(c.v.x, c.v.z), f = Math.max(0, n - (grip + 0.7 * n) * dt) / (n + 1e-6);
       c.v.x *= f;
       c.v.z *= f;
       c.w.y += (Math.sin(2 * off) * 0.9 * Math.min(1.5, push / grip) - 1.6 * c.w.y) * dt;
@@ -264,7 +265,7 @@ export class Traffic {
     c.state = 'loose';
     c.skid = false;
     c.fly = null;
-    c.ride = { a: Math.atan2(dz, dx), r: Math.hypot(dx, dz), h: Math.max(0.2, c.p.y - tp.y), top: (6 + clamp((U.uTV.value.y - 48) / 32, 0.12, 1.1) * (45 + Math.random() * 65)) * light, t: 0 };
+    c.ride = { a: Math.atan2(dz, dx), r: hypot(dx, dz), h: Math.max(0.2, c.p.y - tp.y), top: (6 + clamp((U.uTV.value.y - 48) / 32, 0.12, 1.1) * (45 + Math.random() * 65)) * light, t: 0 };
     c.w.set(Math.random() - 0.5, (Math.random() - 0.5) * 0.7, Math.random() - 0.5).normalize().multiplyScalar(1.5 + Math.random() * 2);
     if (c.panes) c.panes.visible = false;
     this.onLift(c);
@@ -287,7 +288,7 @@ export class Traffic {
     if (left > 0.12 || q.t < 2.2) return;
     // It lets go where the throw will not land on the truck, or on the road it still has to use.
     const T = Math.sqrt((2 * q.h) / 9.8), x = c.p.x + (c.v.x + ca * 7) * T * 0.9, z = c.p.z + (c.v.z + sa * 7) * T * 0.9;
-    const away = Math.hypot(x - truck.p.x, z - truck.p.z), out = Math.hypot(x - tp.x, z - tp.z) > Math.hypot(truck.p.x - tp.x, truck.p.z - tp.z) - 25;
+    const away = hypot(x - truck.p.x, z - truck.p.z), out = hypot(x - tp.x, z - tp.z) > hypot(truck.p.x - tp.x, truck.p.z - tp.z) - 25;
     if (q.t < 16 && (away < 45 || (out && this.world.land.roads.nearest(x, z, 16)))) return;
     c.ride = null;
     c.v.x += ca * 7;
@@ -300,7 +301,7 @@ export class Traffic {
   sight(a: THREE.Vector3, b: THREE.Vector3, pad = 0.3) {
     let best = 1;
     for (const c of this.cars) {
-      if (!c.on || c.ride || Math.hypot(c.p.x - a.x, c.p.z - a.z) > a.distanceTo(b) + c.model.len) continue;
+      if (!c.on || c.ride || hypot(c.p.x - a.x, c.p.z - a.z) > a.distanceTo(b) + c.model.len) continue;
       best = Math.min(best, this.through(c, a, b, pad));
     }
     return best;
@@ -361,14 +362,14 @@ export class Traffic {
     let here = 0;
     for (const c of this.cars) {
       if (!c.on || !c.spot) continue;
-      if (c.state === 'parked' && Math.hypot(c.p.x - x, c.p.z - z) > 330) this.drop(c);
+      if (c.state === 'parked' && hypot(c.p.x - x, c.p.z - z) > 330) this.drop(c);
       else here++;
     }
     if (here > 5 || this.cars.length - this.active < 11) return;
     let best = null, bd = 300;
     for (const q of this.world.drives) {
-      const d = Math.hypot(q.x - x, q.z - z);
-      if (d > bd || d < (here ? 110 : 14) || this.cars.some((c) => c.on && (c.spot === q || Math.hypot(c.p.x - q.x, c.p.z - q.z) < 6))) continue;
+      const d = hypot(q.x - x, q.z - z);
+      if (d > bd || d < (here ? 110 : 14) || this.cars.some((c) => c.on && (c.spot === q || hypot(c.p.x - q.x, c.p.z - q.z) < 6))) continue;
       best = q;
       bd = d;
     }
@@ -403,7 +404,7 @@ export class Traffic {
       c.hitT -= dt;
       const dx = truck.p.x - c.p.x;
       const dz = truck.p.z - c.p.z;
-      const d = Math.hypot(dx, dz);
+      const d = hypot(dx, dz);
       if (d > 620) {
         c.on = false;
         c.group.visible = false;
@@ -433,8 +434,8 @@ export class Traffic {
         // Most cars a tornado hits are pushed along on their wheels. Few go over.
         // Somebody at the wheel can hold it up to 47 m/s, which is what a chase pickup and a research car sat through without moving.
         // For play, anything on your way out holds on until 75, or the road you need fills up with sliding cars.
-        const tp = U.uTPos.value, out = Math.hypot(c.p.x - tp.x, c.p.z - tp.z) > Math.hypot(truck.p.x - tp.x, truck.p.z - tp.z) - 12;
-        if (Math.hypot(_w.x, _w.z) * TEN > Math.max(c.odds.slide, out ? 75 : c.state === 'drive' ? 47 : 0)) {
+        const tp = U.uTPos.value, out = hypot(c.p.x - tp.x, c.p.z - tp.z) > hypot(truck.p.x - tp.x, truck.p.z - tp.z) - 12;
+        if (hypot(_w.x, _w.z) * TEN > Math.max(c.odds.slide, out ? 75 : c.state === 'drive' ? 47 : 0)) {
           c.state = 'loose';
           c.skid = true;
           c.w.set(0, 0, 0);
@@ -470,7 +471,7 @@ export class Traffic {
       // Nothing the core goes over stays where it was.
       if (!c.ride && !c.fly && U.uTR.value.w > 0.6 && c.p.y < U.uTPos.value.y + 14) {
         const tp = U.uTPos.value, rc = U.uTR.value.x * 1.4 + 12;
-        if (Math.hypot(c.p.x - tp.x, c.p.z - tp.z) < rc * 0.8) this.lift(c);
+        if (hypot(c.p.x - tp.x, c.p.z - tp.z) < rc * 0.8) this.lift(c);
       }
 
       if (!c.ride) this.contact(c, truck, s, co);
@@ -516,12 +517,12 @@ export class Traffic {
     const at = _v.set(x - c.p.x, 0, z - c.p.z).applyQuaternion(_q);
     const lx = clamp(at.x, -c.model.wid, c.model.wid), lz = clamp(at.z, -c.model.len / 2, c.model.len / 2);
     const n = _w.set(nx, 0, nz).applyQuaternion(_q);
-    const nl = Math.hypot(n.x, n.z) || 1, ux = n.x / nl, uz = n.z / nl;
+    const nl = hypot(n.x, n.z) || 1, ux = n.x / nl, uz = n.z / nl;
     const D = Math.min(0.55, amount * 0.44), L = 0.45 + amount * 1.05, w0 = 0.35 + amount * 0.45, w1 = 0.95 + amount * 0.8;
     for (let i = 0, v = 0; i < a.length; i += 3, v++) {
       const px = rest[i], py = rest[i + 1], pz = rest[i + 2], dx = px - lx, dz = pz - lz;
       const s = dx * ux + dz * uz, side = Math.abs(dz * ux - dx * uz);
-      if (s > L || side > w1 || Math.hypot(a[i] - px, a[i + 2] - pz) > 0.62) continue;
+      if (s > L || side > w1 || hypot(a[i] - px, a[i + 2] - pz) > 0.62) continue;
       const w = (1 - smooth(w0, w1, side)) * (1 - 0.45 * smooth(1.05, 1.5, py)), t = clamp(s / L, 0, 1);
       if (w < 0.01) continue;
       const r = Math.sin(px * 7.3 + py * 4.1 + 1.7) * 0.5 + Math.sin(pz * 6.1 - py * 8.3 + px * 3.7) * 0.5;
@@ -535,7 +536,7 @@ export class Traffic {
     if (g.index) reshade(a, g.index.array, g.userData.norm, g.userData.flat, g.getAttribute('normal') as THREE.BufferAttribute);
     // A wheel caught in it is knocked out of line.
     c.wheels.forEach((m, i) => {
-      const [wx, , wz] = c.model.wheels[i], near = Math.hypot(wx - lx, wz - lz);
+      const [wx, , wz] = c.model.wheels[i], near = hypot(wx - lx, wz - lz);
       if (near > 1 || amount < 0.4) return;
       const o = m.parent!, k = amount * (1 - near) * 0.5;
       o.rotation.z = Math.sign(wx) * k * (wx < 0 ? -1 : 1);
@@ -733,7 +734,7 @@ export class Cattle {
     let n = 0;
     for (const c of this.cows) {
       if (!c.on) continue;
-      if (c.state !== 'roof' && !c.target && Math.hypot(c.p.x - at.x, c.p.z - at.z) > 420) this.remove(c);
+      if (c.state !== 'roof' && !c.target && hypot(c.p.x - at.x, c.p.z - at.z) > 420) this.remove(c);
       else n++;
     }
     for (let k = 0; k < 4 && n < want; k++) {
@@ -755,7 +756,7 @@ export class Cattle {
       if (!c.on || c.state === 'roof') continue;
       const dx = c.p.x - truck.p.x;
       const dz = c.p.z - truck.p.z;
-      const d = Math.hypot(dx, dz);
+      const d = hypot(dx, dz);
       c.t -= dt;
       if (c.state === 'air' || c.state === 'down') {
         if (c.target) {
@@ -796,7 +797,7 @@ export class Cattle {
         } else {
           const tx = c.p.x - U.uTPos.value.x;
           const tz = c.p.z - U.uTPos.value.z;
-          const td = U.uTR.value.w > 0.3 ? Math.hypot(tx, tz) : 1e9;
+          const td = U.uTR.value.w > 0.3 ? hypot(tx, tz) : 1e9;
           if (d < 26 && truck.speed > 4) {
             c.state = 'run';
             c.heading = Math.atan2(dx, dz) + Math.sin(c.i) * 0.5;
@@ -857,7 +858,7 @@ export class Cattle {
       this.herd.mesh.setMatrixAt(n, _m.compose(c.p, c.q, _v.set(1, 1, 1)));
       this.herd.anim.setXYZ(n, c.animX, c.animY, c.i);
       n++;
-      if (!near && (c.state === 'roof' || Math.hypot(c.p.x - this.eye.x, c.p.z - this.eye.z) < 90)) near = true;
+      if (!near && (c.state === 'roof' || hypot(c.p.x - this.eye.x, c.p.z - this.eye.z) < 90)) near = true;
     }
     this.herd.mesh.count = n;
     this.herd.mesh.visible = n > 0;
@@ -933,9 +934,9 @@ export class Crowd {
   private drop(f: Soul) { f.on = false; this.busy[f.who]--; }
   populate(at: THREE.Vector3, dx: number, dz: number, road: Road | null, s: number, town: boolean) {
     let n = 0;
-    for (const f of this.folk) if (f.on) { if (Math.hypot(f.p.x - at.x, f.p.z - at.z) > 330) this.drop(f); else n++; }
+    for (const f of this.folk) if (f.on) { if (hypot(f.p.x - at.x, f.p.z - at.z) > 330) this.drop(f); else n++; }
     if (!road || n > (town ? 34 : 9)) return;
-    const l = Math.hypot(dx, dz) || 1;
+    const l = hypot(dx, dz) || 1;
     for (let k = 0; k < (town ? 3 : 1); k++) {
       const ahead = 120 + Math.random() * 130;
       const probe = this.world.land.roads.nearest(at.x + (dx / l) * ahead, at.z + (dz / l) * ahead, 40, road);
@@ -961,10 +962,10 @@ export class Crowd {
       const cast = this.cast[f.who];
       const dx = f.p.x - truck.p.x;
       const dz = f.p.z - truck.p.z;
-      const d = Math.hypot(dx, dz);
+      const d = hypot(dx, dz);
       const tx = f.p.x - tp.x;
       const tz = f.p.z - tp.z;
-      const td = U.uTR.value.w > 0.3 ? Math.hypot(tx, tz) : 1e9;
+      const td = U.uTR.value.w > 0.3 ? hypot(tx, tz) : 1e9;
       f.t -= dt;
       const closing = -(truck.v.x * -dx + truck.v.z * -dz) / (d || 1);
       if (f.mode !== 'dive' && d < 5.5 + Math.max(0, closing) * 0.42 && truck.speed > 3) {

@@ -137,7 +137,9 @@ kbd { font: inherit; font-weight: 800; background: var(--white); color: var(--in
 #card span { background: var(--green); color: var(--white); font-weight: 800; font-size: 26px; line-height: 1; padding: 10px 15px 6px; border-radius: 7px; box-shadow: inset 0 0 0 2px var(--green), inset 0 0 0 4px var(--white); text-shadow: none; } #card b { font-size: clamp(44px, 6.4vw, 104px); font-weight: 900; line-height: 1; letter-spacing: -.03em; margin-top: 10px; } #card i { font-style: normal; font-weight: 700; font-size: clamp(20px, 2vw, 32px); line-height: 1.2; margin-top: 10px; animation-delay: .16s; } #card i[hidden] { display: none; }
 @keyframes card { from { opacity: 0; transform: translateX(-28px); } }
 .touch #card { bottom: 24vh; left: 20px; }
-#edge { position: absolute; inset: 0; box-shadow: inset 0 0 150px 30px #c11d10; opacity: 0; }
+/* The red glow and the shouted words change every frame, so each gets a layer of its own instead of being painted again. */
+#edge { position: absolute; inset: 0; box-shadow: inset 0 0 150px 30px #c11d10; opacity: 0; will-change: opacity; }
+#say { will-change: transform; }
 #balance { position: absolute; left: 50%; top: 60%; width: 420px; max-width: 70vw; transform: translateX(-50%); text-align: center; font-weight: 800; font-size: 20px; }
 #balance div { position: relative; height: 24px; border-radius: 6px; background: linear-gradient(90deg, #b3261c, #f0b51c 28%, #2f8f5e 42% 58%, #f0b51c 72%, #b3261c); margin-top: 7px; box-shadow: 0 0 0 3px var(--ink); } #balance i { position: absolute; left: 50%; top: -7px; width: 8px; height: 38px; margin-left: -4px; background: var(--white); border-radius: 3px; box-shadow: 0 0 0 3px var(--ink); }
 #pads { position: absolute; inset: 0; display: none; pointer-events: none; } .touch #pads { display: block; }

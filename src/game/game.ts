@@ -4,7 +4,7 @@ import type { Voice } from '../audio/voice';
 import type { Action, Input } from '../core/input';
 import { FORMS, type FormId } from '../storm/forms';
 import { PLACES, type PlaceId } from '../world/places';
-import { lerp, clamp, damp, sat, TAU, wrapAngle } from '../core/math';
+import { clamp, damp, hypot, lerp, sat, TAU, wrapAngle } from '../core/math';
 import { Save, store } from '../core/save';
 import type { Weather } from '../storm/fx';
 import type { Lighting } from '../storm/moods';
@@ -281,7 +281,7 @@ export class Game {
       if (d < 900 && this.phase === 'play' && this.t > 12) this.voice.say('bolt', 2, 25);
     };
     world.onBreak = (e) => {
-      const d = Math.hypot(e.x - this.truck.p.x, e.z - this.truck.p.z);
+      const d = hypot(e.x - this.truck.p.x, e.z - this.truck.p.z);
       if (e.by === 'car' && d < 12) this.tally.smash++;
       if (d > 520) return;
       if (e.kind === 'pole') {
@@ -593,7 +593,7 @@ export class Game {
     if (!nx && !nz) {
       nx = this.truck.p.x - x;
       nz = this.truck.p.z - z;
-      const l = Math.hypot(nx, nz) || 1;
+      const l = hypot(nx, nz) || 1;
       nx /= l;
       nz /= l;
     }
@@ -812,6 +812,15 @@ export class Game {
     this.hero.root.quaternion.copy(tr.q);
     this.world.settle(dt);
     Object.assign(this.world.debris.body, { x: tr.p.x, y: tr.p.y, z: tr.p.z, s: Math.sin(tr.heading), c: Math.cos(tr.heading), vx: tr.v.x, vz: tr.v.z });
+    // Shoving a fallen tree off the road costs speed, more for a big one.
+    const pull = this.world.timber.drag;
+    if (pull.x || pull.z) {
+      const t = tr.spec.mass / 1000, l = hypot(pull.x, pull.z) / t, k = Math.min(1, (tr.speed * 0.3 + 0.2) / l) / t;
+      tr.v.x += pull.x * k;
+      tr.v.z += pull.z * k;
+      if (pull.hit) this.hit(pull.hit * 0.2, pull.at.x, pull.at.y, pull.at.z, 0, 0, 'tree', true);
+      pull.x = pull.z = pull.hit = 0;
+    }
     if (live) this.rescue(dt, throttle);
 
     // Progress along the road, unaffected by weaving.
@@ -1151,7 +1160,7 @@ export class Game {
       return;
     }
     const tr = this.truck;
-    if (this.probes.some((p) => !p.done && Math.hypot(p.x - tr.p.x, p.z - tr.p.z) < 45)) {
+    if (this.probes.some((p) => !p.done && hypot(p.x - tr.p.x, p.z - tr.p.z) < 45)) {
       this.ui.pop('Too close to the last probe', '#ffb3a6');
       return;
     }
@@ -1177,13 +1186,13 @@ export class Game {
     h.big = `${this.probeHits} of 5`;
     h.progress = this.probeHits / 5;
     // While one is waiting, say how far the storm still has to come.
-    const wait = this.probes.filter((p) => !p.done).map((p) => Math.hypot(p.x - this.tornado.x, p.z - this.tornado.z) - this.tornado.shape.r0 - 10);
+    const wait = this.probes.filter((p) => !p.done).map((p) => hypot(p.x - this.tornado.x, p.z - this.tornado.z) - this.tornado.shape.r0 - 10);
     const key = this.input.usingTouch ? 'Tap Use' : 'Press E';
     h.hint = wait.length ? `The storm is ${fmt(Math.max(0, Math.round((Math.min(...wait) * 3.28) / 10) * 10))} ft from your probe.${this.probeStock ? ` ${key} to throw another, ${this.probeStock} left.` : ''}` : `${key} to throw a probe in its path. ${this.probeStock} left on the roof.`;
     const R = this.tornado.shape.r0 + 10;
     for (const p of this.probes) {
       if (p.done) continue;
-      const d = Math.hypot(p.x - this.tornado.x, p.z - this.tornado.z);
+      const d = hypot(p.x - this.tornado.x, p.z - this.tornado.z);
       p.min = Math.min(p.min, d);
       if (d < R) {
         p.done = true;
@@ -1327,7 +1336,7 @@ export class Game {
     h.hint = t.want < 0.5 ? 'Nothing on the ground yet.' : framed && gap < 650 ? (this.truck.long < -3 ? 'Filming in reverse pays double.' : 'Filming. Back up to double it.') : 'Point the nose at the storm to film it.';
     const g = this.world.places.gas;
     if (this.truck.health < 60) h.hint = `Stop at the gas station in ${this.world.place.town} to fix the truck.`;
-    if (Math.hypot(this.truck.p.x - g.x, this.truck.p.z - g.z) < 27 && this.truck.speed < 2 && this.truck.health < 100) {
+    if (hypot(this.truck.p.x - g.x, this.truck.p.z - g.z) < 27 && this.truck.speed < 2 && this.truck.health < 100) {
       this.truck.health = Math.min(100, this.truck.health + dt * 22);
       if (this.truck.health >= 100) {
         this.hero.repair();
@@ -1364,7 +1373,7 @@ export class Game {
         this.voice.say('tow', 1, 24);
       }
       if (m.kind === 'convoy' && this.t > 8) this.voice.say('jam', 1, 24);
-      if (this.t > 10 && Math.hypot(tr.p.x, tr.p.z) < 230) this.voice.say('town', 1, 30);
+      if (this.t > 10 && hypot(tr.p.x, tr.p.z) < 230) this.voice.say('town', 1, 30);
       if (this.t > 9) this.voice.say('sky', 1, 21);
       if (this.t > 6) this.voice.say('ramble', 1, gap < 200 ? 6 : 9);
       if (this.wx.hailAmount > 0.2) this.voice.say('haz_hail', 1, 45);
@@ -1484,7 +1493,7 @@ export class Game {
       if (!p.on) continue;
       p.mesh.rotation.y += dt * 2.4;
       p.mesh.position.y = p.y + Math.sin(this.time * 3 + p.x) * 0.12;
-      const d = Math.hypot(p.x - tr.p.x, p.z - tr.p.z);
+      const d = hypot(p.x - tr.p.x, p.z - tr.p.z);
       if (d < 2.9) {
         p.on = false;
         p.mesh.visible = false;
@@ -1700,9 +1709,9 @@ export class Game {
     const hard = this.sight(eye, _v);
     if (hard < 1) _v.sub(eye).multiplyScalar(Math.max(0, hard - 0.03)).add(eye);
     // In a tight room, sit just above the roof rack instead of inside the cab.
-    const back = Math.hypot(_v.x - eye.x, _v.z - eye.z);
+    const back = hypot(_v.x - eye.x, _v.z - eye.z);
     if (back < 3.3 && _v.y < tr.p.y + 2) {
-      const d = Math.hypot(x - tr.p.x, z - tr.p.z) || 1;
+      const d = hypot(x - tr.p.x, z - tr.p.z) || 1;
       const ux = (x - tr.p.x) / d, uz = (z - tr.p.z) / d;
       const spot = (turn: number, up: number) => {
         const c = Math.cos(turn), n = Math.sin(turn);
@@ -1921,7 +1930,7 @@ export class Game {
       const pol = Math.min(999, ...this.traffic.cars.map((c) => (c.on && c.kind === 'police' ? c.p.distanceTo(tr.p) : 999)));
       this.snd.update(dt, {
         speed: tr.speed, long: tr.long, throttle: this.phase === 'play' ? Math.max(this.input.back, this.input.brake * 0.3) : 0, rpmLoad: 0, boost: tr.boosting, tornadoGap: Math.max(0, gap), tornadoPower: this.tornado.strength, wind: 14 + sat(1 - gap / 260) * 80, rain: this.wx.rainAmount,
-        hail: this.wx.hailAmount, hailCm: this.wx.hailCm, slip, surface: tr.wheels[2].surface, airborne: tr.wheels.every((w) => !w.contact), sirenDist: this.tornado.strength > 0.3 ? Math.hypot(tr.p.x, tr.p.z) : 9999, inside: this.stage === 2 && this.insideT > 13 ? 1 : 0, policeDist: pol,
+        hail: this.wx.hailAmount, hailCm: this.wx.hailCm, slip, surface: tr.wheels[2].surface, airborne: tr.wheels.every((w) => !w.contact), sirenDist: this.tornado.strength > 0.3 ? hypot(tr.p.x, tr.p.z) : 9999, inside: this.stage === 2 && this.insideT > 13 ? 1 : 0, policeDist: pol,
       });
     }
   }

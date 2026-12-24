@@ -1,9 +1,10 @@
 import * as THREE from 'three';
-import { noise2, Rng } from '../core/math';
+import { hypot, noise2, Rng } from '../core/math';
 import { GLSL_STORM, linkStorm } from '../storm/shared';
 import type { Land } from './land';
 import type { RoadSample } from './roads';
 import { wornAt, trackAt } from './terrain';
+import { shadeByCorner } from './textures';
 
 type Kind = 'stone' | 'tuft' | 'weed' | 'flower' | 'reed';
 /** How far off each kind is still worth drawing, metres. */
@@ -90,6 +91,7 @@ export class Verge {
       m.onBeforeCompile = (s) => {
         linkStorm(s);
         s.uniforms.uReach = uReach;
+        shadeByCorner(s);
         s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\n${GLSL_STORM}\nuniform vec2 uReach;`).replace('#include <begin_vertex>', `#include <begin_vertex>
 { vec2 ip = instanceMatrix[3].xz; float ds = distance(ip, cameraPosition.xz), k = smoothstep(uReach.x, uReach.y, ds);
  // Nothing is left standing where the tornado has its foot.
@@ -159,34 +161,56 @@ export class Verge {
     return Object.fromEntries(KINDS.map((k) => [k, { m: new Float32Array(list[k].m), c: new Float32Array(list[k].c), n: list[k].c.length / 3 }])) as Record<Kind, Patch>;
   }
 
+  /** Kinds still to be laid out for the spot the camera is at. */
+  private todo: Kind[] = [];
+  private near: { q: RoadSample; d: number }[] = [];
+  private seen = 0;
+
+  /** Does a little each frame: works out one or two stretches ahead of time, and lays out one kind of plant at a time. */
   update(cam: THREE.Vector3) {
-    if (this.at.distanceToSquared(cam) < 25) return;
-    this.at.copy(cam);
-    const near: { q: RoadSample; d: number }[] = [];
-    this.land.roads.around(cam.x, cam.z, 124, (q) => { if (q.road.kind !== 'street') near.push({ q, d: Math.hypot(q.x - cam.x, q.z - cam.z) }); });
-    near.sort((a, b) => a.d - b.d);
-    const count = Object.fromEntries(KINDS.map((k) => [k, 0])) as Record<Kind, number>;
-    for (const { q, d } of near) {
+    const jump = this.at.distanceToSquared(cam);
+    if (jump >= 25 && (!this.todo.length || jump > 900)) {
+      this.at.copy(cam);
+      const near = this.near;
+      let n = 0;
+      this.land.roads.around(cam.x, cam.z, 124, (q) => {
+        if (q.road.kind === 'street') return;
+        const e = (near[n++] ??= { q, d: 0 });
+        e.q = q;
+        e.d = hypot(q.x - cam.x, q.z - cam.z);
+      });
+      near.length = n;
+      near.sort((a, b) => a.d - b.d);
+      this.seen = 0;
+      this.todo = [...KINDS];
+      if (this.known.size > 1500) { const keep = new Set(near.map((v) => v.q)); for (const q of this.known.keys()) if (!keep.has(q)) this.known.delete(q); }
+    }
+    // Stretches further off than anything is drawn are got ready while there is time.
+    for (let fresh = 0; this.seen < this.near.length && fresh < 2; this.seen++) if (!this.known.has(this.near[this.seen].q)) { this.known.set(this.near[this.seen].q, this.plant(this.near[this.seen].q)); fresh++; }
+    if (jump > 900) while (this.todo.length) this.lay(this.todo.pop()!);
+    else if (this.todo.length) this.lay(this.todo.pop()!);
+  }
+
+  private lay(k: Kind) {
+    const mesh = this.mesh[k], most = mesh.instanceMatrix.count, M = mesh.instanceMatrix.array as Float32Array, C = mesh.instanceColor!.array as Float32Array;
+    let at = 0;
+    for (const { q, d } of this.near) {
+      if (d > REACH[k] + 8 || at >= most) break;
       let p = this.known.get(q);
       if (!p) this.known.set(q, (p = this.plant(q)));
-      for (const k of KINDS) {
-        const mesh = this.mesh[k], n = Math.min(p[k].n, mesh.instanceMatrix.count - count[k]);
-        if (d > REACH[k] + 8 || n <= 0) continue;
-        (mesh.instanceMatrix.array as Float32Array).set(n < p[k].n ? p[k].m.subarray(0, n * 16) : p[k].m, count[k] * 16);
-        (mesh.instanceColor!.array as Float32Array).set(n < p[k].n ? p[k].c.subarray(0, n * 3) : p[k].c, count[k] * 3);
-        count[k] += n;
-      }
+      const n = Math.min(p[k].n, most - at);
+      if (n <= 0) continue;
+      M.set(n < p[k].n ? p[k].m.subarray(0, n * 16) : p[k].m, at * 16);
+      C.set(n < p[k].n ? p[k].c.subarray(0, n * 3) : p[k].c, at * 3);
+      at += n;
     }
-    if (this.known.size > 1500) { const keep = new Set(near.map((v) => v.q)); for (const q of this.known.keys()) if (!keep.has(q)) this.known.delete(q); }
-    for (const k of KINDS) {
-      const mesh = this.mesh[k];
-      mesh.count = count[k];
-      mesh.visible = count[k] > 0;
-      for (const [a, w] of [[mesh.instanceMatrix, 16], [mesh.instanceColor!, 3]] as const) {
-        a.clearUpdateRanges();
-        a.addUpdateRange(0, count[k] * w);
-        a.needsUpdate = true;
-      }
+    mesh.count = at;
+    mesh.visible = at > 0;
+    if (!at) return;
+    for (const [a, w] of [[mesh.instanceMatrix, 16], [mesh.instanceColor!, 3]] as const) {
+      a.clearUpdateRanges();
+      a.addUpdateRange(0, at * w);
+      a.needsUpdate = true;
     }
   }
 }

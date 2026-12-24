@@ -1,11 +1,10 @@
 import * as THREE from 'three';
-import { clamp } from '../core/math';
+import { clamp, hypot } from '../core/math';
 import { U, leanAt } from '../storm/shared';
 import { Land } from './land';
 import { BROKEN, Broken } from './broken';
 import { GEO, Part, Prim } from './parts';
 import { Tex } from './textures';
-import type { Tree } from './flora';
 
 const _v = new THREE.Vector3();
 const _q = new THREE.Quaternion();
@@ -30,7 +29,7 @@ export function windAt(x: number, y: number, z: number, out: THREE.Vector3) {
   const k = leanAt(clamp(h / R.z, 0, 1));
   const dx = x - p.x - U.uTTop.value.x * k;
   const dz = z - p.z - U.uTTop.value.y * k;
-  const r = Math.hypot(dx, dz) + 0.01;
+  const r = hypot(dx, dz) + 0.01;
   // The core widens going up, about 16 degrees off vertical.
   const r0 = R.x * 1.4 + 12, rc = r0 + 0.28 * h;
   const v = (r < rc ? r / rc : Math.pow(rc / r, 0.67)) * R.w;
@@ -49,7 +48,7 @@ export function windAt(x: number, y: number, z: number, out: THREE.Vector3) {
     const a0 = V.y * 0.42 * R.w * Math.exp(-h / 720), lift = 1 - Math.exp(-h / 4);
     for (const c of U.uSub.value) {
       if (c.w < 0.02) continue;
-      const cx = dx - c.x, cz = dz - c.y, l = Math.hypot(cx, cz) + 0.01, g = l / (c.z * (1 + h / 300));
+      const cx = dx - c.x, cz = dz - c.y, l = hypot(cx, cz) + 0.01, g = l / (c.z * (1 + h / 300));
       if (g > 5) continue;
       const a = a0 * c.w, f = a * (g < 1 ? g / (0.25 + 0.75 * g) : Math.exp((1 - g) * 0.5) / g), i = h < 10 ? 0.25 * f : 0;
       out.x += (cz / l) * f - (cx / l) * i;
@@ -62,7 +61,7 @@ export function windAt(x: number, y: number, z: number, out: THREE.Vector3) {
 
 export interface Piece {
   on: boolean;
-  prim: Prim | 'tree';
+  prim: Prim;
   slot: number;
   p: THREE.Vector3; v: THREE.Vector3; q: THREE.Quaternion; w: THREE.Vector3; s: THREE.Vector3;
   r: number;
@@ -86,13 +85,12 @@ export class Debris {
   readonly pieces: Piece[] = [];
   private pools = {} as Record<Form, Pool[]>;
   private turnOf = 0;
-  private trees: { mesh: THREE.InstancedMesh; list: Piece[]; next: number; used: number }[] = [];
   private activeCount = 0;
 
   /** The truck, so rubble lands on it and gets shoved aside. */
   readonly body = { x: 0, y: -999, z: 0, s: 0, c: 1, vx: 0, vz: 0 };
 
-  constructor(private land: Land, mat: THREE.Material, treeGeo: THREE.BufferGeometry[], treeMat: THREE.Material[]) {
+  constructor(private land: Land, mat: THREE.Material) {
     const mk = (prim: Piece['prim'], slot: number): Piece => ({
       on: false, prim, slot, p: new THREE.Vector3(), v: new THREE.Vector3(), q: new THREE.Quaternion(), w: new THREE.Vector3(), s: new THREE.Vector3(1, 1, 1),
       r: 1, drag: 1, mass: 1, age: 0, rest: 0, hitCar: 0,
@@ -120,20 +118,6 @@ export class Debris {
       (this.pools[form] ??= []).push({ mesh, list, next: 0, used: 0, surf });
       this.group.add(mesh);
     }
-    treeGeo.forEach((g, k) => {
-      const mesh = new THREE.InstancedMesh(g, treeMat[k], 10);
-      mesh.frustumCulled = false;
-      mesh.count = 0;
-      mesh.visible = false;
-      const list: Piece[] = [];
-      for (let i = 0; i < 10; i++) {
-        list.push(mk('tree', i));
-        mesh.setMatrixAt(i, zero);
-      }
-      this.pieces.push(...list);
-      this.trees.push({ mesh, list, next: 0, used: 0 });
-      this.group.add(mesh);
-    });
   }
 
   spawn(p: Part, vel: THREE.Vector3, spin = 4, as?: Broken) {
@@ -173,25 +157,6 @@ export class Debris {
     return d;
   }
 
-  spawnTree(t: Tree) {
-    const pool = this.trees[t.model];
-    const d = pool.list[pool.next];
-    pool.next = (pool.next + 1) % pool.list.length;
-    if (!d.on) this.activeCount++;
-    pool.used = Math.max(pool.used, d.slot + 1);
-    d.on = true;
-    d.age = d.rest = d.hitCar = 0;
-    d.p.set(t.x, t.y + 0.3, t.z);
-    d.q.setFromAxisAngle(_v.set(0, 1, 0), t.rot);
-    d.s.set(t.s, t.s, t.s);
-    windAt(t.x, t.y + 6, t.z, d.v).multiplyScalar(0.25);
-    d.w.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(2.6);
-    d.r = 0.9;
-    d.mass = 900;
-    d.drag = 0.006;
-    return d;
-  }
-
   clear() {
     this.activeCount = 0;
     for (const d of this.pieces) d.on = false;
@@ -200,11 +165,6 @@ export class Debris {
       pool.mesh.count = 0;
       pool.mesh.visible = false;
       pool.mesh.castShadow = false;
-    }
-    for (const t of this.trees) {
-      t.next = t.used = 0;
-      t.mesh.count = 0;
-      t.mesh.visible = false;
     }
   }
 
@@ -218,7 +178,7 @@ export class Debris {
       if (bx * bx + bz * bz < 12 && Math.abs(d.p.y - b.y) < 1.6) {
         const lx = bx * b.c - bz * b.s, lz = bx * b.s + bz * b.c;
         if (Math.abs(lx) < 1.25 + d.r && Math.abs(lz) < 3.05 + d.r && d.p.y < b.y + 1 + d.r) {
-          const sp = Math.hypot(b.vx, b.vz);
+          const sp = hypot(b.vx, b.vz);
           if (d.p.y > b.y + 0.55) {
             // On the roof: ride along, then slide off.
             d.p.y = b.y + 1 + d.r;
@@ -239,12 +199,14 @@ export class Debris {
       // Quadratic drag, clamped so a step can never overshoot the wind itself.
       const k = Math.min(0.9 / dt, d.drag * sp);
       // A tumbling sheet lifts as well as drags, now up, now down, and up more than down off the ground.
-      const lift = k * Math.hypot(rel.x, rel.z) * (0.25 + 0.45 * Math.sin(d.age * (2 + (d.slot % 5)) + d.slot));
+      const lift = k * hypot(rel.x, rel.z) * (0.25 + 0.45 * Math.sin(d.age * (2 + (d.slot % 5)) + d.slot));
       d.v.addScaledVector(rel, k * dt);
       d.v.y += lift * dt;
       d.v.y -= 9.8 * dt;
       d.p.addScaledVector(d.v, dt);
-      const g = this.land.terrain(d.p.x, d.p.z) + d.r;
+      // Roads stand a little above the ground they cross. Working that out takes longer, so only for what is about to land.
+      let g = this.land.terrain(d.p.x, d.p.z) + d.r;
+      if (d.p.y < g + 0.5) g = this.land.ground(d.p.x, d.p.z) + d.r;
       if (d.p.y < g) {
         d.p.y = g;
         const hard = -d.v.y;
@@ -275,7 +237,7 @@ export class Debris {
     const tp = U.uTPos.value;
     const r = U.uTR.value.x * 1.6 + 25;
     for (const d of this.pieces)
-      if (d.on && d.rest > 1.2 && Math.hypot(d.p.x - tp.x, d.p.z - tp.z) < r) {
+      if (d.on && d.rest > 1.2 && hypot(d.p.x - tp.x, d.p.z - tp.z) < r) {
         d.rest = 0;
         d.v.y += 3;
       }
@@ -310,6 +272,5 @@ export class Debris {
       }
     };
     for (const pool of Object.values(this.pools).flat()) write(pool.mesh, pool.list, pool.used, true);
-    for (const t of this.trees) write(t.mesh, t.list, t.used, false);
   }
 }

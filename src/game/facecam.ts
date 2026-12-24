@@ -20,7 +20,6 @@ export class FaceCam {
   private rim = new THREE.DirectionalLight('#fff', 1);
   private kick = 0;
   private aim = new THREE.Vector3();
-  private shTick = 0;
 
   constructor() {
     const o = new THREE.Group();
@@ -169,7 +168,7 @@ void main(){
   }
   render(v: View, r: THREE.WebGLRenderer, shadow: boolean) {
     this.key.castShadow = shadow;
-    r.shadowMap.needsUpdate = shadow && (++this.shTick % 2 === 1);
+    r.shadowMap.needsUpdate = shadow;
     v.render(this.scene, null, this.cam);
   }
 }

@@ -7,6 +7,8 @@ export const smooth = (a: number, b: number, v: number) => {
 };
 /** Frame-rate independent approach. */
 export const damp = (a: number, b: number, rate: number, dt: number) => lerp(a, b, 1 - Math.exp(-rate * dt));
+/** Length of a 2-D or 3-D vector. Math.hypot guards against overflow nobody here can reach, takes ten times as long and makes garbage. */
+export const hypot = (x: number, y: number, z = 0) => Math.sqrt(x * x + y * y + z * z);
 export const TAU = Math.PI * 2;
 export const wrapAngle = (a: number) => {
   a = (a + Math.PI) % TAU;
