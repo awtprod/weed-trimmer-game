@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { U } from '../storm/shared';
+import { GLSL_SANE } from './guard';
 import { ATMOS_FRAG, GLSL_HAZE } from '../storm/atmos.glsl';
 
 const VERT = /* glsl */ `out vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
@@ -10,6 +11,7 @@ in vec2 vUv; out vec4 outColor;
 uniform sampler2D uScene; uniform sampler2D uDepth; uniform sampler2D uAtmos; uniform sampler2D uAo; uniform float uAoOn; uniform vec2 uAoPx; uniform mat4 uViewProj; uniform float uTime; uniform highp sampler3D uNoise3; uniform float uSsr;
 uniform vec2 uAtmosSize; uniform mat4 uInvViewProj; uniform vec3 uCam; uniform float uFar; uniform float uNear;
 ${GLSL_HAZE}
+${GLSL_SANE}
 float lin(float d){ return uNear * uFar / (uFar - d * (uFar - uNear)); }
 float occ(float z){
   float s = 0.0, w = 0.0;
@@ -98,7 +100,7 @@ void main(){
     c = c * seen + at.rgb;
   }
   c = mix(sky, c, cov);
-  outColor = vec4(c, 1.0);
+  outColor = vec4(sane(c, 32.0), 1.0);
 }`;
 
 /** Contact shading: how much of the sky each point can see, from the depth image. */
@@ -126,8 +128,9 @@ void main(){
 /** Blends this frame's noisy sky with where the same patch of sky was last frame. */
 const HIST = /* glsl */ `
 precision highp float; in vec2 vUv; out vec4 outColor; uniform sampler2D uNew; uniform sampler2D uOld; uniform sampler2D uDepth; uniform mat4 uInvViewProj; uniform mat4 uPrev; uniform vec3 uCam; uniform vec2 uPx; uniform float uKeep;
+${GLSL_SANE}
 void main(){
-  vec4 n = texture(uNew, vUv); if (texture(uDepth, vUv).r < 1.0){ outColor = vec4(n.rgb, max(n.a, 0.004)); return; }
+  vec4 n = texture(uNew, vUv); n.rgb = sane(n.rgb, 32.0); if (texture(uDepth, vUv).r < 1.0){ outColor = vec4(n.rgb, max(n.a, 0.004)); return; }
   vec4 p = uInvViewProj * vec4(vUv * 2.0 - 1.0, 1.0, 1.0); vec4 q = uPrev * vec4(uCam + normalize(p.xyz / p.w - uCam) * 6000.0, 1.0);
   vec3 m1 = vec3(0.0), m2 = vec3(0.0); float w = 0.0;
   for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++){ vec2 u = vUv + vec2(x, y) * uPx; float k = step(1.0, texture(uDepth, u).r); vec3 c = texture(uNew, u).rgb; m1 += c * k; m2 += c * c * k; w += k; }
@@ -135,17 +138,18 @@ void main(){
   vec2 u = q.xy / q.w * 0.5 + 0.5; vec3 c = m1;
   if (q.w > 0.0 && u.x > 0.0 && u.y > 0.0 && u.x < 1.0 && u.y < 1.0){ vec4 o = texture(uOld, u); if (o.a < 0.002) c = mix(n.rgb, clamp(o.rgb, m1 - sd, m1 + sd), uKeep * (1.0 - 0.42 * n.a)); }
   // Below zero marks open sky; how far below, how much of it is funnel.
-  outColor = vec4(c, -0.001 * n.a);
+  outColor = vec4(sane(c, 32.0), -0.001 * n.a);
 }`;
 
 const DOWN = /* glsl */ `
 precision highp float; in vec2 vUv; out vec4 outColor; uniform sampler2D uTex; uniform vec2 uPx; uniform float uFirst;
+${GLSL_SANE}
 void main(){
   vec3 s = texture(uTex, vUv).rgb * 4.0;
   s += texture(uTex, vUv + uPx * vec2(-1.0, -1.0)).rgb + texture(uTex, vUv + uPx * vec2(1.0, -1.0)).rgb;
   s += texture(uTex, vUv + uPx * vec2(-1.0, 1.0)).rgb + texture(uTex, vUv + uPx * vec2(1.0, 1.0)).rgb;
   s /= 8.0;
-  if (uFirst > 0.5){ s = min(s, vec3(12.0)); float l = max(s.r, max(s.g, s.b)); s *= smoothstep(0.9, 2.2, l); }
+  if (uFirst > 0.5){ s = sane(s, 12.0); float l = max(s.r, max(s.g, s.b)); s *= smoothstep(0.9, 2.2, l); }
   outColor = vec4(s, 1.0);
 }`;
 const UP = /* glsl */ `

@@ -637,7 +637,7 @@ void main(){ vec4 a = viewMatrix * vec4(aA, 1.0), b = viewMatrix * vec4(aB, 1.0)
   vA = px;
   c.xy += vec2(-d.y, d.x) * position.y * w / uView * c.w; gl_Position = c; }`,
       fragmentShader: `varying float vA; varying float vN; varying float vW; void main(){
-  float d = abs(vN / vW), a = clamp(min(d + 0.5, vA) - max(d - 0.5, -vA), 0.0, 1.0) * smoothstep(420.0, 220.0, vW); a = pow(a, 0.72); gl_FragColor = vec4(vec3(0.008) * a, a); }`,
+  float d = abs(vN / max(vW, 0.01)), a = clamp(min(d + 0.5, vA) - max(d - 0.5, -vA), 0.0, 1.0) * smoothstep(420.0, 220.0, vW); a = a > 0.0 ? pow(a, 0.72) : 0.0; gl_FragColor = vec4(vec3(0.008) * a, a); }`,
     });
     this.wires = new THREE.Mesh(g, wm);
     this.wires.frustumCulled = false;

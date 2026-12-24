@@ -8,6 +8,7 @@ import { firstVisit, load, Quality, store } from './core/save';
 import { FaceCam } from './game/facecam';
 import { ALL, MISSIONS } from './game/missions';
 import { Game, Phase } from './game/game';
+import { guardMaterials } from './render/guard';
 import { View, ViewOpts } from './render/pipeline';
 import { Weather } from './storm/fx';
 import { Lighting, Mood } from './storm/moods';
@@ -40,6 +41,7 @@ const boot = async (msg: string, k: number) => {
 };
 
 async function main() {
+  guardMaterials();
   const save = load();
   const canvas = $('view') as HTMLCanvasElement;
   await boot('Checking the radar', 0.08);

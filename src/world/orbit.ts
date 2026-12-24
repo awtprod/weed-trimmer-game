@@ -94,7 +94,7 @@ export class Orbit {
       s.uniforms.uDust = U.uDust;
       s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>
 ${GLSL_STORM}
-attribute vec4 aRnd; attribute vec4 aHow; attribute vec4 aTint; attribute vec2 aUv; varying vec4 vTint; varying vec2 vUv2; varying float vMurk;
+attribute vec4 aRnd; attribute vec4 aHow; attribute vec4 aTint; attribute vec2 aUv; centroid varying vec4 vTint; varying vec2 vUv2; varying float vMurk;
 mat3 spin(vec3 a, float t){ float c = cos(t), s = sin(t), k = 1.0 - c; return mat3(c + a.x * a.x * k, a.y * a.x * k + a.z * s, a.z * a.x * k - a.y * s, a.x * a.y * k - a.z * s, c + a.y * a.y * k, a.z * a.y * k + a.x * s, a.x * a.z * k + a.y * s, a.y * a.z * k - a.x * s, c + a.z * a.z * k); }`)
         .replace('#include <beginnormal_vertex>', `
 float turnT = uTime * (0.045 + 0.05 * aRnd.w) + aRnd.x, life = fract(turnT), run = floor(turnT);
@@ -115,7 +115,7 @@ vMurk = clamp(0.62 * smoothstep(uTShape.w * 1.4, 0.0, hh) * smoothstep(uTShape.z
 mat3 tm = spin(normalize(vec3(rq.x - 0.5, rq.y - 0.4, rq.z - 0.5)), uTime * aHow.z * (0.6 + rq.w) + rq.x * 40.0) * spin(vec3(0.0, 1.0, 0.0), rq.z * 9.0 + uTime * aHow.z * 0.37);
 vec3 objectNormal = tm * normal;`)
         .replace('#include <begin_vertex>', 'vec3 transformed = tm * position * sz + at; vTint = aTint; vUv2 = aUv * min(sz, aHow.x);');
-      s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\n${GLSL_SURF}\nuniform float uWet; uniform vec3 uDust; varying vec4 vTint; varying vec2 vUv2; varying float vMurk;`)
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\n${GLSL_SURF}\nuniform float uWet; uniform vec3 uDust; centroid varying vec4 vTint; varying vec2 vUv2; varying float vMurk;`)
         .replace('#include <map_fragment>', 'int li = int(vTint.a + 0.5); diffuseColor.rgb = vTint.rgb * (li == 0 ? vec3(1.0) : sCol(vUv2 / 1.6, vTint.a)) * (1.0 - 0.3 * uWet); if (!gl_FrontFacing) diffuseColor.rgb *= 0.6;')
         // Seen through blown dirt it loses its own colour and most of its light.
         .replace('#include <opaque_fragment>', 'outgoingLight = mix(outgoingLight * 0.8, uDust * 0.3 * dot(outgoingLight + 0.12, vec3(1.2)), vMurk);\n#include <opaque_fragment>');

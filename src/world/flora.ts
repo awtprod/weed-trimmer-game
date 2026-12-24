@@ -71,7 +71,7 @@ export class Grass {
       s.uniforms.uCam = uCam;
       s.uniforms.uBlades = { value: blades };
       s.vertexShader = s.vertexShader
-        .replace('#include <common>', `#include <common>\n${GLSL_LAND}\n${GLSL_STORM}\nattribute vec4 aRnd; attribute vec2 aT; uniform vec2 uCam; uniform vec3 uPal[23]; uniform float uGrow[6]; uniform vec4 uVeg; varying vec3 vCol; varying vec3 vTip; varying vec3 vTop;`)
+        .replace('#include <common>', `#include <common>\n${GLSL_LAND}\n${GLSL_STORM}\nattribute vec4 aRnd; attribute vec2 aT; uniform vec2 uCam; uniform vec3 uPal[23]; uniform float uGrow[6]; uniform vec4 uVeg; centroid varying vec3 vCol; varying vec3 vTip; centroid varying vec3 vTop;`)
         .replace('#include <begin_vertex>', `
 const float S = ${span.toFixed(1)};
 const float T = ${tileSize.toFixed(4)};
@@ -130,7 +130,7 @@ float br = (0.8 + 0.4 * rnd.w);
 if (ty == 0 || ty == 5 || ty == 4) { vec3 gr = ty == 0 ? mix(uPal[0], uPal[1], 0.55) : ty == 4 ? mix(uPal[8], uPal[9], 0.4) : mix(uPal[10], uPal[11], 0.6); float fk = 0.75 * smoothstep(18.0, 85.0, distance(wp, cameraPosition.xz)); c0 = mix(c0, gr * 0.9, fk); c1 = mix(c1, gr * 1.15, fk); }
 vCol = c0 * br; vTop = mix(c0, c1, 0.70 + 0.32 * gw) * br * (ty == 0 || ty == 5 ? 0.86 : 1.05); vTip = vec3(aT.x, t, pic);`);
       s.fragmentShader = s.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vCol; varying vec3 vTop; varying vec3 vTip; uniform sampler2D uBlades;')
+        .replace('#include <common>', '#include <common>\ncentroid varying vec3 vCol; centroid varying vec3 vTop; varying vec3 vTip; uniform sampler2D uBlades;')
         .replace('#include <map_fragment>', `float pc = floor(vTip.z + 0.5); vec2 bu = (vec2(mod(pc, 4.0), 1.0 - floor(pc / 4.0)) + 0.006 + vec2(vTip.x, vTip.y) * 0.988) / vec2(4.0, 2.0);
 vec4 bx = texture2D(uBlades, bu); float bd = length(vViewPosition);
 if (bx.a < mix(0.42, 0.16, smoothstep(8.0, 60.0, bd))) discard;
@@ -292,7 +292,7 @@ export class Forest {
       s.uniforms.uTwigN = { value: leavesN };
       s.uniforms.uBark = { value: bark };
       s.vertexShader = s.vertexShader
-        .replace('#include <common>', `#include <common>\n${GLSL_STORM}\nattribute vec2 aLeaf; varying vec3 vLeaf; varying vec3 vTp; flat varying float vFade;`)
+        .replace('#include <common>', `#include <common>\n${GLSL_STORM}\nattribute vec2 aLeaf; centroid varying vec3 vLeaf; varying vec3 vTp; flat varying float vFade;`)
         .replace('#include <begin_vertex>', `#include <begin_vertex>
 { vec2 ip = vec2(0.0);
 #ifdef USE_INSTANCING
@@ -313,7 +313,7 @@ export class Forest {
  float ph = uTime * (6.0 + sp * 0.12) + position.x * 3.1 + position.z * 2.7 + position.y * 1.3;
  transformed += max(0.0, aLeaf.x * 2.5 - 1.5) * vec3(sin(ph), 0.6 * sin(ph * 1.31 + 1.0), cos(ph * 0.87)) * min(0.025 + sp * 0.0022, 0.17); }`);
       s.fragmentShader = s.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vLeaf; varying vec3 vTp; flat varying float vFade; float trans; uniform sampler2D uTwigN; uniform sampler2D uBark;\n' + DITHER)
+        .replace('#include <common>', '#include <common>\ncentroid varying vec3 vLeaf; varying vec3 vTp; flat varying float vFade; float trans; uniform sampler2D uTwigN; uniform sampler2D uBark;\n' + DITHER)
         .replace('#include <map_fragment>', `
 if (vFade > 0.0 && spk() < vFade) discard;
 trans = 0.0;
@@ -329,7 +329,7 @@ if (vLeaf.x > 0.5) {
   diffuseColor.rgb = 2.0 * bk * bk * ${BARK(md.leaf)} * vLeaf.y;
 }`)
         // Leaves are lit from both sides, with light glowing through from behind.
-        .replace('#include <normal_fragment_begin>', `vec3 normal = normalize(vNormal);
+        .replace('#include <normal_fragment_begin>', `vec3 normal = dot(vNormal, vNormal) > 1e-8 ? normalize(vNormal) : vec3(0.0, 0.0, 1.0);
 if (vLeaf.x > 0.5 && length(vViewPosition) < 70.0) {
   // Each leaf on the card tilts its own way. The card's own axes come from how its picture runs across the screen.
   vec3 px = dFdx(-vViewPosition), py = dFdy(-vViewPosition); vec2 ux = dFdx(vMapUv), uy = dFdy(vMapUv); vec3 T = normalize(px * uy.y - py * ux.y + 1e-7), B = normalize(py * ux.x - px * uy.x + 1e-7);
