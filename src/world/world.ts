@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { clamp, hash2, noise2, Rng, SpatialHash } from '../core/math';
 import { U } from '../storm/shared';
+import type { Broken } from './broken';
 import { Debris, windAt } from './debris';
 import { Forest, Grass, Tree } from './flora';
 import * as Kit from './kit';
@@ -27,6 +28,7 @@ const _w2 = new THREE.Vector3();
 const _o = new THREE.Vector3();
 const _e = new THREE.Vector3();
 const _iq = new THREE.Quaternion();
+const _brick = new THREE.Color(), _white = new THREE.Color(1, 1, 1);
 const AXES = ['x', 'y', 'z'] as const;
 
 /** Drawing size in pixels, for lines that must not get thinner than one. */
@@ -753,21 +755,45 @@ void main(){ vec4 a = viewMatrix * vec4(aA, 1.0), b = viewMatrix * vec4(aB, 1.0)
     this.field.hide(p);
     s.alive--;
   }
-  /** Walls come apart as rubble, not as one flying sheet. */
+  /** Walls come apart the way they were made: brick into bricks and lumps of bricks, siding into boards, glass into shards. */
   private shatter(p: Part, vel: THREE.Vector3, stuff: Panel['stuff']) {
-    const w = Math.max(p.size.x, p.size.z), alongX = p.size.x >= p.size.z;
-    const chunk = stuff === 'brick' ? 0.95 : stuff === 'glass' ? 0.7 : 1.25;
-    const nx = clamp(Math.round(w / chunk), 1, 4), ny = clamp(Math.round(p.size.y / chunk), 1, 6);
+    const w = Math.max(p.size.x, p.size.z), t = Math.min(p.size.x, p.size.z), alongX = p.size.x >= p.size.z, R = Math.random;
+    const masonry = p.tex === Tex.Brick, siding = p.tex === Tex.Clapboard, planks = p.tex === Tex.BarnWood && t < 0.3;
+    const chunk = masonry ? 0.62 : stuff === 'brick' ? 0.8 : stuff === 'glass' ? 0.7 : 1.25;
+    const nx = clamp(Math.round(w / chunk), 1, 5), ny = clamp(Math.round(p.size.y / chunk), 1, 6), cw = w / nx, ch = p.size.y / ny;
+    const at = new THREE.Vector3(), size = new THREE.Vector3(), tint = new THREE.Color();
+    // u and v are where on the wall, metres; what is thrown there is a wide, h high and d thick.
+    const out = (u: number, v: number, a: number, h: number, d: number, tex: Tex, color: THREE.Color, as?: Broken, fast = 1) => {
+      at.set(alongX ? u : 0, v, alongX ? 0 : u).applyQuaternion(p.quat).add(p.pos);
+      size.set(alongX ? a : d, h, alongX ? d : a);
+      // Only the part the truck actually reaches is thrown. The rest just comes down.
+      const low = clamp(1.25 - (at.y - this.land.terrain(at.x, at.z) - 1.2) * 0.45, 0.06, 1), k = low * (0.35 + R() * 0.55) * fast;
+      _d.set(vel.x * k + (R() - 0.5) * 3.2 * low * fast, low * R() * 2.6 * fast, vel.z * k + (R() - 0.5) * 3.2 * low * fast);
+      this.debris.spawn({ ...p, prim: 'box', tex, color, emis: 0, pos: at.clone(), size: size.clone() }, _d, 2 + low * 4 * fast, as);
+    };
+    if (p.prim !== 'box') return void this.debris.spawn(p, _d.copy(vel).multiplyScalar(0.5), 4);
     for (let i = 0; i < nx; i++)
       for (let j = 0; j < ny; j++) {
-        const u = (i + 0.5) / nx - 0.5, v = (j + 0.5) / ny - 0.5;
-        const size = alongX ? new THREE.Vector3(p.size.x / nx, p.size.y / ny, p.size.z) : new THREE.Vector3(p.size.x, p.size.y / ny, p.size.z / nx);
-        const pos = new THREE.Vector3(alongX ? u * p.size.x : 0, v * p.size.y, alongX ? 0 : u * p.size.z).applyQuaternion(p.quat).add(p.pos);
-        // Only the part the truck actually reaches is thrown. The rest just comes down.
-        const low = clamp(1.25 - (pos.y - this.land.terrain(pos.x, pos.z) - 1.2) * 0.45, 0.06, 1);
-        const k = low * (0.35 + Math.random() * 0.55);
-        _d.set(vel.x * k + (Math.random() - 0.5) * 3.2 * low, low * Math.random() * 2.6, vel.z * k + (Math.random() - 0.5) * 3.2 * low);
-        this.debris.spawn({ ...p, pos, size }, _d, 2 + low * 4);
+        const u = ((i + 0.5) / nx - 0.5) * w, v = ((j + 0.5) / ny - 0.5) * p.size.y;
+        if (masonry) {
+          const shade = () => tint.copy(p.color).lerp(_white, 0.5).multiply(_brick.setRGB(0.5 + R() * 0.16, 0.2 + R() * 0.08, 0.13 + R() * 0.05));
+          if (R() < 0.55) out(u, v, 0.66, 0.46, Math.min(t, 0.12), Tex.Stucco, shade(), 'brickwork');
+          for (let k = 2 + Math.floor(R() * 3); k > 0; k--) out(u + (R() - 0.5) * cw, v + (R() - 0.5) * ch, 0.2, 0.062, 0.095, Tex.Stucco, shade(), 'brick', 1.25);
+        } else if (stuff === 'brick') {
+          out(u, v, cw, ch, t, p.tex, p.color, 'slab');
+          for (let k = 0; k < 2; k++) { const s = 0.08 + R() * 0.16; out(u + (R() - 0.5) * cw, v + (R() - 0.5) * ch, s, s * 0.8, s * 0.7, p.tex, p.color, 'chunk', 1.25); }
+        } else if (stuff === 'glass') {
+          tint.setRGB(0.34, 0.44, 0.43);
+          for (let k = 0; k < 7; k++) { const s = 0.06 + 0.26 * R() * R(); out(u + (R() - 0.5) * cw, v + (R() - 0.5) * ch, s, s * (0.6 + R() * 0.8), 0.006, Tex.Plain, tint, 'shard', 1.2); }
+        } else if (siding || planks) {
+          // Boards run along the wall on a house and up it on a barn.
+          const n = 3, wide = (siding ? ch : cw) / n;
+          for (let k = 0; k < n; k++) {
+            const o = ((k + 0.5) / n - 0.5) * (siding ? ch : cw), l = (siding ? cw : ch) * (0.7 + R() * 0.55);
+            out(u + (siding ? 0 : o), v + (siding ? o : 0), siding ? l : wide * 0.92, siding ? wide * 0.92 : l, 0.035, p.tex, p.color, 'board');
+          }
+          if (R() < 0.35) out(u, v, 0.09, ch * 1.1, 0.045, Tex.Plain, tint.setRGB(0.5, 0.38, 0.24), 'board');
+        } else out(u, v, cw, ch, t, p.tex, p.color);
       }
   }
   /** Checks what is still held up, and brings down what is not. */

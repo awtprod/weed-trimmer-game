@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { clamp, damp, Rng, sat } from '../core/math';
+import { clamp, damp, Rng, sat, smooth } from '../core/math';
 import { U, leanAt } from '../storm/shared';
 import { luck, stance } from '../storm/survey';
 import { Act, Extras } from '../chars/extras';
@@ -51,6 +51,7 @@ export interface Car {
   group: THREE.Group;
   shell: THREE.Mesh;
   panes: THREE.Mesh | null;
+  paint: string;
   wheels: THREE.Object3D[];
   casters: THREE.Mesh[];
   shadow: boolean;
@@ -84,6 +85,20 @@ export interface Car {
 
 const PAINT = ['#7d8589', '#b3b6b2', '#5a1512', '#182c44', '#1d1f20', '#d2d0c6', '#6b5a3c', '#1f3b2e', '#8c3f16'];
 
+/** Car windows that have broken and not fallen out. */
+function shatterproof(m: THREE.MeshStandardMaterial) {
+  const c = m.clone();
+  c.onBeforeCompile = (s) => {
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vL;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvL = position;');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vL; vec2 gh(vec2 p){ return fract(sin(vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)))) * 43758.5453); }').replace('#include <color_fragment>', `
+{ vec2 p = vec2(vL.x + vL.z * 0.9, vL.y * 1.2 - abs(vL.z) * 0.3) * 12.0, i = floor(p), f = fract(p), id = i; float a = 9.0, b = 9.0;
+  for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) { vec2 o = vec2(x, y); float d = length(o + gh(i + o) - f); if (d < a) { b = a; a = d; id = i + o; } else b = min(b, d); }
+  float h = gh(id + 7.0).x; diffuseColor = mix(diffuseColor, vec4(0.62, 0.68, 0.66, 0.85), smoothstep(0.08, 0.0, b - a) * step(gh(id + 3.0).y, 0.8)); diffuseColor.a = max(diffuseColor.a, 0.35 + 0.4 * h); }`);
+  };
+  c.customProgramCacheKey = () => 'broken-pane';
+  return c;
+}
+
 export class Traffic {
   readonly cars: Car[] = [];
   readonly group = new THREE.Group();
@@ -91,6 +106,7 @@ export class Traffic {
   onNearMiss: (c: Car) => void = () => {};
   private gear = carMaterial(NIGHT);
   private glass = new THREE.MeshStandardMaterial({ color: '#0b1012', transparent: true, opacity: 0.72, roughness: 0.04, metalness: 0.2, envMapIntensity: 2.2, side: THREE.DoubleSide });
+  private cracked = shatterproof(this.glass);
   private rng = new Rng(4);
 
   private ready = false;
@@ -136,7 +152,7 @@ export class Traffic {
     group.visible = false;
     this.group.add(group);
     return {
-      group, shell, panes, wheels, casters, shadow: true, model, kind, on: false, state: 'drive', odds: luck(1500), skid: false, road: null, s: 0, lane: 1, dir: 1, speed: 0, cruise: 20, heading: 0,
+      group, shell, panes, paint, wheels, casters, shadow: true, model, kind, on: false, state: 'drive', odds: luck(1500), skid: false, road: null, s: 0, lane: 1, dir: 1, speed: 0, cruise: 20, heading: 0,
       p: new THREE.Vector3(), v: new THREE.Vector3(), q: new THREE.Quaternion(), w: new THREE.Vector3(), spin: 0, passed: false, hitT: 0, yaw: 0, fly: null, ride: null, spot: null,
     };
   }
@@ -168,7 +184,15 @@ export class Traffic {
       c.shell.geometry.dispose();
       c.shell.geometry = c.model.body;
     }
-    if (c.panes) c.panes.visible = true;
+    if (c.panes) {
+      c.panes.visible = true;
+      c.panes.material = this.glass;
+    }
+    c.wheels.forEach((m, i) => {
+      const [wx, wy, wz] = c.model.wheels[i];
+      m.parent!.position.set(wx, wy, wz);
+      m.parent!.rotation.set(0, wx < 0 ? Math.PI : 0, 0);
+    });
     c.on = true;
     c.state = state;
     c.road = road;
@@ -465,7 +489,7 @@ export class Traffic {
     }
   }
 
-  /** Pushes the bodywork in where it was hit. The car gets its own copy of the shell the first time. */
+  /** Folds the bodywork up where it was hit: the panel met first moves most, the sheets behind it buckle up and out. The car gets its own copy of the shell the first time. */
   private crumple(c: Car, x: number, z: number, nx: number, nz: number, amount: number) {
     if (c.shell.geometry === c.model.body) {
       const g = c.model.body.clone();
@@ -473,6 +497,7 @@ export class Traffic {
       const f = new Float32Array(a.count * 3);
       for (let i = 0; i < a.count; i++) f.set([a.getX(i), a.getY(i), a.getZ(i)], i * 3);
       g.setAttribute('position', new THREE.BufferAttribute(f, 3));
+      g.setAttribute('aHurt', new THREE.BufferAttribute(new Float32Array(a.count), 1));
       g.userData.rest = f.slice();
       if (g.index) {
         const n = g.getAttribute('normal'), m = new Float32Array(a.count * 3);
@@ -484,27 +509,48 @@ export class Traffic {
       c.shell.geometry = g;
     }
     const g = c.shell.geometry;
-    const pos = g.getAttribute('position') as THREE.BufferAttribute;
-    const a = pos.array as Float32Array;
+    const pos = g.getAttribute('position') as THREE.BufferAttribute, hurt = g.getAttribute('aHurt') as THREE.BufferAttribute;
+    const a = pos.array as Float32Array, h = hurt.array as Float32Array;
     const rest = g.userData.rest as Float32Array;
     _q.copy(c.q).invert();
     const at = _v.set(x - c.p.x, 0, z - c.p.z).applyQuaternion(_q);
     const lx = clamp(at.x, -c.model.wid, c.model.wid), lz = clamp(at.z, -c.model.len / 2, c.model.len / 2);
     const n = _w.set(nx, 0, nz).applyQuaternion(_q);
-    const R = 0.8 + amount * 0.9;
-    for (let i = 0; i < a.length; i += 3) {
-      const d = Math.hypot(rest[i] - lx, (rest[i + 1] - 0.7) * 0.6, rest[i + 2] - lz);
-      if (d > R || Math.hypot(a[i] - rest[i], a[i + 2] - rest[i + 2]) > 0.6) continue;
-      const k = (1 - d / R) ** 1.5 * amount * 0.46;
-      const w = 0.05 * amount * (1 - d / R);
-      a[i] += n.x * k + Math.sin(rest[i + 1] * 15 + rest[i + 2] * 9) * w;
-      a[i + 1] += Math.sin(rest[i] * 11 + rest[i + 2] * 13) * w * 0.7;
-      a[i + 2] += n.z * k + Math.sin(rest[i + 1] * 12 + rest[i] * 14) * w;
+    const nl = Math.hypot(n.x, n.z) || 1, ux = n.x / nl, uz = n.z / nl;
+    const D = Math.min(0.55, amount * 0.44), L = 0.45 + amount * 1.05, w0 = 0.35 + amount * 0.45, w1 = 0.95 + amount * 0.8;
+    for (let i = 0, v = 0; i < a.length; i += 3, v++) {
+      const px = rest[i], py = rest[i + 1], pz = rest[i + 2], dx = px - lx, dz = pz - lz;
+      const s = dx * ux + dz * uz, side = Math.abs(dz * ux - dx * uz);
+      if (s > L || side > w1 || Math.hypot(a[i] - px, a[i + 2] - pz) > 0.62) continue;
+      const w = (1 - smooth(w0, w1, side)) * (1 - 0.45 * smooth(1.05, 1.5, py)), t = clamp(s / L, 0, 1);
+      if (w < 0.01) continue;
+      const r = Math.sin(px * 7.3 + py * 4.1 + 1.7) * 0.5 + Math.sin(pz * 6.1 - py * 8.3 + px * 3.7) * 0.5;
+      const k = w * (1 - t) ** 1.25, push = D * k * (0.88 + 0.2 * r), fold = w * 4 * t * (1 - t) * D * (0.14 + 0.24 * Math.sin(s * 10 + r * 1.2));
+      a[i] += ux * push + (px / c.model.wid) * (1 - Math.abs(ux)) * fold;
+      a[i + 1] += clamp((py - 0.35) / 0.6, -0.3, 1.1) * fold * 1.5 + Math.sin(px * 11 + pz * 13) * 0.02 * k;
+      a[i + 2] += uz * push + ((pz / c.model.len) * 2) * (1 - Math.abs(uz)) * fold;
+      h[v] = Math.min(1, h[v] + D * (k + w * t * (1 - t)) * 2.1);
     }
-    pos.needsUpdate = true;
+    pos.needsUpdate = hurt.needsUpdate = true;
     if (g.index) reshade(a, g.index.array, g.userData.norm, g.userData.flat, g.getAttribute('normal') as THREE.BufferAttribute);
-    if (amount > 0.55 && c.panes) c.panes.visible = false;
+    // A wheel caught in it is knocked out of line.
+    c.wheels.forEach((m, i) => {
+      const [wx, , wz] = c.model.wheels[i], near = Math.hypot(wx - lx, wz - lz);
+      if (near > 1 || amount < 0.4) return;
+      const o = m.parent!, k = amount * (1 - near) * 0.5;
+      o.rotation.z = Math.sign(wx) * k * (wx < 0 ? -1 : 1);
+      o.rotation.y = (wx < 0 ? Math.PI : 0) + k * 0.8;
+      o.position.x = wx + ux * k * 0.4;
+      o.position.z = wz + uz * k * 0.5;
+    });
+    if (!c.panes || !c.panes.visible) return;
+    if (amount > 0.6) {
+      c.panes.visible = false;
+      this.onGlass(c, amount);
+    } else if (amount > 0.22) c.panes.material = this.cracked;
   }
+  /** A car's windows have gone. */
+  onGlass: (c: Car, amount: number) => void = () => {};
 
   private contact(c: Car, truck: Truck, s: number, co: number) {
     if (Math.abs(c.p.y - truck.p.y) > 2.4) return;

@@ -42,9 +42,9 @@ function carPaint(src: THREE.MeshStandardMaterial, paint: string, night: { value
   const u = { uPaint: { value: new THREE.Color(paint) }, uDirtK: { value: 0.25 + ((paint.charCodeAt(2) * 7) % 10) * 0.05 } };
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, u, { uNightLights: night, uNoise3: U.uNoise3 });
-    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vL;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvL = position;');
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vL; attribute float aHurt; varying float vHurt;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvL = position; vHurt = aHurt;');
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', '#include <common>\nprecision highp sampler3D; uniform sampler3D uNoise3; uniform vec3 uPaint; uniform float uDirtK; uniform float uNightLights; varying vec3 vL; float gD;')
+      .replace('#include <common>', '#include <common>\nprecision highp sampler3D; varying float vHurt; uniform mat3 normalMatrix; uniform sampler3D uNoise3; uniform vec3 uPaint; uniform float uDirtK; uniform float uNightLights; varying vec3 vL; float gD;')
       .replace('#include <color_fragment>', `
 diffuseColor.rgb *= mix(vec3(1.0), uPaint, step(0.5, vColor.r));
 float tail = step(0.5, vColor.b);
@@ -52,11 +52,23 @@ float tail = step(0.5, vColor.b);
 if (tail > 0.5 && vL.z > 0.0) { diffuseColor.rgb = vec3(0.55, 0.23, 0.05) * (0.35 + dot(diffuseColor.rgb, vec3(0.8))); tail = 0.0; }
 float dn = texture(uNoise3, vL * 0.7).r * 0.6 + texture(uNoise3, vL * 3.1).r * 0.4;
 gD = clamp(smoothstep(0.95, 0.15, vL.y + (dn - 0.5) * 0.9) * uDirtK * 1.4, 0.0, 0.85);
-diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.20, 0.13, 0.085) * (0.6 + dn * 0.7), gD);`)
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.20, 0.13, 0.085) * (0.6 + dn * 0.7), gD);
+// Where it was hit the paint has scraped off to steel and primer, and the folds are dark.
+if (vHurt > 0.01) {
+  float s1 = texture(uNoise3, vec3((vL.x + vL.z) * 0.55, vL.y * 13.0, vL.x * 0.5)).r, s2 = texture(uNoise3, vL * 4.3).r, s3 = texture(uNoise3, vL * 1.7 + 0.2).r;
+  float raw = smoothstep(0.64 - 0.12 * vHurt, 0.72 - 0.10 * vHurt, s1 * 0.75 + s2 * 0.25) * smoothstep(0.05, 0.4, vHurt);
+  diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.30, 0.295, 0.28), vec3(0.16, 0.15, 0.14), s2), raw * 0.6); diffuseColor.rgb *= 1.0 - 0.32 * vHurt * smoothstep(0.55, 0.40, s3 * 0.7 + s2 * 0.3); tail *= step(vHurt, 0.35);
+}`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+if (vHurt > 0.01) {
+  vec3 e = vec3(0.012, 0.0, 0.0), q = vL * 1.25; float a = texture(uNoise3, q).r, b = texture(uNoise3, q * 2.9 + 0.4).r;
+  vec3 g = vec3(texture(uNoise3, q + e.xyy).r, texture(uNoise3, q + e.yxy).r, texture(uNoise3, q + e.yyx).r) - a, k = vec3(texture(uNoise3, q * 2.9 + 0.4 + e.xyy).r, texture(uNoise3, q * 2.9 + 0.4 + e.yxy).r, texture(uNoise3, q * 2.9 + 0.4 + e.yyx).r) - b;
+  normal = normalize(normal - normalMatrix * (g * 6.5 + k * 1.8) * vHurt * faceDirection);
+}`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(max(roughnessFactor, 0.34), 0.95, gD);')
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor *= 1.0 - gD;')
       .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.clearcoat *= 1.0 - gD;')
-      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += vec3(1.0, 0.92, 0.75) * step(0.5, vColor.g) * (0.25 + 2.6 * uNightLights) + vec3(1.0, 0.06, 0.03) * tail * (0.12 + 1.5 * uNightLights);');
+      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += vec3(1.0, 0.92, 0.75) * step(0.5, vColor.g) * step(vHurt, 0.35) * (0.25 + 2.6 * uNightLights) + vec3(1.0, 0.06, 0.03) * tail * (0.12 + 1.5 * uNightLights);');
   };
   m.customProgramCacheKey = () => 'carpaint';
   return m;

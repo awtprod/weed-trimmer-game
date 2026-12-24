@@ -40,6 +40,8 @@ const _n = new THREE.Vector3();
 const _q1 = new THREE.Quaternion();
 const _q2 = new THREE.Quaternion();
 const _e = new THREE.Euler();
+const _v2 = new THREE.Vector3();
+const _tint = new THREE.Color();
 /** Top of the mattress on the roof. */
 const PAD_TOP = 1.95;
 /** What a side job pays. */
@@ -206,8 +208,13 @@ export class Game {
     };
     this.truck.onHit = (h) => this.hit(h.speed, h.x, h.y, h.z, h.nx, h.nz, h.kind, h.soft);
     this.traffic.onHit = (c, sp) => {
-      this.hit(sp, (c.p.x + this.truck.p.x) / 2, this.truck.p.y, (c.p.z + this.truck.p.z) / 2, 0, 0, 'car', false);
+      const x = (c.p.x + this.truck.p.x) / 2, z = (c.p.z + this.truck.p.z) / 2;
+      this.hit(sp, x, this.truck.p.y, z, 0, 0, 'car', false);
+      // Broken lamps, trim, and at speed the bumper.
+      if (sp > 2.5) this.bits(x, c.p.y + 0.1, z, sp, c.v, c.paint, Math.min(16, 3 + sp));
+      if (sp > 6) this.loose('sheet', x, c.p.y, z, 1.5, 0.2, 0.05, c.paint, c.v, 3);
     };
+    this.traffic.onGlass = (c, k) => this.bits(c.p.x, c.p.y + 0.6, c.p.z, 10 * k, c.v, '#6f8583', 14);
     this.hero.wreck.onTear = (at, size) => {
       this.snd.crash(0.35 + size * 0.15, 'metal');
       this.wx.burst('spark', 14, at.x, at.y, at.z, 5, 3, this.truck.v.x * 0.5, this.truck.v.z * 0.5);
@@ -601,6 +608,7 @@ export class Game {
       else _n.set(nx, 0, nz);
       this.hero.dent(_s.set(x, kind === 'ground' ? y : this.truck.p.y + 0.1, z), _n, soft ? Math.min(7, speed * 0.5) : speed, wide, high);
     }
+    if (!soft && speed > 5) this.bits(x, this.truck.p.y, z, speed, this.truck.v, '#59625e', Math.min(18, speed));
     if (!soft && speed > 9) {
       this.shield.hit(_s.set(x, Math.max(y, this.truck.p.y + 0.4), z), speed);
       if (this.roof.length) this.shedCow();
@@ -626,6 +634,20 @@ export class Game {
   /** Hail wears the truck down, but it never finishes it off. */
   pelt(v: number) {
     if (this.phase === 'play' && this.truck.health > 12) this.damage(v);
+  }
+  private loose(as: 'shard' | 'chunk' | 'sheet', x: number, y: number, z: number, l: number, w: number, t: number, color: string, v: { x: number; z: number }, out: number) {
+    const r = Math.random;
+    this.world.debris.spawn({ prim: 'box', tex: 0, emis: 0, hold: 0, index: 0, live: true, color: _tint.set(color), pos: _s.set(x + (r() - 0.5) * 0.8, y, z + (r() - 0.5) * 0.8), quat: _q1.setFromAxisAngle(_u.set(r() - 0.5, r(), r() - 0.5).normalize(), r() * 6), size: _v.set(l, w, t) },
+      _v2.set(v.x * 0.6 + (r() - 0.5) * out, 0.8 + r() * out * 0.45, v.z * 0.6 + (r() - 0.5) * out), 5, as);
+  }
+  /** What a crash leaves in the road: lamp glass, black trim and flakes of paint. */
+  private bits(x: number, y: number, z: number, speed: number, v: { x: number; z: number }, paint: string, n: number) {
+    const r = Math.random, out = 3 + speed * 0.35;
+    for (let i = 0; i < n; i++) {
+      const s = 0.03 + r() * 0.09, k = r();
+      if (k < 0.55) this.loose('shard', x, y, z, s, s * (0.6 + r()), 0.006, k < 0.08 ? '#a3160e' : k < 0.14 ? '#c46a10' : '#8fa19e', v, out);
+      else this.loose(k < 0.8 ? 'chunk' : 'sheet', x, y, z, s * 1.8, s * 1.1, k < 0.8 ? s * 0.6 : 0.012, k < 0.85 ? '#141515' : paint, v, out);
+    }
   }
   private damage(v: number) {
     if (this.phase !== 'play' || v <= 0) return;
@@ -1498,13 +1520,19 @@ export class Game {
   private tyres(dt: number) {
     const tr = this.truck;
     // Steam from the radiator first, then thick dark smoke, then fire under the hood.
-    if (tr.health < 65 && this.mode !== 'cab' && Math.random() < dt * (tr.health < 35 ? 15 : 7)) {
+    if (tr.health < 65 && Math.random() < dt * (tr.health < 35 ? 15 : 7) * (this.inCab ? 0.45 : 1)) {
       const f = tr.forward(_v), s = Math.random() - 0.5;
       const x = tr.p.x + f.x * 1.9 + f.z * s, z = tr.p.z + f.z * 1.9 - f.x * s;
       this.wx.puff(tr.health < 35 ? 'soot' : 'smoke', x, tr.p.y + 0.7, z, tr.v.x * 0.6, 1.8, tr.v.z * 0.6, tr.health < 35 ? 1.3 : 0.9);
       if (tr.health < 18) this.wx.puff('spark', x, tr.p.y + 0.7, z, tr.v.x * 0.8, 2.5, tr.v.z * 0.8, 1.6);
     }
     if (tr.speed < 2) return;
+    // Something hanging off scrapes along the road.
+    const tip = tr.speed > 5 && Math.random() < dt * 40 ? this.hero.wreck.trailing : null;
+    if (tip && tr.wheels.some((w) => w.contact && w.surface === 'road')) {
+      const q = _s.copy(tip).applyMatrix4(this.hero.body.matrixWorld);
+      this.wx.puff('spark', q.x, this.world.land.ground(q.x, q.z) + 0.05, q.z, tr.v.x * 0.35, 1.4, tr.v.z * 0.35, 1.2);
+    }
     for (const w of tr.wheels) {
       if (!w.contact) continue;
       const k = w.surface === 'road' ? w.slip * 26 + (U.uWet.value > 0.4 ? tr.speed * 0.5 : 0) : tr.speed * 0.9;

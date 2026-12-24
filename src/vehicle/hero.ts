@@ -458,7 +458,7 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`);
     const a = t.anchored;
     for (const q of this.bolts) q.o.position.copy(q.rest).add(q.m.off);
     this.skirts.forEach((s) => (s.position.y = -0.28 - a * 0.36));
-    this.spikes.forEach((s) => (s.position.y = -0.08 - a * 0.85));
+    this.spikes.forEach((s) => ((s.position.y = -0.08 - a * 0.85), (s.visible = a > 0.01)));
     this.mast.rotation.y += dt * (3 + Math.min(40, Math.hypot(U.uWind.value.x, U.uWind.value.y) + t.speed));
     this.dish.rotation.y = time * 1.6;
     const bl = Math.sin(time * 9) > 0 ? 1 : 0.05;

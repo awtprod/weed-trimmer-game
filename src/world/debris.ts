@@ -4,6 +4,7 @@ import { U, leanAt } from '../storm/shared';
 import { Land } from './land';
 import { BROKEN, Broken } from './broken';
 import { GEO, Part, Prim } from './parts';
+import { Tex } from './textures';
 import type { Tree } from './flora';
 
 const _v = new THREE.Vector3();
@@ -75,7 +76,7 @@ export interface Piece {
 
 /** What a loose piece is drawn as. A box that comes off a building is never still a box: it is a snapped board, a bent sheet, a slab of wall or rubble. */
 type Form = Broken | 'prism';
-const FORMS: Record<Form, { n: number; kinds: number }> = { board: { n: 340, kinds: 3 }, sheet: { n: 240, kinds: 3 }, slab: { n: 200, kinds: 2 }, chunk: { n: 170, kinds: 2 }, pole: { n: 160, kinds: 2 }, prism: { n: 90, kinds: 1 }, ball: { n: 60, kinds: 1 }, cone: { n: 60, kinds: 1 } };
+const FORMS: Record<Form, { n: number; kinds: number }> = { board: { n: 340, kinds: 3 }, sheet: { n: 240, kinds: 3 }, slab: { n: 200, kinds: 2 }, chunk: { n: 170, kinds: 3 }, shard: { n: 260, kinds: 3 }, brick: { n: 260, kinds: 2 }, brickwork: { n: 60, kinds: 3 }, crate: { n: 40, kinds: 2 }, pole: { n: 160, kinds: 2 }, prism: { n: 90, kinds: 1 }, ball: { n: 60, kinds: 1 }, cone: { n: 60, kinds: 1 } };
 interface Pool { mesh: THREE.InstancedMesh; list: Piece[]; next: number; used: number; surf: THREE.InstancedBufferAttribute }
 const AX = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)];
 
@@ -135,13 +136,14 @@ export class Debris {
     });
   }
 
-  spawn(p: Part, vel: THREE.Vector3, spin = 4) {
+  spawn(p: Part, vel: THREE.Vector3, spin = 4, as?: Broken) {
     const size = [p.size.x, p.size.y, p.size.z], by = [0, 1, 2].sort((a, b) => size[b] - size[a]);
     let form: Form = p.prim === 'cyl' ? 'pole' : (p.prim as Form);
     _t.identity();
     if (p.prim === 'box') {
       const [l, m, t] = by.map((i) => size[i]);
-      form = m > t * 3.2 ? (t < 0.09 && m > 0.35 ? 'sheet' : l > m * 3.4 ? 'board' : 'slab') : l > m * 2.6 ? 'board' : 'chunk';
+      form = m > t * 3.2 ? (t < 0.09 && m > 0.35 ? 'sheet' : l > m * 3.4 ? 'board' : 'slab') : l > m * 2.6 ? 'board' : (p.tex === Tex.Plain || p.tex === Tex.Corrugated || p.tex === Tex.Rust || p.tex >= Tex.Door) && t > 0.22 ? 'crate' : 'chunk';
+      if (as) form = as;
       // Turned so the grain runs the long way and the thickness is where the shape expects it. Windows and doors stay upright.
       if (p.tex >= 12 && by[2] !== 1) by[0] = 2 - by[2], by[1] = 1;
       _m.makeBasis(_x.copy(AX[by[0]]), _y.copy(AX[by[1]]), _z.crossVectors(AX[by[0]], AX[by[1]]));
@@ -160,7 +162,7 @@ export class Debris {
     d.v.copy(vel);
     d.w.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(spin * 2);
     const dims = [p.size.x, p.size.y, p.size.z].sort((a, b) => a - b);
-    d.r = Math.max(0.12, dims[0] * 0.5 + dims[1] * 0.12);
+    d.r = Math.max(0.02, dims[0] * 0.5 + Math.min(0.2, dims[1] * 0.1));
     const vol = Math.max(0.004, dims[0] * dims[1] * dims[2]);
     d.mass = clamp(vol * 320, 1.5, 4000);
     d.drag = clamp((0.72 * dims[1] * dims[2]) / d.mass, 0.0015, 0.06);
@@ -254,6 +256,11 @@ export class Debris {
         if (hard > 4) d.w.set(d.v.z * 0.5 + Math.random() - 0.5, (Math.random() - 0.5) * 3, -d.v.x * 0.5 + Math.random() - 0.5);
         if (d.v.lengthSq() < 0.3) d.rest += dt;
         else d.rest = 0;
+      }
+      // Flat things end up lying flat.
+      if (d.p.y <= g && d.s.z < 0.4 * Math.min(d.s.x, d.s.y)) {
+        const n = _v.set(0, 0, 1).applyQuaternion(d.q), up = n.y < 0 ? -1 : 1, lie = Math.acos(Math.min(1, Math.abs(n.y)));
+        if (lie > 0.02) d.q.premultiply(_q.setFromAxisAngle(_x.set(-n.z * up, 0, n.x * up).normalize(), Math.min(lie, 5 * dt))).normalize();
       }
       const wl = d.w.length();
       if (wl > 0.01) d.q.premultiply(_q.setFromAxisAngle(_v.copy(d.w).divideScalar(wl), Math.min(wl, 14) * dt)).normalize();

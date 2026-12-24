@@ -154,15 +154,15 @@ void main(){
   float t = uNow - aAt.w; vIce = step(0.5, aVel.w); float T = vIce > 0.5 ? 0.62 : 0.17; vAge = t / T;
   if (t < 0.0 || vAge >= 1.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   vec3 p = aAt.xyz + vec3(aVel.x, 0.0, aVel.z) * t; float r;
-  if (vIce > 0.5) { p.y += max(aVel.y * t - 4.9 * t * t, 0.0); r = uHailCm * 0.0052 * (0.7 + 0.6 * aRnd.x); p.y += r * 0.6; } else { r = 0.028 + 0.035 * aRnd.x + 0.05 * vAge; p.y += r * 0.45; }
-  vec4 mv = viewMatrix * vec4(p, 1.0); r = max(r, -mv.z * 0.0011); mv.xy += position.xy * r * (vIce > 0.5 ? vec2(1.0) : vec2(1.0, 0.75)); vZ = mv.z; vQ = position.xy;
+  if (vIce > 0.5) { p.y += max(aVel.y * t - 4.9 * t * t, 0.0); r = uHailCm * 0.0052 * (0.7 + 0.6 * aRnd.x); p.y += r * 0.6; } else { r = 0.016 + 0.024 * aRnd.x + 0.04 * vAge; p.y += r * 0.45; }
+  vec4 mv = viewMatrix * vec4(p, 1.0); r = max(r, -mv.z * 0.0011); mv.xy += position.xy * r * (vIce > 0.5 ? vec2(1.0) : vec2(1.0, 0.5)); vZ = mv.z; vQ = position.xy;
   vA = smoothstep(26.0, 14.0, -mv.z) * smoothstep(0.35, 0.9, -mv.z); gl_Position = projectionMatrix * mv;
 }`, `varying float vAge; varying float vIce;
 void main(){ if (vA < 0.02 || vZ < sceneZ() - 0.02) discard; vec3 l = uCloudLight * 1.2 + uHorizon * 0.55 + uFlash * 0.4;
   if (vIce > 0.5) { float r = length(vQ); if (r > 1.0) discard; float n = sqrt(1.0 - r * r); gl_FragColor = vec4(l * (0.5 + 0.55 * n * (0.65 + 0.35 * vQ.y)), vA * smoothstep(1.0, 0.8, r) * smoothstep(1.0, 0.9, vAge)); return; }
   // Thin walls of water leaning out from a ring.
   float w = mix(0.35, 0.95, vAge), y = vQ.y * 0.5 + 0.5, h = (1.0 - vAge * vAge) * (0.55 + 0.45 * abs(sin(vQ.x * 9.0))); float ring = smoothstep(0.22, 0.02, abs(abs(vQ.x) - w * (0.65 + 0.35 * y))) * step(y, h) + 0.6 * smoothstep(0.16, 0.0, abs(length(vec2(vQ.x, (y - 0.08) * 5.0)) - w)); 
-  gl_FragColor = vec4(l, clamp(ring, 0.0, 1.0) * (1.0 - vAge) * vA * 0.5); }`, { uNow: this.uNow, uHailCm: this.uHailCm });
+  gl_FragColor = vec4(l, clamp(ring, 0.0, 1.0) * (1.0 - vAge) * vA * 0.3); }`, { uNow: this.uNow, uHailCm: this.uHailCm });
 
     // Straw and leaves racing along the ground toward the inflow.
     this.straw = mk(quads(Math.round(1300 * density), 3), `

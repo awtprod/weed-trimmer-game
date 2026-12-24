@@ -9,7 +9,7 @@ export interface Blow { at: THREE.Vector3; n: THREE.Vector3; speed: number; wide
 const MIN = [-1.24, -0.6, -2.96], MAX = [1.24, 1.62, 2.92], GIVE = [0.24, 0.3, 0.62];
 
 interface Bit { box: THREE.Box3; mid: THREE.Vector3; size: THREE.Vector3; tough: number; strain: number; gone: boolean; hang: Hang | null; free: boolean }
-interface Hang { pivot: THREE.Vector3; axis: THREE.Vector3; angle: number; q: THREE.Quaternion }
+interface Hang { /** The end that has come loose. */ tip: THREE.Vector3; pivot: THREE.Vector3; axis: THREE.Vector3; angle: number; q: THREE.Quaternion }
 interface Skin {
   mesh: THREE.Mesh; rest: Float32Array; norm: Float32Array; flat: Float32Array | null; give: Float32Array;
   hurt: Float32Array; bit: Uint16Array | null; bits: Bit[]; decal: boolean; gone: boolean;
@@ -306,7 +306,7 @@ export class Wreck {
     // Turn so the loose end goes down, and stop short of the road.
     const reach = z ? b.size.z : b.size.x, loose = z ? b.mid.z - far : b.mid.x - far;
     const angle = Math.asin(clamp(Math.min(0.2, 0.09 + reach * 0.05), 0, 0.3)) * (z ? Math.sign(loose) : -Math.sign(loose));
-    const h: Hang = { pivot, axis, angle, q: new THREE.Quaternion().setFromAxisAngle(axis, angle) };
+    const h: Hang = { tip: pivot.clone().addScaledVector(z ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(1, 0, 0), Math.sign(loose) * reach), pivot, axis, angle, q: new THREE.Quaternion().setFromAxisAngle(axis, angle) };
     for (const q of this.on(s, b)) q.hang ??= h;
   }
 
@@ -404,6 +404,13 @@ export class Wreck {
     }
     for (const q of this.spots) q.o?.position.copy(q.rest).add(q.off);
     this.dirty = false;
+  }
+
+  /** The lowest loose end hanging off the truck, in its own space: what scrapes along the road. */
+  get trailing(): THREE.Vector3 | null {
+    let low: THREE.Vector3 | null = null;
+    for (const s of this.skins) for (const b of s.bits) if (b.hang && !b.gone && b.free && b.mid.y < 0.35 && (!low || b.hang.tip.y < low.y)) low = b.hang.tip;
+    return low;
   }
 
   repair() {
