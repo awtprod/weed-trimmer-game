@@ -163,7 +163,7 @@ export class Extras {
   private moves: Moves;
   private n = [0, 0];
 
-  constructor(who: number, count: number, low: boolean) {
+  constructor(who: number, count: number, low: boolean, msaa = !low) {
     const name = `folk${who}` as AssetName;
     this.sex = WOMEN.has(who) ? 'F' : 'M';
     this.moves = movesFor(this.sex);
@@ -174,7 +174,7 @@ export class Extras {
     const sm = src.material as THREE.MeshStandardMaterial;
     if (low) { shrink(sm.map!); if (sm.normalMap) shrink(sm.normalMap); }
     sm.map!.anisotropy = low ? 1 : 4;
-    const mat = new THREE.MeshStandardMaterial({ map: sm.map, normalMap: sm.normalMap, alphaTest: 0.42, alphaToCoverage: !low, roughness: 1, side: THREE.DoubleSide, envMapIntensity: 1.6 });
+    const mat = new THREE.MeshStandardMaterial({ map: sm.map, normalMap: sm.normalMap, alphaTest: 0.42, alphaToCoverage: msaa, roughness: 1, side: THREE.DoubleSide, envMapIntensity: 1.6 });
     mat.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, u);
       s.vertexShader = s.vertexShader.replace('#include <common>', HEAD).replace('#include <beginnormal_vertex>', 'pose(); vec3 objectNormal = normalize(mat3(gSkin) * normal);').replace('#include <begin_vertex>', MOVE);

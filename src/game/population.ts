@@ -93,7 +93,13 @@ export class Traffic {
   private glass = new THREE.MeshStandardMaterial({ color: '#0b1012', transparent: true, opacity: 0.72, roughness: 0.04, metalness: 0.2, envMapIntensity: 2.2, side: THREE.DoubleSide });
   private rng = new Rng(4);
 
-  constructor(private world: World) {
+  private ready = false;
+
+  constructor(private world: World) {}
+
+  init() {
+    if (this.ready) return;
+    this.ready = true;
     const kinds: CarKind[] = ['sedan', 'pickup', 'suv', 'suv', 'tour', 'pickup', 'sedan', 'police', 'news', 'tractor', 'semi', 'suv', 'pickup', 'sedan', 'suv', 'tour', 'pickup', 'suv', 'sedan', 'police', 'sedan', 'suv', 'pickup', 'sedan', 'suv', 'pickup'];
     kinds.forEach((k, i) => this.cars.push(this.make(k, PAINT[i % PAINT.length])));
   }
@@ -628,9 +634,9 @@ export interface Cow {
 
 export class Cattle {
   readonly cows: Cow[] = [];
-  private herd = new Herd(34);
-  readonly mesh = this.herd.mesh;
-  readonly belly = this.herd.belly;
+  readonly group = new THREE.Group();
+  private herd: Herd | null = null;
+  belly = 0;
   private eye = new THREE.Vector3();
   onMoo: (c: Cow, loud: boolean) => void = () => {};
   onLand: (c: Cow) => void = () => {};
@@ -640,11 +646,18 @@ export class Cattle {
     for (let i = 0; i < 34; i++)
       this.cows.push({ i, on: false, state: 'graze', p: new THREE.Vector3(), v: new THREE.Vector3(), q: new THREE.Quaternion(), w: new THREE.Vector3(), heading: 0, speed: 0, t: 0, landed: 0, target: null, slot: 0, road: false, from: new THREE.Vector3(), fromQ: new THREE.Quaternion(), animX: 0, animY: 0 });
   }
+  init() {
+    if (this.herd) return;
+    this.herd = new Herd(34);
+    this.belly = this.herd.belly;
+    this.group.add(this.herd.mesh);
+  }
   clear() {
     for (const c of this.cows) this.remove(c);
-    this.mesh.count = 0;
-    this.mesh.visible = false;
-    this.mesh.castShadow = false;
+    if (!this.herd) return;
+    this.herd.mesh.count = 0;
+    this.herd.mesh.visible = false;
+    this.herd.mesh.castShadow = false;
   }
   remove(c: Cow) {
     c.on = false;
@@ -791,19 +804,20 @@ export class Cattle {
   }
 
   flush() {
+    if (!this.herd) return;
     let n = 0, near = false;
     for (const c of this.cows) {
       if (!c.on) continue;
-      this.mesh.setMatrixAt(n, _m.compose(c.p, c.q, _v.set(1, 1, 1)));
+      this.herd.mesh.setMatrixAt(n, _m.compose(c.p, c.q, _v.set(1, 1, 1)));
       this.herd.anim.setXYZ(n, c.animX, c.animY, c.i);
       n++;
       if (!near && (c.state === 'roof' || Math.hypot(c.p.x - this.eye.x, c.p.z - this.eye.z) < 90)) near = true;
     }
-    this.mesh.count = n;
-    this.mesh.visible = n > 0;
-    this.mesh.castShadow = near;
+    this.herd.mesh.count = n;
+    this.herd.mesh.visible = n > 0;
+    this.herd.mesh.castShadow = near;
     if (n > 0) {
-      this.mesh.instanceMatrix.needsUpdate = true;
+      this.herd.mesh.instanceMatrix.needsUpdate = true;
       this.herd.anim.needsUpdate = true;
     }
   }
@@ -820,15 +834,18 @@ const PER = 6;
 /** Townspeople and chasers. They film, they run, and they always dive clear in time. */
 export class Crowd {
   readonly group = new THREE.Group();
-  private cast: Extras[];
+  private cast: Extras[] = [];
   private folk: Soul[] = [];
   private busy = new Int32Array(FOLK);
   onScream: (p: THREE.Vector3) => void = () => {};
 
-  constructor(private world: World, low: boolean) {
-    this.cast = Array.from({ length: FOLK }, (_, i) => new Extras(i, PER, low));
-    for (const h of this.cast) this.group.add(h.group);
+  constructor(private world: World, private low: boolean, private msaa = false) {
     for (let i = 0; i < 52; i++) this.folk.push({ who: 0, batch: i < 26 ? 0 : 1, on: false, p: new THREE.Vector3(), h: 0, mode: 'film', t: 0, v: new THREE.Vector3(), roll: 0, act: 'film', secs: 0, rate: 1, size: 1, role: 'film', roleT: 0, lead: 0, fade: 1, from: 0, f: new THREE.Vector4() });
+  }
+  init() {
+    if (this.cast.length) return;
+    this.cast = Array.from({ length: FOLK }, (_, i) => new Extras(i, PER, this.low, this.msaa));
+    for (const h of this.cast) this.group.add(h.group);
   }
   clear() {
     for (const f of this.folk) f.on = false;
@@ -842,6 +859,7 @@ export class Crowd {
     f.roleT = 7 + Math.random() * 9;
   }
   add(x: number, z: number, mode: 'film' | 'run', who = -1) {
+    if (!this.cast.length) return;
     const f = this.folk.find((q) => !q.on && q.batch === (mode === 'film' ? 0 : 1));
     if (!f) return;
     // Whoever is seen least just now, so no two alike stand together.
@@ -890,6 +908,7 @@ export class Crowd {
     f.act = act;
   }
   update(dt: number, truck: Truck) {
+    if (!this.cast.length) return;
     const tp = U.uTPos.value;
     for (const f of this.folk) {
       if (!f.on) continue;
@@ -971,6 +990,7 @@ export class Crowd {
   }
   /** Hands everyone to the renderer, in detail for those the lens is close to. */
   place(cam: THREE.PerspectiveCamera) {
+    if (!this.cast.length) return;
     const zoom = Math.tan((cam.fov * Math.PI) / 360) / 0.55;
     for (const h of this.cast) h.begin();
     this.shade.fill(0);

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import './ui/style.css';
 import { Music, Sound } from './audio/engine';
 import { Voice } from './audio/voice';
-import { loadAssets } from './core/assets';
+import { actorsLoaded, loadActorAssets, loadCoreAssets } from './core/assets';
 import { Input } from './core/input';
 import { firstVisit, load, Quality, store } from './core/save';
 import { FaceCam } from './game/facecam';
@@ -24,10 +24,10 @@ import { WIRE_VIEW, World } from './world/world';
 
 interface Tier { tex: number; trees: number; grass: number; shadow: number; fx: number; dist: number; ratio: number; pipEvery: number; main: ViewOpts; pip: ViewOpts }
 const TIERS: Record<Quality, Tier> = {
-  low: { tex: 512, trees: 0.5, grass: 0.3, shadow: 1024, fx: 0.4, dist: 1100, ratio: 0.8, pipEvery: 4, main: { ao: 0, ssr: false, samples: 0, skySteps: 10, funnelSteps: 26, atmosScale: 0.4, bloomLevels: 4 }, pip: { samples: 0, skySteps: 6, funnelSteps: 14, atmosScale: 0.4, bloomLevels: 0 } },
-  medium: { tex: 1024, trees: 0.8, grass: 0.6, shadow: 2048, fx: 0.7, dist: 1700, ratio: 1, pipEvery: 3, main: { ao: 8, ssr: true, samples: 2, skySteps: 14, funnelSteps: 36, atmosScale: 0.5, bloomLevels: 5 }, pip: { samples: 0, skySteps: 8, funnelSteps: 16, atmosScale: 0.4, bloomLevels: 0 } },
-  high: { tex: 1024, trees: 1, grass: 1, shadow: 2048, fx: 1, dist: 2600, ratio: 1.25, pipEvery: 3, main: { ao: 12, ssr: true, samples: 4, skySteps: 20, funnelSteps: 48, atmosScale: 0.5, bloomLevels: 5 }, pip: { samples: 2, skySteps: 8, funnelSteps: 20, atmosScale: 0.5, bloomLevels: 0 } },
-  ultra: { tex: 1024, trees: 1.6, grass: 1.5, shadow: 4096, fx: 1.4, dist: 3600, ratio: 2, pipEvery: 1, main: { ao: 20, ssr: true, samples: 4, skySteps: 30, funnelSteps: 76, atmosScale: 0.75, bloomLevels: 6 }, pip: { samples: 4, skySteps: 12, funnelSteps: 30, atmosScale: 0.5, bloomLevels: 0 } },
+  low: { tex: 512, trees: 0.5, grass: 0.3, shadow: 1024, fx: 0.4, dist: 1100, ratio: 0.8, pipEvery: 5, main: { ao: 0, ssr: false, samples: 0, skySteps: 8, funnelSteps: 22, atmosScale: 0.35, bloomLevels: 3 }, pip: { samples: 0, skySteps: 5, funnelSteps: 12, atmosScale: 0.35, bloomLevels: 0 } },
+  medium: { tex: 1024, trees: 0.8, grass: 0.6, shadow: 2048, fx: 0.7, dist: 1700, ratio: 1, pipEvery: 4, main: { ao: 6, ssr: true, samples: 0, skySteps: 11, funnelSteps: 28, atmosScale: 0.4, bloomLevels: 4 }, pip: { samples: 0, skySteps: 6, funnelSteps: 12, atmosScale: 0.35, bloomLevels: 0 } },
+  high: { tex: 1024, trees: 1, grass: 1, shadow: 2048, fx: 1, dist: 2600, ratio: 1, pipEvery: 4, main: { ao: 8, ssr: true, samples: 0, skySteps: 14, funnelSteps: 34, atmosScale: 0.42, bloomLevels: 4 }, pip: { samples: 0, skySteps: 6, funnelSteps: 14, atmosScale: 0.35, bloomLevels: 0 } },
+  ultra: { tex: 1024, trees: 1.6, grass: 1.5, shadow: 4096, fx: 1.4, dist: 3600, ratio: 1.5, pipEvery: 2, main: { ao: 12, ssr: true, samples: 2, skySteps: 20, funnelSteps: 52, atmosScale: 0.55, bloomLevels: 5 }, pip: { samples: 0, skySteps: 8, funnelSteps: 20, atmosScale: 0.42, bloomLevels: 0 } },
 };
 
 /** Middles of the truck and the trailer, from their own origins. */
@@ -42,6 +42,14 @@ const boot = async (msg: string, k: number) => {
 
 async function main() {
   guardMaterials();
+  // Kick off network fetches immediately so they overlap with WebGL setup and font loading.
+  const got = [0, 0];
+  const show = () => ($('boot-bar').style.width = `${10 + got[0] * 30 + (got[1] / SURFACE_FILES) * 12}%`);
+  const coreP = loadCoreAssets((k) => { got[0] = k; show(); });
+  const surfP = loadSurfaces(() => { got[1]++; show(); });
+  const treeP = loadTrees();
+  const fontsP = Promise.all(['500', '700', '800', '900'].map((w) => document.fonts.load(`${w} 40px "Overpass Variable"`))).catch(() => undefined);
+
   const save = load();
   const canvas = $('view') as HTMLCanvasElement;
   await boot('Checking the radar', 0.08);
@@ -71,19 +79,20 @@ async function main() {
   r.shadowMap.type = THREE.PCFShadowMap;
   r.shadowMap.autoUpdate = false;
   r.info.autoReset = false;
-  // Road signs and decals are painted with this face, so it has to be ready first.
-  await Promise.all(['500', '700', '800', '900'].map((w) => document.fonts.load(`${w} 40px "Overpass Variable"`))).catch(() => undefined);
-  buildNoise3();
-  buildStormNoise(r);
+  buildNoise3(r);
+  buildStormNoise(r, save.quality === 'low' ? 64 : 128);
   await boot('Loading the truck', 0.1);
   try {
-    const got = [0, 0];
-    const show = () => ($('boot-bar').style.width = `${10 + got[0] * 30 + (got[1] / SURFACE_FILES) * 12}%`);
-    await Promise.all([loadAssets((k) => { got[0] = k; show(); }), loadSurfaces(() => { got[1]++; show(); }), loadTrees()]);
+    // Road signs and decals are painted with Overpass Variable, so wait for fonts + core assets together.
+    await Promise.all([fontsP, coreP, surfP, treeP]);
   } catch {
     $('boot-msg').textContent = 'The truck did not finish downloading. Check your connection and reload the page.';
     return;
   }
+  // Traffic, cattle and crowd models download in the background while the world builds and title screen shows.
+  const actorsP = loadActorAssets();
+  actorsP.catch(() => undefined);
+
   const manual = import.meta.env.DEV && new URLSearchParams(location.search).has('manual');
   // Start where the next mission is, so the first drive is a short one.
   const first = MISSIONS.find((m) => !save.runs[m.id]?.n && !(save.best[m.id]?.medal > 0)), at = manual ? 'mulch' : ((save.place in PLACES ? save.place : first?.place ?? PLACE_IDS[Math.floor(Math.random() * PLACE_IDS.length)]) as PlaceId);
@@ -99,11 +108,11 @@ async function main() {
   const voice = new Voice(snd);
   const hud = new Hud($('hud'), input);
   const face = new FaceCam();
-  const game = new Game(world, light, wx, snd, music, voice, input, hud, face, save);
+  const game = new Game(world, light, wx, snd, music, voice, input, hud, face, save, tier.main.samples > 0);
   game.vary = !manual;
   const view = new View(r, { ...tier.main });
   const pip = new View(r, tier.pip);
-  const cam2 = new View(r, { direct: true, samples: Math.min(2, tier.main.samples), skySteps: 0, funnelSteps: 0, atmosScale: 0, bloomLevels: 0 });
+  const cam2 = new View(r, { direct: true, samples: 0, skySteps: 0, funnelSteps: 0, atmosScale: 0, bloomLevels: 0 });
   let held: Phase = 'play';
   let last = performance.now();
 
@@ -115,12 +124,19 @@ async function main() {
       snd.applyVolumes();
       voice.preload();
       menu.close();
+      if (!game.actorsReady) {
+        if (!actorsLoaded) {
+          $('boot').classList.remove('gone');
+          await boot('Loading traffic', 0.2);
+          await actorsP;
+        }
+        game.initActors();
+      }
       const go = game.plan(m, stay);
       if (go.place !== world.place.id && !manual) {
         // Building a place holds everything up for a second or two, so put the sign up first.
         $('boot').classList.remove('gone');
         await boot(`Driving to ${PLACES[go.place].name}`, 0.35);
-        await new Promise((f) => setTimeout(f, 260));
       }
       $('hud').hidden = false;
       layout();
@@ -242,13 +258,14 @@ async function main() {
     WIRE_VIEW.value.set(view.w, view.h);
     const p = hud.pip.getBoundingClientRect();
     const f = hud.face.getBoundingClientRect();
+    const subPr = Math.min(pr, 1);
     if (p.width) {
       rPip = { x: p.x, y: p.y, w: p.width, h: p.height };
-      pip.resize(p.width * Math.min(pr, 1.25), p.height * Math.min(pr, 1.25));
+      pip.resize(p.width * subPr, p.height * subPr);
     }
     if (f.width) {
       rFace = { x: f.x, y: f.y, w: f.width, h: f.height };
-      cam2.resize(f.width * Math.min(pr, 1.25), f.height * Math.min(pr, 1.25));
+      cam2.resize(f.width * subPr, f.height * subPr);
     }
     game.cam.aspect = w / h;
     game.pipCam.aspect = rPip.w / rPip.h;
@@ -277,7 +294,7 @@ async function main() {
     world.update(dt, game.cam.position, dir, tier.dist, frustum);
     game.crowd.place(game.cam);
     r.info.reset();
-    r.shadowMap.needsUpdate = true;
+    r.shadowMap.needsUpdate = frame === 0 || dt === 0 || frame % 2 === 0;
     view.render(world.scene, wx.scene, game.cam);
     const u = view.pFinal.u;
     const on = game.phase !== 'title';
@@ -300,23 +317,26 @@ async function main() {
         game.pipCam.getWorldDirection(dir);
         projView.multiplyMatrices(game.pipCam.projectionMatrix, game.pipCam.matrixWorldInverse);
         frustum.setFromProjectionMatrix(projView);
-        const pipDist = Math.min(tier.dist, 1200);
+        const pipDist = Math.min(tier.dist, 750);
         world.focus(game.pipCam.position, dir, frustum, pipDist);
         const h = game.hero;
-        const wasCab = h.cabin.visible, wasWeed = h.weed.root.visible, wasDrv = h.driver.root.visible;
-        h.cabin.visible = h.weed.root.visible = h.driver.root.visible = false;
+        const wasCab = h.cabin.visible, wasWeed = h.weed.root.visible, wasDrv = h.driver.root.visible, wasCrowd = game.crowd.group.visible;
+        h.cabin.visible = h.weed.root.visible = h.driver.root.visible = game.crowd.group.visible = false;
+        world.setPipDetail(false);
         try {
           pip.render(world.scene, null, game.pipCam);
         } finally {
           h.cabin.visible = wasCab;
           h.weed.root.visible = wasWeed;
           h.driver.root.visible = wasDrv;
+          game.crowd.group.visible = wasCrowd;
+          world.setPipDetail(true);
           if (pipDist < tier.dist) world.cullParts(game.cam.position, tier.dist);
         }
       }
       pip.pFinal.u.uMirror.value = game.pipMirror ? 1 : 0;
       pip.present(look2(), rPip);
-      if (frame % 2) {
+      if (frame === 0 || frame % 3 === 1) {
         face.through(pip.comp.texture, game.pipCam, !game.pipMirror, world.scene.environment);
         face.render(cam2, r, !!tier.main.ao);
       }
@@ -325,18 +345,18 @@ async function main() {
     frame++;
   };
 
-  // Compile everything while the boot sign is still up, including cab morph and night spotlight variants.
+  // Single warmup pass compiles the main, PIP, and facecam pipelines while the boot screen is still up.
   $('hud').hidden = false;
   layout();
   game.update(1 / 60);
   game.hero.weed.setDetail('full');
   draw(1 / 60);
   game.hero.weed.setDetail('far');
-  game.hero.update(1 / 60, 0, 1, true, false);
-  draw(1 / 60);
-  game.hero.update(1 / 60, 0, 0, false, false);
-  draw(1 / 60);
   $('hud').hidden = true;
+  if (manual) {
+    await actorsP;
+    game.initActors();
+  }
   await boot('Ready', 1);
   $('boot').classList.add('gone');
   menu.title();

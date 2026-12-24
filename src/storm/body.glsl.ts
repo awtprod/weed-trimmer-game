@@ -23,7 +23,7 @@ vec4 wound(vec4 ph, float om, float a){ vec2 b = om * ph.xy + a; return vec4(cos
 void lumps(inout float s, inout vec3 g, vec2 d, float r, float y, vec4 ph, vec4 cs, vec2 id, float in1, float up, vec2 f, float amp, float lod){
   if (amp < 0.05) return;
   for (int i = 0; i < 2; i++){
-    float tau = i == 0 ? ph.x : ph.y, w = i == 0 ? ph.z : ph.w; if (w < 0.03) continue;
+    float tau = i == 0 ? ph.x : ph.y, w = i == 0 ? ph.z : ph.w; if (w < 0.07) continue;
     vec2 t = i == 0 ? cs.xy : cs.zw, e = d * (1.0 + in1 * tau / (r + 160.0)); e = vec2(t.x * e.x - t.y * e.y, t.y * e.x + t.x * e.y);
     vec4 b = textureLod(uBillow, vec3(e * f.x, (y - up * tau) * f.y + (i == 0 ? id.x : id.y)), lod); vec3 q = (b.yzw - 0.5) * 20.0 * amp * w;
     s -= amp * w * (b.x - 0.5); g -= vec3(vec2(t.x * q.x + t.y * q.y, t.x * q.y - t.y * q.x) * f.x, q.z * f.y).xzy;
@@ -122,7 +122,7 @@ float skin(vec3 p, float t, float big, inout vec3 g){
     lumps(s, g, d, r, y, gP1, gT1, gQ1, in1, up, vec2(0.00125, 0.0013), 74.0 * cl, log2(max(1.0, px * 0.00125)));
     if (s < 24.0){ gT2 = wound(gP2, om, 0.0); lumps(s, g, d, r, y, gP2, gT2, gQ2, in1, up, vec2(0.0036, 0.0041), 29.0 * cl, log2(max(1.0, px * 0.0036))); }
     if (s < 10.0) lumps(s, g, d, r, y, gP3, gT3, gQ3, in1, up, vec2(0.0115, 0.013), 11.5 * cl, log2(max(1.0, px * 0.0115)));
-    if (s < 4.0 && t < 1500.0) lumps(s, g, d, r, y, gP3, gT3, gQ3.yx, in1, up, vec2(0.036, 0.040), 4.8 * cl * smoothstep(1500.0, 700.0, t), log2(max(1.0, px * 0.036)));
+    if (s < 4.0 && t < 900.0) lumps(s, g, d, r, y, gP3, gT3, gQ3.yx, in1, up, vec2(0.036, 0.040), 4.8 * cl * smoothstep(900.0, 450.0, t), log2(max(1.0, px * 0.036)));
   }
   // Funnel: the same lumps, drawn out along the way the air runs, as many round a thin one as round a fat one.
   if (wf > 0.03){

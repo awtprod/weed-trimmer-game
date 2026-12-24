@@ -10,6 +10,38 @@ export const enum Field { Pasture, Wheat, Corn, Plowed, Cut, Yard }
 
 const MAP = 1024;
 
+// IEEE-754 float32 -> float16 LUT (Jeroen van der Zijp)
+const _f32 = new Float32Array(1);
+const _u32 = new Uint32Array(_f32.buffer);
+const _base = new Uint16Array(512);
+const _shift = new Uint8Array(512);
+for (let i = 0; i < 256; i++) {
+  const e = i - 127;
+  if (e < -24) {
+    _base[i] = 0x0000; _base[i | 0x100] = 0x8000;
+    _shift[i] = _shift[i | 0x100] = 24;
+  } else if (e < -14) {
+    _base[i] = 0x0400 >> (-e - 14); _base[i | 0x100] = (0x0400 >> (-e - 14)) | 0x8000;
+    _shift[i] = _shift[i | 0x100] = -e - 1;
+  } else if (e <= 15) {
+    _base[i] = (e + 15) << 10; _base[i | 0x100] = ((e + 15) << 10) | 0x8000;
+    _shift[i] = _shift[i | 0x100] = 13;
+  } else if (e < 128) {
+    _base[i] = 0x7c00; _base[i | 0x100] = 0xfc00;
+    _shift[i] = _shift[i | 0x100] = 24;
+  } else {
+    _base[i] = 0x7c00; _base[i | 0x100] = 0xfc00;
+    _shift[i] = _shift[i | 0x100] = 13;
+  }
+}
+
+function toHalf(v: number): number {
+  _f32[0] = v;
+  const x = _u32[0];
+  const idx = (x >>> 23) & 0x1ff;
+  return _base[idx] + ((x & 0x007fffff) >>> _shift[idx]);
+}
+
 export class Land {
   readonly h = new Float32Array(GRID * GRID);
   /** Metres to the nearest road edge, capped at 60. */
@@ -25,10 +57,8 @@ export class Land {
   constructor(readonly place: Place) {
     this.roads = new RoadNet((x, z) => this.raw(x, z), place);
     this.buildHeights();
-    this.pack();
     this.heightTex = new THREE.DataTexture(this.packed, GRID, GRID, THREE.RGBAFormat, THREE.HalfFloatType);
     this.heightTex.minFilter = this.heightTex.magFilter = THREE.LinearFilter;
-    this.heightTex.needsUpdate = true;
     this.buildLand();
     this.landTex = new THREE.DataTexture(this.landData, MAP, MAP, THREE.RGBAFormat, THREE.UnsignedByteType);
     this.landTex.minFilter = this.landTex.magFilter = THREE.NearestFilter;
@@ -37,57 +67,110 @@ export class Land {
 
   /** The lie of the land before roads and bluffs. Level where the town is. */
   raw(x: number, z: number) {
-    return lerp(this.place.base(x, z), 2, 1 - smooth(330, 720, Math.hypot(x, z)));
+    const r2 = x * x + z * z;
+    if (r2 >= 518400) return this.place.base(x, z);
+    return lerp(this.place.base(x, z), 2, 1 - smooth(330, 720, Math.sqrt(r2)));
   }
 
   private buildHeights() {
     const near = this.roads;
-    for (let j = 0; j < GRID; j++)
-      for (let i = 0; i < GRID; i++) this.h[j * GRID + i] = this.raw(i * CELL - HALF, j * CELL - HALF);
+    const h = this.h;
+    const base = this.place.base;
+    for (let j = 0; j < GRID; j++) {
+      const z = j * CELL - HALF;
+      const z2 = z * z;
+      const row = j * GRID;
+      for (let i = 0; i < GRID; i++) {
+        const x = i * CELL - HALF;
+        const r2 = x * x + z2;
+        if (r2 >= 518400) {
+          h[row + i] = base(x, z);
+        } else {
+          const t = clamp((Math.sqrt(r2) - 330) / 390, 0, 1);
+          const s = t * t * (3 - 2 * t);
+          h[row + i] = 2 + (base(x, z) - 2) * s;
+        }
+      }
+    }
     this.raise();
     // River channel.
-    for (const r of near.river)
+    for (const r of near.river) {
+      const ry0 = this.riverY(r.x, r.z) - 2.2;
+      const w0 = r.w * 0.55;
+      const wSpan = r.w * 2.05;
       this.stamp(r.x, r.z, 46, (d, y) => {
-        const bank = smooth(r.w * 0.55, r.w * 2.6, d);
-        return Math.min(y, lerp(this.riverY(r.x, r.z) - 2.2, y, bank));
+        const t = clamp((d - w0) / wSpan, 0, 1);
+        const bank = t * t * (3 - 2 * t);
+        const v = ry0 + (y - ry0) * bank;
+        return v < y ? v : y;
       });
+    }
     // Flatten a corridor under each road, with shallow bar ditches either side.
     const dist = new Float32Array(GRID * GRID).fill(1e9);
     const ry = new Float32Array(GRID * GRID);
     const ditch = new Float32Array(GRID * GRID);
-    for (const road of near.roads)
-      for (const s of road.samples) {
+    const invCell = 1 / CELL;
+    const R = 44;
+    for (const road of near.roads) {
+      const half = road.half;
+      const dVal = road.kind === 'street' ? 0 : road.kind === 'dirt' ? 0.35 : 0.8;
+      const samples = road.samples;
+      const last = samples.length - 1;
+      for (let si = 0; si <= last; si++) {
+        const s = samples[si];
         if (s.bridge) continue;
-        const R = 44;
-        const i0 = Math.max(0, Math.floor((s.x - R + HALF) / CELL));
-        const i1 = Math.min(GRID - 1, Math.ceil((s.x + R + HALF) / CELL));
-        const j0 = Math.max(0, Math.floor((s.z - R + HALF) / CELL));
-        const j1 = Math.min(GRID - 1, Math.ceil((s.z + R + HALF) / CELL));
-        for (let j = j0; j <= j1; j++)
+        const nxY = (samples[si < last ? si + 1 : last].y - s.y) * 0.25;
+        const sx = s.x, sz = s.z, sy = s.y, stx = s.tx, stz = s.tz;
+        const i0 = Math.max(0, Math.floor((sx - R + HALF) * invCell));
+        const i1 = Math.min(GRID - 1, Math.ceil((sx + R + HALF) * invCell));
+        const j0 = Math.max(0, Math.floor((sz - R + HALF) * invCell));
+        const j1 = Math.min(GRID - 1, Math.ceil((sz + R + HALF) * invCell));
+        for (let j = j0; j <= j1; j++) {
+          const dz = j * CELL - HALF - sz;
+          const dz2 = dz * dz;
+          const row = j * GRID;
           for (let i = i0; i <= i1; i++) {
-            const dx = i * CELL - HALF - s.x;
-            const dz = j * CELL - HALF - s.z;
-            const d = Math.max(0, Math.hypot(dx, dz) - road.half);
-            const k = j * GRID + i;
-            if (d < dist[k]) {
+            const k = row + i;
+            const cur = dist[k];
+            if (cur === 0) continue;
+            const dx = i * CELL - HALF - sx;
+            const r2 = dx * dx + dz2;
+            const lim = cur + half;
+            if (r2 >= lim * lim) continue;
+            const rawD = Math.sqrt(r2);
+            const d = rawD > half ? rawD - half : 0;
+            if (d < cur) {
               dist[k] = d;
-              const al = clamp(dx * s.tx + dz * s.tz, -2, 2);
-              const nx = road.samples[Math.min(road.samples.length - 1, s.i + 1)];
-              ry[k] = s.y + ((nx.y - s.y) / 4) * al;
-              ditch[k] = road.kind === 'street' ? 0 : road.kind === 'dirt' ? 0.35 : 0.8;
+              const al = clamp(dx * stx + dz * stz, -2, 2);
+              ry[k] = sy + nxY * al;
+              ditch[k] = dVal;
             }
           }
+        }
       }
-    for (let k = 0; k < dist.length; k++) {
-      const d = dist[k];
-      this.roadDist[k] = Math.min(60, d);
-      if (d > 40) continue;
-      const w = 1 - smooth(9, 38, d);
-      let y = lerp(this.h[k], ry[k], w);
-      // No ditches in town.
-      const gx = Math.abs((k % GRID) * CELL - HALF), gz = Math.abs(Math.floor(k / GRID) * CELL - HALF);
-      y -= ditch[k] * smooth(236, 285, Math.max(gx, gz)) * smooth(4.5, 8, d) * (1 - smooth(9, 15, d));
-      this.h[k] = y;
+    }
+    const roadDist = this.roadDist;
+    for (let j = 0; j < GRID; j++) {
+      const gz = Math.abs(j * CELL - HALF);
+      const row = j * GRID;
+      for (let i = 0; i < GRID; i++) {
+        const k = row + i;
+        const d = dist[k];
+        roadDist[k] = d < 60 ? d : 60;
+        if (d > 40) continue;
+        const t = clamp((d - 9) / 29, 0, 1);
+        const w = 1 - t * t * (3 - 2 * t);
+        let y = h[k] + (ry[k] - h[k]) * w;
+        const dv = ditch[k];
+        if (dv > 0 && d > 4.5 && d < 15) {
+          const gx = Math.abs(i * CELL - HALF);
+          const m = gx > gz ? gx : gz;
+          if (m > 236) {
+            y -= dv * smooth(236, 285, m) * smooth(4.5, 8, d) * (1 - smooth(9, 15, d));
+          }
+        }
+        h[k] = y;
+      }
     }
   }
 
@@ -97,26 +180,79 @@ export class Land {
     if (!relief) return;
     // How far off the nearest road or creek is, spread out over a coarse grid.
     const S = 4, N = GRID / S, C = CELL * S, d = new Float32Array(N * N).fill(1e6);
+    const invC = 1 / C;
     const dot = (x: number, z: number, r: number) => {
-      const i = Math.round((x + HALF) / C), j = Math.round((z + HALF) / C);
-      if (i >= 0 && j >= 0 && i < N && j < N) d[j * N + i] = Math.min(d[j * N + i], r);
+      const i = Math.round((x + HALF) * invC), j = Math.round((z + HALF) * invC);
+      if (i >= 0 && j >= 0 && i < N && j < N) {
+        const k = j * N + i;
+        if (r < d[k]) d[k] = r;
+      }
     };
     for (const r of this.roads.roads) for (const s of r.samples) dot(s.x, s.z, 0);
     for (const r of this.roads.river) dot(r.x, r.z, 20);
-    const see = (k: number, i: number, j: number, w: number) => { if (i >= 0 && j >= 0 && i < N && j < N && d[j * N + i] + w * C < d[k]) d[k] = d[j * N + i] + w * C; };
-    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const k = j * N + i; see(k, i - 1, j, 1); see(k, i, j - 1, 1); see(k, i - 1, j - 1, 1.414); see(k, i + 1, j - 1, 1.414); }
-    for (let j = N - 1; j >= 0; j--) for (let i = N - 1; i >= 0; i--) { const k = j * N + i; see(k, i + 1, j, 1); see(k, i, j + 1, 1); see(k, i + 1, j + 1, 1.414); see(k, i - 1, j + 1, 1.414); }
-    for (let j = 0; j < GRID; j++)
-      for (let i = 0; i < GRID; i++) {
-        const u = Math.min(N - 1.001, i / S), v = Math.min(N - 1.001, j / S), a = Math.floor(u), b = Math.floor(v), q = b * N + a, fu = u - a, fv = v - b;
-        const near = lerp(lerp(d[q], d[q + 1], fu), lerp(d[q + N], d[q + N + 1], fu), fv), x = i * CELL - HALF, z = j * CELL - HALF;
-        const k = smooth(42, 150, near) * smooth(560, 900, Math.hypot(x, z));
-        if (k > 0.001) this.h[j * GRID + i] += k * relief(x, z, this.h[j * GRID + i]);
+    const diag = 1.414 * C;
+    for (let j = 0; j < N; j++) {
+      const row = j * N;
+      const up = row - N;
+      for (let i = 0; i < N; i++) {
+        const k = row + i;
+        let v = d[k];
+        if (i > 0 && d[k - 1] + C < v) v = d[k - 1] + C;
+        if (j > 0) {
+          if (d[up + i] + C < v) v = d[up + i] + C;
+          if (i > 0 && d[up + i - 1] + diag < v) v = d[up + i - 1] + diag;
+          if (i + 1 < N && d[up + i + 1] + diag < v) v = d[up + i + 1] + diag;
+        }
+        d[k] = v;
       }
+    }
+    for (let j = N - 1; j >= 0; j--) {
+      const row = j * N;
+      const dn = row + N;
+      for (let i = N - 1; i >= 0; i--) {
+        const k = row + i;
+        let v = d[k];
+        if (i + 1 < N && d[k + 1] + C < v) v = d[k + 1] + C;
+        if (j + 1 < N) {
+          if (d[dn + i] + C < v) v = d[dn + i] + C;
+          if (i + 1 < N && d[dn + i + 1] + diag < v) v = d[dn + i + 1] + diag;
+          if (i > 0 && d[dn + i - 1] + diag < v) v = d[dn + i - 1] + diag;
+        }
+        d[k] = v;
+      }
+    }
+    const h = this.h;
+    const invS = 1 / S;
+    const maxU = N - 1.001;
+    for (let j = 0; j < GRID; j++) {
+      const z = j * CELL - HALF;
+      const z2 = z * z;
+      const v = j * invS < maxU ? j * invS : maxU;
+      const b = v | 0;
+      const fv = v - b;
+      const qRow = b * N;
+      const row = j * GRID;
+      for (let i = 0; i < GRID; i++) {
+        const x = i * CELL - HALF;
+        const r2 = x * x + z2;
+        if (r2 <= 313600) continue; // 560^2
+        const u = i * invS < maxU ? i * invS : maxU;
+        const a = u | 0;
+        const q = qRow + a;
+        const d00 = d[q], d10 = d[q + 1], d01 = d[q + N], d11 = d[q + N + 1];
+        if (d00 <= 42 && d10 <= 42 && d01 <= 42 && d11 <= 42) continue;
+        const fu = u - a;
+        const near = (d00 + (d10 - d00) * fu) * (1 - fv) + (d01 + (d11 - d01) * fu) * fv;
+        if (near <= 42) continue;
+        const kn = smooth(42, 150, near);
+        const kr = r2 >= 810000 ? 1 : smooth(560, 900, Math.sqrt(r2));
+        const k = kn * kr;
+        if (k > 0.001) h[row + i] += k * relief(x, z, h[row + i]);
+      }
+    }
   }
 
   private pack() {
-    const toHalf = THREE.DataUtils.toHalfFloat;
     const inv2C = 1 / (2 * CELL);
     const h = this.h;
     const rd = this.roadDist;
@@ -145,11 +281,23 @@ export class Land {
   }
 
   private stamp(x: number, z: number, R: number, f: (d: number, y: number) => number) {
-    for (let j = Math.max(0, Math.floor((z - R + HALF) / CELL)); j <= Math.min(GRID - 1, (z + R + HALF) / CELL); j++)
-      for (let i = Math.max(0, Math.floor((x - R + HALF) / CELL)); i <= Math.min(GRID - 1, (x + R + HALF) / CELL); i++) {
-        const d = Math.hypot(i * CELL - HALF - x, j * CELL - HALF - z);
-        if (d < R) this.h[j * GRID + i] = f(d, this.h[j * GRID + i]);
+    const invCell = 1 / CELL;
+    const R2 = R * R;
+    const j0 = Math.max(0, Math.floor((z - R + HALF) * invCell));
+    const j1 = Math.min(GRID - 1, Math.floor((z + R + HALF) * invCell));
+    const i0 = Math.max(0, Math.floor((x - R + HALF) * invCell));
+    const i1 = Math.min(GRID - 1, Math.floor((x + R + HALF) * invCell));
+    const h = this.h;
+    for (let j = j0; j <= j1; j++) {
+      const dz = j * CELL - HALF - z;
+      const dz2 = dz * dz;
+      const row = j * GRID;
+      for (let i = i0; i <= i1; i++) {
+        const dx = i * CELL - HALF - x;
+        const r2 = dx * dx + dz2;
+        if (r2 < R2) h[row + i] = f(Math.sqrt(r2), h[row + i]);
       }
+    }
   }
 
   /** Uploads terrain edits made by `flatten`. */
@@ -213,23 +361,86 @@ export class Land {
 
   private buildLand() {
     const px = WORLD / MAP;
-    for (let j = 0; j < MAP; j++)
+    const invPx = 1 / px;
+    const data = this.landData;
+    const { fields: F, size: [sx, sz], pivots } = this.place;
+    const invSx = 1 / sx, invSz = 1 / sz, inv420 = 1 / 420;
+    const f0 = F[0], f1 = f0 + F[1], f2 = f1 + F[2], f3 = f2 + F[3];
+    const pivR2 = (sx * 0.485) * (sx * 0.485);
+
+    for (let j = 0; j < MAP; j++) {
+      const z = (j + 0.5) * px - HALF;
+      const az = Math.abs(z);
+      const z420 = z * inv420;
+      const row = j * MAP;
       for (let i = 0; i < MAP; i++) {
         const x = (i + 0.5) * px - HALF;
-        const z = (j + 0.5) * px - HALF;
-        const f = this.fieldAt(x, z);
-        const k = (j * MAP + i) * 4;
-        let type = f.type;
-        const town = Math.max(Math.abs(x), Math.abs(z)) < 300;
-        if (town) type = Field.Yard;
-        const rv = this.roads.riverAt(x, z, 70);
-        if (rv.dist < rv.w + 34) type = Field.Pasture;
-        this.landData[k] = type;
-        // A little of the gravel channel marks a mown lawn.
-        if (type === Field.Yard) this.landData[k + 1] = 30;
-        this.landData[k + 2] = Math.round(sat(1 - (rv.dist - rv.w) / 26) * 255);
-        this.landData[k + 3] = f.dir * 255;
+        let type: Field = Field.Pasture;
+        let dir = 0;
+        let hitPivot = false;
+        if (pivots) {
+          const pcx = Math.floor(x * invSx), pcz = Math.floor(z * invSz);
+          const ph = hash2(pcx * 3 + 7, pcz * 5 + 1);
+          if (ph < 0.55) {
+            hitPivot = true;
+            const dx = x - (pcx + 0.5) * sx, dz = z - (pcz + 0.5) * sz;
+            if (dx * dx + dz * dz < pivR2) {
+              type = ph < 0.2 ? Field.Corn : ph < 0.42 ? Field.Wheat : ph < 0.48 ? Field.Plowed : Field.Cut;
+              dir = ph > 0.3 ? 1 : 0;
+            } else {
+              type = Field.Pasture;
+            }
+          }
+        }
+        if (!hitPivot) {
+          const x420 = x * inv420;
+          const wx = x + (noise2(x420, z420 + 50) - 0.5) * 60;
+          const wz = z + (noise2(x420 + 80, z420) - 0.5) * 60;
+          const cx = Math.floor(wx * invSx);
+          const cz = Math.floor(wz * invSz + (cx & 1) * 0.5);
+          const fh = hash2(cx * 3 + 7, cz * 5 + 1);
+          type = fh < f0 ? Field.Pasture : fh < f1 ? Field.Wheat : fh < f2 ? Field.Corn : fh < f3 ? Field.Plowed : Field.Cut;
+          dir = hash2(cx, cz + 77) > 0.5 ? 1 : 0;
+        }
+        if (az < 300 && Math.abs(x) < 300) type = Field.Yard;
+        const k = (row + i) * 4;
+        data[k] = type;
+        if (type === Field.Yard) data[k + 1] = 30;
+        data[k + 3] = dir * 255;
       }
+    }
+    // Stamp river corridor directly from river samples instead of 1M spatial queries.
+    const rvBest = new Float32Array(MAP * MAP).fill(1e9);
+    for (const v of this.roads.river) {
+      const reach = v.w + 34;
+      const reach2 = reach * reach;
+      const R = reach * invPx;
+      const ci = (v.x + HALF) * invPx - 0.5;
+      const cj = (v.z + HALF) * invPx - 0.5;
+      const j0 = Math.max(0, Math.floor(cj - R));
+      const j1 = Math.min(MAP - 1, Math.ceil(cj + R));
+      const i0 = Math.max(0, Math.floor(ci - R));
+      const i1 = Math.min(MAP - 1, Math.ceil(ci + R));
+      for (let j = j0; j <= j1; j++) {
+        const dz = (j + 0.5) * px - HALF - v.z;
+        const dz2 = dz * dz;
+        const row = j * MAP;
+        for (let i = i0; i <= i1; i++) {
+          const dx = (i + 0.5) * px - HALF - v.x;
+          const r2 = dx * dx + dz2;
+          if (r2 >= reach2) continue;
+          const idx = row + i;
+          const d = Math.sqrt(r2);
+          if (d < rvBest[idx]) {
+            rvBest[idx] = d;
+            const k = idx * 4;
+            data[k] = Field.Pasture;
+            data[k + 1] = 0;
+            data[k + 2] = Math.round(sat(1 - (d - v.w) / 26) * 255);
+          }
+        }
+      }
+    }
     // Mown verge beside every road.
     for (const r of this.roads.roads) for (const s of r.samples) this.paint(s.x, s.z, r.half + 8, Field.Yard);
   }

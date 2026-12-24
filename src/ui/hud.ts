@@ -172,8 +172,15 @@ export class Hud {
     this.sayT -= dt;
   }
 
+  private lastSteer = 99;
+  private lastWarn = false;
+
   /** Back-up camera guide lines that bend with the wheel. */
   private guides(steer: number, behind: number) {
+    const warn = behind < 45;
+    if (!warn && !this.lastWarn && Math.abs(steer - this.lastSteer) < 0.002) return;
+    this.lastSteer = steer;
+    this.lastWarn = warn;
     const g = this.guide;
     const W = 560;
     const H = 238;

@@ -20,6 +20,7 @@ export class FaceCam {
   private rim = new THREE.DirectionalLight('#fff', 1);
   private kick = 0;
   private aim = new THREE.Vector3();
+  private shTick = 0;
 
   constructor() {
     const o = new THREE.Group();
@@ -35,20 +36,32 @@ void main(){
   vec3 d = normalize(vD); vec2 q = vec2(atan(d.x, -d.z) * 0.85, d.y / length(d.xz)); vec2 g = q * vec2(26.0, 15.0); g.y += floor(h(vec2(floor(g.x), 1.0)) * 7.0) + uTime * 0.35 * (0.3 + h(vec2(floor(g.x), 2.0))); vec2 f = fract(g) - 0.5, c = vec2(h(floor(g)), h(floor(g) + 9.0)) * 0.6 - 0.3;
   float r = length((f - c) * vec2(1.0, 0.8)), on = step(h(floor(g) + 3.0), uRain * 0.6) * smoothstep(0.2, 0.05, r); q -= (f - c) * on * 0.35;
   vec2 u = q / uTan; u.x = (u.x + uSlide) * uFlip; u.x = abs(mod(u.x + 1.0, 4.0) - 2.0) - 1.0; vec3 s = vec3(0.0);
-  for (int i = 0; i < 9; i++){ float a = float(i) * 2.4, k = sqrt(float(i) / 9.0) * 0.035; vec2 v = clamp((u + vec2(cos(a), sin(a) * 1.6) * k) * 0.5 + 0.5, 0.01, 0.99); s += min(texture2D(uBack, v).rgb, vec3(3.0)); }
-  s = mix(s / 9.0, mix(uHor, uZen, 0.45), smoothstep(0.75, 1.5, u.y)) * (1.0 + 0.35 * on) + uFlash * 0.4; gl_FragColor = vec4(s * 0.95, 1.0); }`,
+  for (int i = 0; i < 4; i++){ float a = float(i) * 1.5708 + 0.4, k = 0.024; vec2 v = clamp((u + vec2(cos(a), sin(a) * 1.6) * k) * 0.5 + 0.5, 0.01, 0.99); s += min(texture2D(uBack, v).rgb, vec3(3.0)); }
+  s = mix(s * 0.25, mix(uHor, uZen, 0.45), smoothstep(0.75, 1.5, u.y)) * (1.0 + 0.35 * on) + uFlash * 0.4; gl_FragColor = vec4(s * 0.95, 1.0); }`,
     });
-    o.add(new THREE.Mesh(new THREE.SphereGeometry(40, 32, 16), this.sky));
+    o.add(new THREE.Mesh(new THREE.SphereGeometry(40, 20, 12), this.sky));
     // The same cabin the truck has, so the seats, pillars and windows behind him are the real ones.
     const seat = new THREE.Vector3(-0.46, 0.29, 0.2);
     this.weed.setDetail('face');
     this.weed.root.position.copy(seat);
     this.weed.root.scale.setScalar(0.9);
     o.add(this.weed.root);
+    const trimBehind = (geo: THREE.BufferGeometry, maxZ = 1.05) => {
+      const pos = geo.getAttribute('position'), idx = geo.index;
+      if (!pos || !idx) return geo;
+      const src = idx.array, out: number[] = [];
+      for (let i = 0; i < src.length; i += 3) {
+        const a = src[i], b = src[i + 1], c = src[i + 2];
+        if (pos.getZ(a) > maxZ && pos.getZ(b) > maxZ && pos.getZ(c) > maxZ) continue;
+        out.push(a, b, c);
+      }
+      geo.setIndex(out);
+      return geo;
+    };
     const gear = part('hero', 'cabin')!;
     const shell = part('hero', 'hull')!;
     const mat = (m: THREE.MeshStandardMaterial, color: string, k: number) => new THREE.MeshStandardMaterial({ map: m.map, normalMap: m.normalMap, color: new THREE.Color(color).multiplyScalar(k), roughness: 0.62, metalness: 0.05 });
-    o.add(new THREE.Mesh(gear.geo, mat(gear.mat, '#ffffff', 1.9)), new THREE.Mesh(shell.geo, mat(shell.mat, '#8d9692', 1.3)));
+    o.add(new THREE.Mesh(trimBehind(gear.geo), mat(gear.mat, '#ffffff', 1.9)), new THREE.Mesh(trimBehind(shell.geo), mat(shell.mat, '#8d9692', 1.3)));
     this.gear(o);
     o.add(this.key, this.key.target, this.hemi);
     this.dash.position.set(-0.3, 0.75, 0.75);
@@ -62,8 +75,8 @@ void main(){
     this.key.position.set(0.55, 2.55, 2.1).add(this.key.target.position);
     o.add(this.key, this.key.target);
     this.key.castShadow = true;
-    this.key.shadow.mapSize.set(1024, 1024);
-    this.key.shadow.radius = 4;
+    this.key.shadow.mapSize.set(256, 256);
+    this.key.shadow.radius = 3;
     this.key.shadow.bias = -0.0006;
     this.key.shadow.normalBias = 0.003;
     Object.assign(this.key.shadow.camera, { left: -0.55, right: 0.55, top: 0.45, bottom: -0.65, near: 1, far: 5 });
@@ -156,7 +169,7 @@ void main(){
   }
   render(v: View, r: THREE.WebGLRenderer, shadow: boolean) {
     this.key.castShadow = shadow;
-    r.shadowMap.needsUpdate = shadow;
+    r.shadowMap.needsUpdate = shadow && (++this.shTick % 2 === 1);
     v.render(this.scene, null, this.cam);
   }
 }

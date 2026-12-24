@@ -4,21 +4,55 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { readMoves } from '../chars/moves';
 
 export const FOLK = 16;
-const NAMES = ['hero', 'weed', 'driver', 'sedan', 'sedan2', 'wagon', 'pickup', 'pickup2', 'suv', 'van', 'police', 'tractor', 'semi', 'cow', ...Array.from({ length: FOLK }, (_, i) => `folk${i}`)] as const;
+const CORE_NAMES = ['hero', 'weed', 'driver'] as const;
+const ACTOR_NAMES = ['sedan', 'sedan2', 'wagon', 'pickup', 'pickup2', 'suv', 'van', 'police', 'tractor', 'semi', 'cow', ...Array.from({ length: FOLK }, (_, i) => `folk${i}`)] as const;
+const NAMES = [...CORE_NAMES, ...ACTOR_NAMES] as const;
 export type AssetName = (typeof NAMES)[number] | `folk${number}`;
 const store = new Map<string, THREE.Group>();
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const partCache = new Map<string, { geo: THREE.BufferGeometry; mat: THREE.MeshStandardMaterial; data: Record<string, any> } | null>();
+const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+
+let corePromise: Promise<void> | null = null;
+let actorPromise: Promise<void> | null = null;
+export let actorsLoaded = false;
+
+async function fetchModels(names: readonly string[], onProgress?: (k: number) => void) {
+  let n = 0;
+  await Promise.all(names.map(async (name) => {
+    if (!store.has(name)) {
+      const url = `models/${name}.glb`;
+      const g = await loader.loadAsync(url).catch(() => loader.loadAsync(url));
+      store.set(name, g.scene);
+    }
+    onProgress?.(++n / names.length);
+  }));
+}
+
+/** Fetches the hero truck and cab characters needed for the title screen. */
+export function loadCoreAssets(onProgress?: (k: number) => void) {
+  if (!corePromise) corePromise = fetchModels(CORE_NAMES, onProgress);
+  return corePromise;
+}
+
+/** Fetches traffic, cattle, bystanders and motion clips in the background. */
+export function loadActorAssets(onProgress?: (k: number) => void) {
+  if (!actorPromise) {
+    const moves = async () => { const r = await fetch('models/clips.bin'); if (!r.ok) throw new Error('models/clips.bin'); readMoves(await r.arrayBuffer()); };
+    actorPromise = Promise.all([moves().catch(moves), fetchModels(ACTOR_NAMES, onProgress)]).then(() => { actorsLoaded = true; });
+  }
+  return actorPromise;
+}
 
 /** Fetches every model before the world is built. One retry each, because phones drop requests. */
 export async function loadAssets(onProgress: (k: number) => void) {
-  const l = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
-  let n = 0;
-  const moves = async () => { const r = await fetch('models/clips.bin'); if (!r.ok) throw new Error('models/clips.bin'); readMoves(await r.arrayBuffer()); };
-  await Promise.all([moves().catch(moves), ...NAMES.map(async (name) => {
-    const url = `models/${name}.glb`;
-    const g = await l.loadAsync(url).catch(() => l.loadAsync(url));
-    store.set(name, g.scene);
-    onProgress(++n / NAMES.length);
-  })]);
+  let c = 0, a = 0;
+  const total = NAMES.length;
+  const report = () => onProgress((c * CORE_NAMES.length + a * ACTOR_NAMES.length) / total);
+  await Promise.all([
+    loadCoreAssets((k) => { c = k; report(); }),
+    loadActorAssets((k) => { a = k; report(); }),
+  ]);
 }
 export function asset(name: AssetName) {
   const g = store.get(name);
@@ -28,17 +62,31 @@ export function asset(name: AssetName) {
 
 /** A named mesh as plain float geometry in model space, free of the file's packing. */
 export function part(name: AssetName, mesh: string) {
-  const root = asset(name);
-  root.updateMatrixWorld(true);
-  const m = root.getObjectByName(mesh) as THREE.Mesh | undefined;
-  if (!m) return null;
-  const g = new THREE.BufferGeometry();
-  for (const [k, a] of Object.entries(m.geometry.attributes)) {
-    const n = a.count, s = a.itemSize, f = new Float32Array(n * s);
-    for (let i = 0; i < n; i++) for (let j = 0; j < s; j++) f[i * s + j] = a.getComponent(i, j);
-    g.setAttribute(k, new THREE.BufferAttribute(f, s));
+  const key = `${name}:${mesh}`;
+  let cached = partCache.get(key);
+  if (cached === undefined) {
+    const root = asset(name);
+    root.updateMatrixWorld(true);
+    const m = root.getObjectByName(mesh) as THREE.Mesh | undefined;
+    if (!m) {
+      partCache.set(key, null);
+      return null;
+    }
+    const g = new THREE.BufferGeometry();
+    for (const [k, a] of Object.entries(m.geometry.attributes)) {
+      const n = a.count, s = a.itemSize;
+      if (!(a as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute && a.array instanceof Float32Array && !a.normalized) {
+        g.setAttribute(k, new THREE.BufferAttribute(new Float32Array(a.array), s));
+      } else {
+        const f = new Float32Array(n * s);
+        for (let i = 0; i < n; i++) for (let j = 0; j < s; j++) f[i * s + j] = a.getComponent(i, j);
+        g.setAttribute(k, new THREE.BufferAttribute(f, s));
+      }
+    }
+    if (m.geometry.index) g.setIndex(m.geometry.index.clone());
+    g.applyMatrix4(m.matrixWorld);
+    cached = { geo: g, mat: m.material as THREE.MeshStandardMaterial, data: m.userData };
+    partCache.set(key, cached);
   }
-  if (m.geometry.index) g.setIndex(m.geometry.index.clone());
-  g.applyMatrix4(m.matrixWorld);
-  return { geo: g, mat: m.material as THREE.MeshStandardMaterial, data: m.userData };
+  return cached ? { geo: cached.geo.clone(), mat: cached.mat, data: cached.data } : null;
 }

@@ -15,18 +15,23 @@ ${GLSL_SANE}
 float lin(float d){ return uNear * uFar / (uFar - d * (uFar - uNear)); }
 float occ(float z){
   float s = 0.0, w = 0.0;
-  for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++){ vec2 t = texture(uAo, vUv + vec2(x, y) * uAoPx).rg; float k = 1.0 / (0.02 + abs(t.g - z) / z * 12.0); s += t.r * k; w += k; }
+  vec2 t = texture(uAo, vUv).rg; float k = 1.0 / (0.02 + abs(t.g - z) / z * 12.0); s += t.r * k; w += k;
+  vec2 o0 = vec2(uAoPx.x, 0.0), o1 = vec2(0.0, uAoPx.y);
+  t = texture(uAo, vUv + o0).rg; k = 1.0 / (0.02 + abs(t.g - z) / z * 12.0); s += t.r * k; w += k;
+  t = texture(uAo, vUv - o0).rg; k = 1.0 / (0.02 + abs(t.g - z) / z * 12.0); s += t.r * k; w += k;
+  t = texture(uAo, vUv + o1).rg; k = 1.0 / (0.02 + abs(t.g - z) / z * 12.0); s += t.r * k; w += k;
+  t = texture(uAo, vUv - o1).rg; k = 1.0 / (0.02 + abs(t.g - z) / z * 12.0); s += t.r * k; w += k;
   return s / w;
 }
 // What a level puddle mirrors: the scene where the ray lands on it, otherwise the live sky, tornado included.
 vec3 mirror(vec3 P, vec3 rd){
-  float st = 0.35, t = 0.0; vec2 last = vUv; float edge = 1.0;
-  for (int i = 0; i < 22; i++){
-    t += st; st *= 1.27; vec4 c = uViewProj * vec4(P + rd * t, 1.0); if (c.w <= 0.0) break; vec2 uv = c.xy / c.w * 0.5 + 0.5;
+  float st = 0.48, t = 0.0;
+  for (int i = 0; i < 12; i++){
+    t += st; st *= 1.46; vec4 c = uViewProj * vec4(P + rd * t, 1.0); if (c.w <= 0.0) break; vec2 uv = c.xy / c.w * 0.5 + 0.5;
     if (uv.y > 1.0 || abs(uv.x - 0.5) > 0.5) break;
     float zs = lin(texture(uDepth, uv).r), dz = c.w - zs;
-    if (dz > 0.0 && dz < st * 1.4 + 0.3){
-      float a = t - st / 1.27, b = t; for (int k = 0; k < 4; k++){ float m = (a + b) * 0.5; vec4 q = uViewProj * vec4(P + rd * m, 1.0); vec2 u = q.xy / q.w * 0.5 + 0.5; if (q.w > lin(texture(uDepth, u).r)) { b = m; uv = u; } else a = m; }
+    if (dz > 0.0 && dz < st * 1.4 + 0.35){
+      float a = t - st / 1.46, b = t; for (int k = 0; k < 2; k++){ float m = (a + b) * 0.5; vec4 q = uViewProj * vec4(P + rd * m, 1.0); vec2 u = q.xy / q.w * 0.5 + 0.5; if (q.w > lin(texture(uDepth, u).r)) { b = m; uv = u; } else a = m; }
       vec4 h = texture(uScene, uv); if (h.a > 0.5) return min(h.rgb / max(min(h.a, 1.0), 0.05), vec3(9.0));
     }
   }
@@ -60,23 +65,18 @@ void main(){
   }
   vec3 sky = at.rgb;
   if (cov < 0.995 || d >= 1.0){
-    // 3x3 tent filter hides the ray-march dither in open sky while keeping foreground silhouettes clean.
+    // 5-tap cross filter hides the ray-march dither in open sky while keeping foreground silhouettes clean.
     vec4 q = vec4(0.0); float qw = 0.0;
     vec4 centerAt = vec4(0.0);
-    for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++){
-      vec2 uv = vUv + vec2(x, y) * px;
-      float isSky = (x == 0 && y == 0) ? step(0.99999, d) : step(0.99999, texture(uDepth, uv).r);
-      if (isSky > 0.5){
-        float k = (1.6 - 0.8 * abs(float(x))) * (1.6 - 0.8 * abs(float(y)));
-        vec4 s = texture(uAtmos, uv);
-        if (x == 0 && y == 0) centerAt = s;
-        q += s * k; qw += k;
-      }
-    }
+    if (d >= 0.99999){ centerAt = texture(uAtmos, vUv); q += centerAt * 2.56; qw += 2.56; }
+    vec2 u0 = vUv + vec2(px.x, 0.0); if (texture(uDepth, u0).r >= 0.99999){ q += texture(uAtmos, u0) * 1.28; qw += 1.28; }
+    vec2 u1 = vUv - vec2(px.x, 0.0); if (texture(uDepth, u1).r >= 0.99999){ q += texture(uAtmos, u1) * 1.28; qw += 1.28; }
+    vec2 u2 = vUv + vec2(0.0, px.y); if (texture(uDepth, u2).r >= 0.99999){ q += texture(uAtmos, u2) * 1.28; qw += 1.28; }
+    vec2 u3 = vUv - vec2(0.0, px.y); if (texture(uDepth, u3).r >= 0.99999){ q += texture(uAtmos, u3) * 1.28; qw += 1.28; }
     if (qw > 0.0){
       // The funnel has real edges and grooves to keep, so there it gets a narrow filter and a little sharpening instead.
       vec3 wide = q.rgb / qw; float solid = clamp(q.a / qw * -1000.0, 0.0, 1.0);
-      vec3 sharpSrc = (d >= 1.0 && qw > 10.2) ? centerAt.rgb : (d < 1.0 ? at.rgb : wide);
+      vec3 sharpSrc = (d >= 1.0 && qw > 7.0) ? centerAt.rgb : (d < 1.0 ? at.rgb : wide);
       sky = mix(wide, max(sharpSrc + (sharpSrc - wide) * 0.5, 0.0), solid * 0.85);
     }
   }
@@ -88,7 +88,7 @@ void main(){
     vec3 rd = v / t;
     if (uAoOn > 0.5 && t < 160.0){ float a = occ(ld); float lum = dot(c, vec3(0.3, 0.6, 0.1)); a = mix(a, 1.0, smoothstep(0.8, 2.0, lum)); c *= mix(vec3(a), sqrt(vec3(a)), clamp(c * 1.6, 0.0, 1.0)); }
     float wet = clamp(sc.a - 1.0, 0.0, 1.0);
-    if (wet > 0.02 && uSsr > 0.5 && t < 260.0){
+    if (wet > 0.02 && uSsr > 0.5 && t < 140.0){
       vec3 P = uCam + v; vec2 rp = P.xz * 1.1; float k = uRain * (1.0 - smoothstep(5.0, 45.0, t));
       vec3 nn = normalize(vec3((texture(uNoise3, vec3(rp, uTime * 0.9)).r - 0.5) * 0.10 * k + (texture(uNoise3, vec3(P.xz * 0.9, 0.3)).g - 0.5) * 0.05 * (1.0 - wet), 1.0, (texture(uNoise3, vec3(rp + 0.37, uTime * 0.9)).r - 0.5) * 0.10 * k));
       vec3 rr = reflect(rd, nn); rr.y = abs(rr.y) + 0.01;
@@ -184,22 +184,29 @@ vec3 agx(vec3 v){
   float l = dot(v, vec3(0.2126, 0.7152, 0.0722)); v = pow(max(v, 0.0), vec3(1.52)); l = dot(v, vec3(0.2126, 0.7152, 0.0722)); v = l + 1.22 * (v - l);
   return clamp(mat3(1.19687900512017, -0.0528968517574562, -0.0529716355144438, -0.0980208811401368, 1.15190312990417, -0.0980434501171241, -0.0990297440797205, -0.0989611768448433, 1.15107367264116) * v, 0.0, 1.0);
 }
-uniform float uTone; uniform float uSharp;
+uniform float uTone; uniform float uSharp; uniform float uFxaa;
 // Movement and focus both need to know how far off each point is.
 uniform sampler2D uDepth; uniform mat4 uInvViewProj; uniform mat4 uPrevViewProj; uniform mat4 uOwn[2]; uniform vec3 uOwnSize[2]; uniform float uShutter; uniform float uAperture; uniform vec2 uFocusAt; uniform float uFar; uniform float uNear;
 float lin(float d){ return uNear * uFar / (uFar - d * (uFar - uNear)); }
+float luma(vec3 x){ return dot(x / (1.0 + x), vec3(0.299, 0.587, 0.114)); }
 // The truck and what it tows move with the camera, so they stay sharp while the road streaks past.
-bool own(vec2 uv, out vec4 w){
-  w = uInvViewProj * vec4(uv * 2.0 - 1.0, texture(uDepth, uv).r * 2.0 - 1.0, 1.0); w /= w.w;
+bool own(vec2 uv, float d, out vec4 w){
+  w = uInvViewProj * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0); w /= w.w;
   for (int i = 0; i < 2; i++){ vec3 q = abs((uOwn[i] * w).xyz) - uOwnSize[i]; if (max(q.x, max(q.y, q.z)) < 0.0) return true; }
   return false;
 }
 vec3 streak(vec2 uv){
-  vec3 c = texture(uTex, uv).rgb; vec4 w; if (own(uv, w)) return c;
+  vec3 c = texture(uTex, uv).rgb; float d0 = texture(uDepth, uv).r; vec4 w; if (own(uv, d0, w)) return c;
   vec4 p = uPrevViewProj * w; if (p.w <= 0.0) return c;
   vec2 v = (uv - (p.xy / p.w * 0.5 + 0.5)) * uShutter; float l = length(v); if (l < 0.0009) return c; v *= min(1.0, 0.045 / l);
-  float n = 1.0, j = h(gl_FragCoord.xy + fract(uTime2) * 61.0) - 0.5;
-  for (int i = 0; i < 9; i++){ vec2 u = uv + v * ((float(i) + 0.5 + j) / 9.0 - 0.5); vec4 q; if (u.x < 0.0 || u.y < 0.0 || u.x > 1.0 || u.y > 1.0 || own(u, q)) continue; c += min(texture(uTex, u).rgb, vec3(14.0)); n += 1.0; }
+  float z0 = lin(d0), n = 1.0, j = h(gl_FragCoord.xy + fract(uTime2) * 61.0) - 0.5;
+  for (int i = 0; i < 5; i++){
+    vec2 u = uv + v * ((float(i) + 0.5 + j) / 5.0 - 0.5);
+    if (u.x < 0.0 || u.y < 0.0 || u.x > 1.0 || u.y > 1.0) continue;
+    float zd = lin(texture(uDepth, u).r);
+    if (abs(zd - z0) > z0 * 0.25) continue;
+    c += min(texture(uTex, u).rgb, vec3(14.0)); n += 1.0;
+  }
   return c / n;
 }
 // Photo mode's lens: points off the plane of focus spread into discs.
@@ -259,10 +266,27 @@ void main(){
   if (uAperture > 0.001) col = bokeh(uv);
   else if (uShutter > 0.001) col = streak(uv);
   else col = vec3(texture(uTex, uv + dir * ca * 6.0).r, texture(uTex, uv).g, texture(uTex, uv - dir * ca * 6.0).b);
-  if (uSharp > 0.0 && uAperture < 0.001){
-    // Brings back the fine texture lost to smoothing, held within what the neighbours show so nothing rings.
-    vec2 px = 1.0 / vec2(textureSize(uTex, 0)); vec3 a = texture(uTex, uv + vec2(px.x, 0.0)).rgb, b = texture(uTex, uv - vec2(px.x, 0.0)).rgb, d = texture(uTex, uv + vec2(0.0, px.y)).rgb, e = texture(uTex, uv - vec2(0.0, px.y)).rgb, m = texture(uTex, uv).rgb;
-    col = max(col + clamp(m - (a + b + d + e) * 0.25, -0.12 * m, 0.12 * m) * uSharp, 0.0);
+  if (uAperture < 0.001 && (uSharp > 0.0 || uFxaa > 0.5)){
+    // Reuses the 4 cardinal taps for both fast edge AA (when MSAA is off) and fine texture sharpening on flat regions.
+    vec2 px = 1.0 / vec2(textureSize(uTex, 0));
+    vec3 a = texture(uTex, uv + vec2(px.x, 0.0)).rgb, b = texture(uTex, uv - vec2(px.x, 0.0)).rgb, d = texture(uTex, uv + vec2(0.0, px.y)).rgb, e = texture(uTex, uv - vec2(0.0, px.y)).rgb, m = texture(uTex, uv).rgb;
+    float edgeBlend = 0.0;
+    if (uFxaa > 0.5 && uShutter <= 0.001){
+      float lm = luma(m), la = luma(a), lb = luma(b), ld = luma(d), le = luma(e);
+      float lMin = min(lm, min(min(la, lb), min(ld, le))), lMax = max(lm, max(max(la, lb), max(ld, le)));
+      float contrast = lMax - lMin;
+      if (contrast > max(0.055, lMax * 0.14)){
+        float sub = clamp(abs((la + lb + ld + le) * 0.25 - lm) / contrast, 0.0, 1.0);
+        edgeBlend = smoothstep(0.0, 1.0, sub);
+        edgeBlend = edgeBlend * edgeBlend * 0.65;
+        float gx = abs(la - lb), gy = abs(ld - le);
+        vec3 crossCol = gy >= gx ? (abs(ld - lm) > abs(le - lm) ? d : e) : (abs(la - lm) > abs(lb - lm) ? a : b);
+        col = mix(col, crossCol, edgeBlend * 0.55);
+      }
+    }
+    if (uSharp > 0.0){
+      col = max(col + clamp(m - (a + b + d + e) * 0.25, -0.12 * m, 0.12 * m) * uSharp * (1.0 - edgeBlend), 0.0);
+    }
   }
   if (uBloomAmt > 0.001) col += texture(uBloom, uv).rgb * uBloomAmt;
   col *= uExposure;
@@ -356,7 +380,7 @@ export class View {
     this.pAo = new Pass(AO, { uDepth: { value: null }, uInvProj: { value: new THREE.Matrix4() }, uPx: { value: new THREE.Vector2() }, uScale: { value: 1 }, uFar: { value: 1 }, uNear: { value: 1 }, uN: { value: 8 } });
     this.pFinal = new Pass(FINAL, {
       uTex: { value: null }, uBloom: { value: null }, uBloomAmt: { value: 0.5 }, uTime2: { value: 0 }, uExposure: { value: 1 }, uLens: { value: 0 },
-      uShake: { value: 0 }, uSat: { value: 1 }, uTint: { value: new THREE.Vector3(1, 1, 1) }, uNight: { value: 0 }, uAspect: { value: 1.7 }, uMirror: { value: 0 }, uCrack: { value: 0 }, uTone: { value: 1 }, uCrackAt: { value: new THREE.Vector2(0.3, 0.6) }, uSharp: { value: 0 },
+      uShake: { value: 0 }, uSat: { value: 1 }, uTint: { value: new THREE.Vector3(1, 1, 1) }, uNight: { value: 0 }, uAspect: { value: 1.7 }, uMirror: { value: 0 }, uCrack: { value: 0 }, uTone: { value: 1 }, uCrackAt: { value: new THREE.Vector2(0.3, 0.6) }, uSharp: { value: 0 }, uFxaa: { value: 0 },
       uDepth: { value: null }, uInvViewProj: { value: this.inv }, uPrevViewProj: { value: this.before }, uOwn: { value: [new THREE.Matrix4(), new THREE.Matrix4()] }, uOwnSize: { value: [new THREE.Vector3(), new THREE.Vector3()] }, uShutter: { value: 0 }, uAperture: { value: 0 }, uFocusAt: { value: new THREE.Vector2(0.5, 0.45) }, uFar: { value: 1 }, uNear: { value: 1 },
     });
   }
@@ -503,6 +527,7 @@ export class View {
     u.uTint.value.set(...look.tint);
     u.uNight.value = look.night;
     u.uAspect.value = this.w / this.h;
+    u.uFxaa.value = this.opts.samples === 0 && !this.opts.direct ? 1 : 0;
     r.setRenderTarget(target);
     if (rect) {
       const H = r.domElement.clientHeight || r.domElement.height;

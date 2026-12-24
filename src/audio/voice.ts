@@ -65,15 +65,28 @@ export class Voice {
     }
     return p;
   }
+  private preloading = false;
   /** Set when this is not Mulch County, so nobody says it is. */
   away = false;
-  /** Fetches the next line of every group up front so the first one is not late. */
+  /** Fetches the next line of every group gradually (max 2 in flight) so gameplay never stutters. */
   preload() {
-    if (!this.s.ctx) return;
-    for (const g of GROUPS.keys()) this.ready(g);
+    if (!this.s.ctx || this.preloading) return;
+    this.preloading = true;
+    const priority = ['backup', 'close', 'lunge', 'hit', 'boost', 'near', 'haz_car', 'haz_house', 'dana_dmg', 'lose', 'win'];
+    const rest = [...GROUPS.keys()].filter((g) => !priority.includes(g));
+    const list = [...priority.filter((g) => GROUPS.has(g)), ...rest];
+    let idx = 0;
+    const worker = async () => {
+      while (idx < list.length) {
+        const g = list[idx++];
+        const l = this.pickReady(g, false);
+        if (l) await this.load(l.id);
+      }
+    };
+    void Promise.all([worker(), worker()]).finally(() => { this.preloading = false; });
   }
   /** The line a group will say next: one never heard before if there is any, otherwise one from the third heard longest ago. */
-  private ready(group: string) {
+  private pickReady(group: string, eager: boolean) {
     const had = this.next.get(group);
     if (had && !(this.away && HOME.test(had.text))) return had;
     let list = GROUPS.get(group) ?? (LINES.has(group) ? [LINES.get(group)!] : []);
@@ -86,8 +99,11 @@ export class Voice {
     const pool = fresh.length ? fresh : [...list].sort((a, b) => at(a) - at(b)).slice(0, Math.ceil(list.length / 3));
     const l = pool[Math.floor(Math.random() * pool.length)];
     this.next.set(group, l);
-    if (this.s.ctx) void this.load(l.id);
+    if (eager && this.s.ctx) void this.load(l.id);
     return l;
+  }
+  private ready(group: string) {
+    return this.pickReady(group, true);
   }
   private said(l: Line) {
     this.heard[l.id] = ++this.count;

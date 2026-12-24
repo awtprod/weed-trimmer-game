@@ -1,10 +1,9 @@
 import * as THREE from 'three';
-import { clamp, lerp } from '../core/math';
 
 /** Uniforms shared by every storm-aware shader (sky, funnel, grass, trees, rain). */
 export const U = {
   uTime: { value: 0 },
-  uNoise3: { value: null as THREE.Data3DTexture | null },
+  uNoise3: { value: null as THREE.Texture | null },
   /** The tornado's finer noise, see noise.ts. */
   uStormN: { value: null as THREE.Texture | null },
   /** Lumps of cloud and their slope, see noise.ts. */
@@ -125,55 +124,71 @@ export function linkStorm(shader: { uniforms: Record<string, THREE.IUniform> }) 
   });
 }
 
-/** Tiling 64^3 noise: R = billowy fbm, G = fine worley. */
-export function buildNoise3() {
+const NOISE3_FRAG = /* glsl */ `
+precision highp float; precision highp int; in vec2 vUv; out vec4 outColor; uniform float uZ;
+float h3(ivec3 c, int P, int s){
+  ivec3 q = (c % P + P) % P;
+  uint h = (uint(q.x) * 374761393u) ^ (uint(q.y) * 668265263u) ^ (uint(q.z) * 873357470u) ^ (uint(s) * 1442695040u);
+  h = (h ^ (h >> 13u)) * 1274126177u;
+  h = (h ^ (h >> 15u)) * 2246822519u;
+  return float(h ^ (h >> 16u)) / 4294967296.0;
+}
+float val(vec3 p, int P){
+  p *= float(P); ivec3 i = ivec3(floor(p)); vec3 f = fract(p), u = f * f * (3.0 - 2.0 * f);
+  float c000 = h3(i, P, P), c100 = h3(i + ivec3(1, 0, 0), P, P);
+  float c010 = h3(i + ivec3(0, 1, 0), P, P), c110 = h3(i + ivec3(1, 1, 0), P, P);
+  float c001 = h3(i + ivec3(0, 0, 1), P, P), c101 = h3(i + ivec3(1, 0, 1), P, P);
+  float c011 = h3(i + ivec3(0, 1, 1), P, P), c111 = h3(i + ivec3(1, 1, 1), P, P);
+  return mix(mix(mix(c000, c100, u.x), mix(c010, c110, u.x), u.y), mix(mix(c001, c101, u.x), mix(c011, c111, u.x), u.y), u.z);
+}
+float worley(vec3 p, int P){
+  p *= float(P); ivec3 i = ivec3(floor(p)); vec3 f = fract(p); float m = 9.0;
+  for (int a = -1; a <= 1; a++) for (int b = -1; b <= 1; b++) for (int c = -1; c <= 1; c++){
+    ivec3 o = ivec3(a, b, c);
+    vec3 d = vec3(o) + vec3(h3(i + o, P, 11), h3(i + o, P, 23), h3(i + o, P, 37)) - f;
+    m = min(m, dot(d, d));
+  }
+  return 1.0 - min(1.0, sqrt(m));
+}
+void main(){
+  vec3 p = vec3(vUv, uZ);
+  float v = val(p, 4) * 0.5 + val(p, 8) * 0.27 + val(p, 16) * 0.15 + val(p, 32) * 0.08;
+  float w = worley(p, 4);
+  outColor = vec4(clamp(v * 0.62 + w * 0.42, 0.0, 1.0), clamp(worley(p, 12), 0.0, 1.0), 0.0, 1.0);
+}`;
+
+/** Tiling 64^3 noise baked on the graphics card: R = billowy fbm, G = fine worley. */
+export function buildNoise3(r: THREE.WebGLRenderer) {
   const N = 64;
-  const data = new Uint8Array(N * N * N * 2);
-  const h3 = (x: number, y: number, z: number, s: number) => {
-    let h = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(z, 2147483647 - 1274126177) ^ Math.imul(s, 1442695040);
-    h = Math.imul(h ^ (h >>> 13), 1274126177);
-    h = Math.imul(h ^ (h >>> 15), 2246822519);
-    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
-  };
-  const val = (x: number, y: number, z: number, P: number) => {
-    const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
-    const f = (t: number) => t * t * (3 - 2 * t);
-    const u = f(x - xi), v = f(y - yi), w = f(z - zi);
-    const g = (a: number, b: number, c: number) => h3((xi + a) % P, (yi + b) % P, (zi + c) % P, P);
-    return lerp(
-      lerp(lerp(g(0, 0, 0), g(1, 0, 0), u), lerp(g(0, 1, 0), g(1, 1, 0), u), v),
-      lerp(lerp(g(0, 0, 1), g(1, 0, 1), u), lerp(g(0, 1, 1), g(1, 1, 1), u), v), w);
-  };
-  const worley = (x: number, y: number, z: number, P: number) => {
-    const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
-    let m = 9;
-    for (let a = -1; a <= 1; a++)
-      for (let b = -1; b <= 1; b++)
-        for (let c = -1; c <= 1; c++) {
-          const cx = (xi + a + P) % P, cy = (yi + b + P) % P, cz = (zi + c + P) % P;
-          const dx = xi + a + h3(cx, cy, cz, 11) - x;
-          const dy = yi + b + h3(cx, cy, cz, 23) - y;
-          const dz = zi + c + h3(cx, cy, cz, 37) - z;
-          m = Math.min(m, dx * dx + dy * dy + dz * dz);
-        }
-    return 1 - Math.min(1, Math.sqrt(m));
-  };
-  let o = 0;
-  for (let z = 0; z < N; z++)
-    for (let y = 0; y < N; y++)
-      for (let x = 0; x < N; x++) {
-        const s = (P: number) => [(x / N) * P, (y / N) * P, (z / N) * P] as const;
-        const v = val(...s(4), 4) * 0.5 + val(...s(8), 8) * 0.27 + val(...s(16), 16) * 0.15 + val(...s(32), 32) * 0.08;
-        const w = worley(...s(4), 4);
-        data[o++] = Math.round(clamp(v * 0.62 + w * 0.42, 0, 1) * 255);
-        data[o++] = Math.round(clamp(worley(...s(12), 12), 0, 1) * 255);
-      }
-  const t = new THREE.Data3DTexture(data, N, N, N);
-  t.format = THREE.RGFormat;
-  t.type = THREE.UnsignedByteType;
-  t.minFilter = t.magFilter = THREE.LinearFilter;
-  t.wrapS = t.wrapT = t.wrapR = THREE.RepeatWrapping;
-  t.unpackAlignment = 1;
-  t.needsUpdate = true;
-  U.uNoise3.value = t;
+  const rt = new THREE.WebGL3DRenderTarget(N, N, N, {
+    type: THREE.UnsignedByteType,
+    format: THREE.RGFormat,
+    depthBuffer: false,
+    minFilter: THREE.LinearFilter,
+    magFilter: THREE.LinearFilter,
+    generateMipmaps: false,
+  });
+  rt.texture.wrapS = rt.texture.wrapT = rt.texture.wrapR = THREE.RepeatWrapping;
+  const geo = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
+  const cam = new THREE.Camera();
+  const mat = new THREE.RawShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    uniforms: { uZ: { value: 0 } },
+    vertexShader: 'in vec3 position; out vec2 vUv; void main(){ vUv = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+    fragmentShader: NOISE3_FRAG,
+    depthTest: false,
+    depthWrite: false,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.frustumCulled = false;
+  const scene = new THREE.Scene().add(mesh);
+  for (let z = 0; z < N; z++) {
+    mat.uniforms.uZ.value = (z + 0.5) / N;
+    r.setRenderTarget(rt, z);
+    r.render(scene, cam);
+  }
+  r.setRenderTarget(null);
+  mat.dispose();
+  geo.dispose();
+  U.uNoise3.value = rt.texture;
 }

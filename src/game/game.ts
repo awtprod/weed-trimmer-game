@@ -162,20 +162,23 @@ export class Game {
     goal: '', big: '', progress: 0, hint: '', mph: 0, gear: 'R', scream: 1, health: 100, gapFt: 0, stormName: '', danger: 0, hideStorm: false, viewers: 4, steer: 0, behind: 999, turn: null, turnFt: 0, cue: null, balance: null, side: null,
   };
 
+  private _actorsReady = false;
+  get actorsReady() { return this._actorsReady; }
+
   constructor(
-    readonly world: World, readonly light: Lighting, readonly wx: Weather, readonly snd: Sound, readonly music: Music, readonly voice: Voice, readonly input: Input, readonly ui: Hud, readonly face: FaceCam, readonly save: Save,
+    readonly world: World, readonly light: Lighting, readonly wx: Weather, readonly snd: Sound, readonly music: Music, readonly voice: Voice, readonly input: Input, readonly ui: Hud, readonly face: FaceCam, readonly save: Save, msaa = false,
   ) {
     this.truck = new Truck(world);
     this.hero = new Hero(this.truck, world.scene);
     this.tornado = new Tornado(world);
     this.traffic = new Traffic(world);
     this.cattle = new Cattle(world);
-    this.crowd = new Crowd(world, save.quality === 'low');
+    this.crowd = new Crowd(world, save.quality === 'low', msaa);
     this.trailer = new Trailer(world);
     this.finish = this.buildFinish();
     this.zone = new THREE.Mesh(new THREE.RingGeometry(7, 8.4, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 1.9, 0.2), transparent: true, opacity: 0.85 }));
     this.zone.visible = false;
-    world.scene.add(this.traffic.group, this.cattle.mesh, this.crowd.group, this.trailer.group, this.finish, this.zone);
+    world.scene.add(this.traffic.group, this.cattle.group, this.crowd.group, this.trailer.group, this.finish, this.zone);
     for (let i = 0; i < 6; i++) this.pickups.push(this.buildPickup(i % 3 === 2 ? 'wrench' : 'drink'));
     for (let i = 0; i < 6; i++) this.pickups.push(this.buildPickup('crate'));
     this.surprises = new Surprises(this);
@@ -1807,7 +1810,7 @@ export class Game {
       this.ui.marks(list);
     }
     this.acc += dt;
-    if (this.acc > 0.05) {
+    if (this.acc > 0.066) {
       this.acc = 0;
       const view = this.mode === 'cab' ? tr.heading : this.camYaw + (this.mode === 'road' ? Math.PI : 0);
       const m = this.mission;
@@ -1817,6 +1820,14 @@ export class Game {
       this.ui.radar(this.world, tr.p.x, tr.p.z, view, this.mode !== 'road', { x: this.tornado.x, z: this.tornado.z, k: this.tornado.strength, r: this.tornado.core }, this.traffic.cars.filter((c) => c.on).map((c) => ({ x: c.p.x, z: c.p.z, c: c.kind === 'police' ? '#7db4ff' : '#ff8a5c' })).concat(this.probes.filter((p) => !p.done).map((p) => ({ x: p.x, z: p.z, c: '#ffd21f' }))), m.kind === 'free' ? this.world.places.gas : goal, this.time);
       this.hero.drawRadar(this.time, { x: this.tornado.x - tr.p.x, z: this.tornado.z - tr.p.z }, this.tornado.strength);
     }
+  }
+
+  initActors() {
+    if (this._actorsReady) return;
+    this.traffic.init();
+    this.cattle.init();
+    this.crowd.init();
+    this._actorsReady = true;
   }
 
   /** Runs in every phase: characters, effects, sound. */
@@ -1851,7 +1862,7 @@ export class Game {
     this.snd.talking = !!this.voice.speaking;
     if (this.phase !== 'title') {
       const slip = Math.max(...tr.wheels.map((w) => w.slip));
-      const pol = Math.min(...this.traffic.cars.map((c) => (c.on && c.kind === 'police' ? c.p.distanceTo(tr.p) : 999)));
+      const pol = Math.min(999, ...this.traffic.cars.map((c) => (c.on && c.kind === 'police' ? c.p.distanceTo(tr.p) : 999)));
       this.snd.update(dt, {
         speed: tr.speed, long: tr.long, throttle: this.phase === 'play' ? Math.max(this.input.back, this.input.brake * 0.3) : 0, rpmLoad: 0, boost: tr.boosting, tornadoGap: Math.max(0, gap), tornadoPower: this.tornado.strength, wind: 14 + sat(1 - gap / 260) * 80, rain: this.wx.rainAmount,
         hail: this.wx.hailAmount, slip, surface: tr.wheels[2].surface, airborne: tr.wheels.every((w) => !w.contact), sirenDist: this.tornado.strength > 0.3 ? Math.hypot(tr.p.x, tr.p.z) : 9999, inside: this.stage === 2 && this.insideT > 13 ? 1 : 0, policeDist: pol,

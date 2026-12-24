@@ -212,7 +212,7 @@ export class PartField {
       const b = o.boundingSphere!;
       const d = Math.hypot(b.center.x - cam.x, b.center.z - cam.z) - b.radius;
       o.visible = d < max;
-      o.castShadow = d < 150;
+      o.castShadow = d < 90;
     }
   }
 }

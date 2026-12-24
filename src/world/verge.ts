@@ -7,7 +7,7 @@ import { wornAt, trackAt } from './terrain';
 
 type Kind = 'stone' | 'tuft' | 'weed' | 'flower' | 'reed';
 /** How far off each kind is still worth drawing, metres. */
-const REACH: Record<Kind, number> = { stone: 46, tuft: 80, weed: 120, flower: 120, reed: 120 };
+const REACH: Record<Kind, number> = { stone: 36, tuft: 62, weed: 95, flower: 95, reed: 95 };
 const KINDS = Object.keys(REACH) as Kind[];
 const CAP: Record<Kind, number> = { stone: 2600, tuft: 1900, weed: 620, flower: 420, reed: 700 };
 
@@ -16,8 +16,8 @@ function build(kind: Kind) {
   const pos: number[] = [], col: number[] = [], nor: number[] = [];
   const tri = (a: number[], b: number[], c: number[], ca: number[], cb: number[], cc: number[], n?: number[]) => { pos.push(...a, ...b, ...c); col.push(...ca, ...cb, ...cc); for (let i = 0; i < 3; i++) nor.push(...(n ?? [0, 1, 0])); };
   if (kind === 'stone') {
-    // A broken pebble: a squashed ball with its corners knocked about.
-    const g = new THREE.IcosahedronGeometry(1, 0), p = g.getAttribute('position');
+    // A broken pebble: a squashed octahedron with its corners knocked about.
+    const g = new THREE.OctahedronGeometry(1, 0), p = g.getAttribute('position');
     const at = (i: number) => { const v = new THREE.Vector3().fromBufferAttribute(p, i), k = 0.72 + 0.5 * noise2(v.x * 3.1 + 7, v.y * 2.7 + v.z * 3.9 + 5); return v.multiplyScalar(k).setY(v.y * 0.72); };
     for (let i = 0; i < p.count; i += 3) {
       const [a, b, c] = [at(i), at(i + 1), at(i + 2)], n = b.clone().sub(a).cross(c.clone().sub(a)).normalize(), k = 0.82 + 0.3 * r.next();
@@ -41,12 +41,12 @@ function build(kind: Kind) {
       const v = [d[0] * l * 0.52, y + l * (rise - 0.1), d[1] * l * 0.52], dk = c.map((q) => q * 0.72);
       tri([0, y, 0], m, v, k, c, k); tri(m, e, v, c, c, k); tri([0, y, 0], v, m2, k, k, dk); tri(v, e, m2, k, dk, dk);
     };
-    if (kind === 'tuft') for (let i = 0; i < 22; i++) blade(r.range(-0.2, 0.2), r.range(-0.2, 0.2), r.range(0.45, 1), 0.013, r.range(0.2, 0.75), r.range(0, 6.28), [0.36, 0.33, 0.2], [1, 0.95, 0.72]);
+    if (kind === 'tuft') for (let i = 0; i < 12; i++) blade(r.range(-0.2, 0.2), r.range(-0.2, 0.2), r.range(0.45, 1), 0.016, r.range(0.2, 0.75), r.range(0, 6.28), [0.36, 0.33, 0.2], [1, 0.95, 0.72]);
     else if (kind === 'weed') {
       // Dock and ragweed: a bushy stem, leafy most of the way up, gone brown at the top.
       for (let s = 0; s < 3; s++) blade(r.range(-0.05, 0.05), r.range(-0.05, 0.05), r.range(0.75, 1), 0.012, r.range(0.05, 0.3), r.range(0, 6.28), [0.45, 0.36, 0.2], [0.75, 0.5, 0.28]);
-      for (let i = 0; i < 16; i++) { const y = 0.06 + 0.8 * (i / 16); leaf(y, i * 2.4 + r.range(-0.4, 0.4), (0.34 - y * 0.24) * r.range(0.8, 1.25), 0.05 * (1.2 - y), [0.5 + y * 0.3, 0.66, 0.26]); }
-      for (let i = 0; i < 6; i++) leaf(0.82 + i * 0.03, i * 2.1, 0.07, 0.012, [0.62, 0.34, 0.16], 0.9);
+      for (let i = 0; i < 10; i++) { const y = 0.06 + 0.8 * (i / 10); leaf(y, i * 2.4 + r.range(-0.4, 0.4), (0.34 - y * 0.24) * r.range(0.8, 1.25), 0.055 * (1.2 - y), [0.5 + y * 0.3, 0.66, 0.26]); }
+      for (let i = 0; i < 4; i++) leaf(0.82 + i * 0.04, i * 2.1, 0.07, 0.014, [0.62, 0.34, 0.16], 0.9);
     } else if (kind === 'flower') {
       // Wild sunflowers.
       blade(0, 0, 1, 0.012, 0.12, 0.4, [0.35, 0.42, 0.2], [0.5, 0.58, 0.24]);
@@ -85,11 +85,13 @@ export class Verge {
   constructor(private land: Land, private density: number) {
     for (const k of KINDS) {
       const stone = k === 'stone';
+      const uReach = { value: new THREE.Vector2(REACH[k], REACH[k] * 0.72) };
       const m = new THREE.MeshLambertMaterial({ vertexColors: true, side: stone ? THREE.FrontSide : THREE.DoubleSide });
       m.onBeforeCompile = (s) => {
         linkStorm(s);
-        s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\n${GLSL_STORM}`).replace('#include <begin_vertex>', `#include <begin_vertex>
-{ vec2 ip = instanceMatrix[3].xz; float ds = distance(ip, cameraPosition.xz), k = smoothstep(${REACH[k].toFixed(1)}, ${(REACH[k] * 0.72).toFixed(1)}, ds);
+        s.uniforms.uReach = uReach;
+        s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\n${GLSL_STORM}\nuniform vec2 uReach;`).replace('#include <begin_vertex>', `#include <begin_vertex>
+{ vec2 ip = instanceMatrix[3].xz; float ds = distance(ip, cameraPosition.xz), k = smoothstep(uReach.x, uReach.y, ds);
  // Nothing is left standing where the tornado has its foot.
  k *= smoothstep(0.8, 1.2, distance(ip, uTPos.xz) / (uTR.x * 1.5 + 14.0) + 1.0 - uTR.w); transformed *= k;
  ${stone ? '' : `vec2 w = stormWind(ip); float sp = length(w), b = (1.0 - exp(-sp * 0.03)) * (0.55 + 0.45 * sin(uTime * (3.0 + sp * 0.11) + ip.x * 1.7 + ip.y * 1.3)), y = position.y;
@@ -98,7 +100,7 @@ export class Verge {
         if (!stone) s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', 'vec3 normal = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz); vec3 nonPerturbedNormal = normal; float faceDirection = 1.0;');
         s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uWet;').replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= 1.0 - 0.3 * uWet;');
       };
-      m.customProgramCacheKey = () => `verge-${k}`;
+      m.customProgramCacheKey = () => (stone ? 'verge-stone' : 'verge-foliage');
       const mesh = new THREE.InstancedMesh(build(k), m, Math.max(1, Math.round(CAP[k] * Math.min(1.5, density))));
       mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(mesh.instanceMatrix.count * 3), 3);
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);

@@ -64,7 +64,7 @@ export class World {
   private signAt = new Map<Structure, Sign>();
   /** Spots off the road where somebody keeps a car. */
   drives: Spot[] = [];
-  private occupied: { x: number; z: number; r: number }[] = [];
+  private occupied = new SpatialHash<{ x: number; z: number; r: number }>(64);
   private wires!: THREE.Mesh;
   private wireBuf!: THREE.InstancedInterleavedBuffer;
   private spans: Span[] = [];
@@ -101,7 +101,7 @@ export class World {
     this.seen.clear();
     this.falling = [];
     this.signAt.clear();
-    this.occupied = [];
+    this.occupied = new SpatialHash<{ x: number; z: number; r: number }>(64);
     this.drives = [];
     this.spans = [];
     this.spansOf.clear();
@@ -158,17 +158,27 @@ export class World {
     return this.field.count;
   }
 
+  private addOccupied(x: number, z: number, r: number) {
+    this.occupied.add(x, z, { x, z, r }, r);
+  }
   private reg(s: Structure, pad = 0) {
     this.structures.push(s);
     this.near.add(s.x, s.z, s);
     // Buildings are met wall by wall. Everything else is one simple shape.
     if (BUILDINGS.has(s.kind)) this.buildings.add(s.x, s.z, s, s.r + 3);
     else for (const c of s.colliders) this.colliders.add(c.x, c.z, c, Math.hypot(c.hx, c.hz));
-    if (pad) this.occupied.push({ x: s.x, z: s.z, r: pad });
+    if (pad) this.addOccupied(s.x, s.z, pad);
     return s;
   }
   private free(x: number, z: number, r: number) {
-    return Math.abs(x) < HALF - 60 && Math.abs(z) < HALF - 60 && this.occupied.every((o) => Math.hypot(o.x - x, o.z - z) > o.r + r);
+    if (Math.abs(x) >= HALF - 60 || Math.abs(z) >= HALF - 60) return false;
+    let ok = true;
+    this.occupied.query(x, z, r, (o) => {
+      if (!ok) return;
+      const dx = o.x - x, dz = o.z - z, s = o.r + r;
+      if (dx * dx + dz * dz <= s * s) ok = false;
+    });
+    return ok;
   }
   private clearOfRoad(x: number, z: number, r: number) {
     const h = this.land.roads.nearest(x, z, r + 8);
@@ -285,7 +295,7 @@ export class World {
     const at = (lx: number, lz: number) => ({ x: x + lx * Math.cos(face) + lz * Math.sin(face), z: z - lx * Math.sin(face) + lz * Math.cos(face) });
     L.paint(x, z, 50, Field.Yard);
     L.paint(at(12, -8).x, at(12, -8).z, 17, Field.Yard, 0.7);
-    this.occupied.push({ x, z, r: 62 });
+    this.addOccupied(x, z, 62);
     let p = at(-16, 12);
     this.reg(Kit.farmhouse(f, r, p.x, y, p.z, face));
     L.paint(p.x, p.z, 15, Field.Yard, 0.12);
@@ -382,7 +392,7 @@ export class World {
       const n = r.int(3, 5), y = L.flatten(x, z, 24), c = Math.cos(face), s = Math.sin(face);
       L.paint(x, z, 26, Field.Yard, 0.7);
       for (let i = 0; i < n; i++) { const q = (i - (n - 1) / 2) * 7.4; this.reg(Kit.silo(f, r, x + c * q, y, z - s * q), 5); }
-      this.occupied.push({ x, z, r: 30 });
+      this.addOccupied(x, z, 30);
     });
     spots(M.cotton ?? 0, 16, 60, 14, (x, z, face) => {
       if (!level(x, z, 7)) return false;
@@ -940,16 +950,18 @@ void main(){ vec4 a = viewMatrix * vec4(aA, 1.0), b = viewMatrix * vec4(aB, 1.0)
     this.terrain.update(cam);
     this.grass.update(cam, dir, frustum);
     this.verge.update(cam);
-    this.orbit.update();
+    this.orbit.update(frustum);
     this.field.cull(cam, viewDist);
     this.forest.update(cam, viewDist);
   }
 
   /** Fast repositioning for a second camera in the same frame. */
-  focus(cam: THREE.Vector3, dir: THREE.Vector3, frustum?: THREE.Frustum, viewDist?: number) {
+  focus(cam: THREE.Vector3, _dir: THREE.Vector3, _frustum?: THREE.Frustum, viewDist?: number) {
     this.terrain.update(cam);
-    this.grass.update(cam, dir, frustum, true);
     if (viewDist !== undefined) this.field.cull(cam, viewDist);
+  }
+  setPipDetail(on: boolean) {
+    this.grass.group.visible = this.verge.group.visible = this.orbit.group.visible = on;
   }
   cullParts(cam: THREE.Vector3, viewDist: number) {
     this.field.cull(cam, viewDist);

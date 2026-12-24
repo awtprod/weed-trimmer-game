@@ -42,7 +42,7 @@ const leafy = (at: V3, s: number, r: Rng, color: string, n = 14) => {
 };
 /** A length of limb between two points. */
 const limb = (a: V3, b: V3, r0: number, r1: number) => {
-  const A = new THREE.Vector3(...a), d = new THREE.Vector3(...b).sub(A), l = d.length(), g = new THREE.CylinderGeometry(r1, r0, l, 6, 2);
+  const A = new THREE.Vector3(...a), d = new THREE.Vector3(...b).sub(A), l = d.length(), g = new THREE.CylinderGeometry(r1, r0, l, 5, 1);
   g.translate(0, l / 2, 0);
   g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()));
   g.translate(...a);
@@ -57,7 +57,7 @@ function things(): { geo: THREE.BufferGeometry; n: number; size: [number, number
     for (let i = 0; i < 7; i++) {
       const x = -0.55 + i * 0.22, up = (i % 2 ? 1 : -1) * r.range(0.3, 0.55), tip: V3 = [x + 0.38, up, r.range(-0.4, 0.4)];
       g.push(limb([x, 0.06, 0.02], tip, 0.022, 0.006));
-      if (leaves) g.push(leafy(tip, r.range(0.2, 0.34), r, r.pick(['#4d6630', '#5b7238', '#3f562a']), 9));
+      if (leaves) g.push(leafy(tip, r.range(0.2, 0.34), r, r.pick(['#4d6630', '#5b7238', '#3f562a']), 5));
     }
     return mergeGeometries(g);
   };
@@ -81,6 +81,8 @@ function things(): { geo: THREE.BufferGeometry; n: number; size: [number, number
     { geo: part(deform(new THREE.IcosahedronGeometry(0.6, 1), 3, (p, q) => { p.multiplyScalar(0.7 + 0.6 * q(1)); }), [1, 0.7, 0.8], [0, 0, 0], [0, 0, 0], '#c9a58c', Tex.Plain), n: 40, size: [0.15, 0.55], lift: 1 }, // attic insulation
   ];
 }
+
+const _orbitSphere = new THREE.Sphere();
 
 /** Real objects flung round the tornado: planks, curled tin, bits of wall with the studs still on, branches. Moved entirely on the graphics card. */
 export class Orbit {
@@ -138,7 +140,20 @@ vec3 objectNormal = tm * normal;`)
       this.group.add(m);
     }
   }
-  update() {
-    this.group.visible = U.uTR.value.w > 0.25;
+  update(frustum?: THREE.Frustum) {
+    if (U.uTR.value.w <= 0.25) {
+      this.group.visible = false;
+      return;
+    }
+    if (frustum) {
+      const p = U.uTPos.value, top = U.uTTop.value, R = U.uTR.value, sh = U.uTShape.value;
+      const maxH = sh.w * 0.9 + 170;
+      const rad = Math.max(maxH * 0.65, R.y * 1.6 + sh.z * 2.1 + 60);
+      _orbitSphere.center.set(p.x + top.x * 0.35, p.y + maxH * 0.45, p.z + top.y * 0.35);
+      _orbitSphere.radius = rad;
+      this.group.visible = frustum.intersectsSphere(_orbitSphere);
+    } else {
+      this.group.visible = true;
+    }
   }
 }

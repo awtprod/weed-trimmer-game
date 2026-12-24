@@ -34,7 +34,7 @@ export class Grass {
   constructor(land: Land, density: number) {
     this.land = land;
     if (density <= 0) return;
-    this.layer(land, Math.round(58000 * density), 74, 6, density < 0.5 ? 1 : 2);
+    this.layer(land, Math.round(58000 * density), 74, 6, 1);
     this.layer(land, Math.round(56000 * density), 200, 6, 0);
   }
 
@@ -142,7 +142,7 @@ diffuseColor.rgb = mix(vCol, vTop, smoothstep(0.0, 0.65, vTip.y)) * mix(vec3(dot
       for (let ix = 0; ix < n; ix++) {
         const mesh = new THREE.Mesh(g, m);
         mesh.frustumCulled = false;
-        mesh.receiveShadow = true;
+        mesh.receiveShadow = !far;
         this.group.add(mesh);
         tiles.push({ mesh, ix, iz });
       }
@@ -221,8 +221,11 @@ export async function loadTrees() {
 const OF = [[0, 1, 2], [3, 4], [5], [6], [7, 8], [9, 10]];
 const BUSH = OF[4], isBush = (k: number) => k === BUSH[0] || k === BUSH[1];
 /** What the light does to each kind of leaf: oak, elm, cottonwood, brush, cedar, pine, and none. */
-const TINT = ['vec3(2.5,2.0,1.9)', 'vec3(2.0,1.8,1.7)', 'vec3(2.3,2.0,2.0)', 'vec3(2.2,2.0,2.0)', 'vec3(2.3,1.9,1.8)', 'vec3(2.6,2.1,2.0)', 'vec3(1.0)'];
-const BARK = (leaf: number) => (leaf < 0 ? 'vec3(0.25,0.225,0.195)' : leaf === 5 ? 'vec3(0.21,0.135,0.095)' : 'vec3(0.15,0.128,0.105)');
+const TINT: [number, number, number][] = [
+  [2.5, 2.0, 1.9], [2.0, 1.8, 1.7], [2.3, 2.0, 2.0], [2.2, 2.0, 2.0], [2.3, 1.9, 1.8], [2.6, 2.1, 2.0], [1, 1, 1],
+];
+const BARK = (leaf: number): [number, number, number] =>
+  leaf < 0 ? [0.25, 0.225, 0.195] : leaf === 5 ? [0.21, 0.135, 0.095] : [0.15, 0.128, 0.105];
 const VIEWS = 8;
 const CELL = 256;
 /** Speckled hand-over between the thin mesh and the picture, so trees do not pop as the truck passes. */
@@ -285,24 +288,34 @@ export class Forest {
   }
 
   private leafMaterial(md: Model, k: number) {
-    const [b0, b1] = this.band(k).map((v) => v.toFixed(2));
+    const [b0, b1] = this.band(k);
+    const uBand = { value: new THREE.Vector2(b0, b1) };
+    const uHInv = { value: 0.9 / md.h };
+    const uTint = { value: new THREE.Vector3(...TINT[md.leaf < 0 ? 6 : md.leaf]) };
+    const uBarkCol = { value: new THREE.Vector3(...BARK(md.leaf)) };
+    const uBarkScale = { value: md.leaf === 5 ? 3.0 : 2.0 };
     const m = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide, map: leaves });
     m.onBeforeCompile = (s) => {
       linkStorm(s);
       s.uniforms.uTwigN = { value: leavesN };
       s.uniforms.uBark = { value: bark };
+      s.uniforms.uBand = uBand;
+      s.uniforms.uHInv = uHInv;
+      s.uniforms.uTint = uTint;
+      s.uniforms.uBarkCol = uBarkCol;
+      s.uniforms.uBarkScale = uBarkScale;
       s.vertexShader = s.vertexShader
-        .replace('#include <common>', `#include <common>\n${GLSL_STORM}\nattribute vec2 aLeaf; centroid varying vec3 vLeaf; varying vec3 vTp; flat varying float vFade;`)
+        .replace('#include <common>', `#include <common>\n${GLSL_STORM}\nuniform vec2 uBand; uniform float uHInv; attribute vec2 aLeaf; centroid varying vec3 vLeaf; varying vec3 vTp; flat varying float vFade;`)
         .replace('#include <begin_vertex>', `#include <begin_vertex>
 { vec2 ip = vec2(0.0);
 #ifdef USE_INSTANCING
  ip = instanceMatrix[3].xz;
- vFade = smoothstep(${b0}, ${b1}, distance(ip, cameraPosition.xz));
+ vFade = smoothstep(uBand.x, uBand.y, distance(ip, cameraPosition.xz));
 #else
  vFade = 0.0;
 #endif
  vLeaf = vec3(aLeaf, fract(ip.x * 0.137 + ip.y * 0.071)); vTp = position;
- vec2 w = stormWind(ip); float sp = length(w); float hh = position.y * position.y * ${(0.9 / md.h).toFixed(4)} * 0.12;
+ vec2 w = stormWind(ip); float sp = length(w); float hh = position.y * position.y * uHInv * 0.12;
  float g = 0.55 + 0.45 * sin(uTime * (1.6 + sp * 0.05) + ip.x * 0.7 + position.y * 0.35);
  vec2 dw = normalize(w + 0.001) * (1.0 - exp(-sp * 0.022)) * hh * g * 1.4;
 #ifdef USE_INSTANCING
@@ -313,7 +326,7 @@ export class Forest {
  float ph = uTime * (6.0 + sp * 0.12) + position.x * 3.1 + position.z * 2.7 + position.y * 1.3;
  transformed += max(0.0, aLeaf.x * 2.5 - 1.5) * vec3(sin(ph), 0.6 * sin(ph * 1.31 + 1.0), cos(ph * 0.87)) * min(0.025 + sp * 0.0022, 0.17); }`);
       s.fragmentShader = s.fragmentShader
-        .replace('#include <common>', '#include <common>\ncentroid varying vec3 vLeaf; varying vec3 vTp; flat varying float vFade; float trans; uniform sampler2D uTwigN; uniform sampler2D uBark;\n' + DITHER)
+        .replace('#include <common>', '#include <common>\nuniform vec3 uTint; uniform vec3 uBarkCol; uniform float uBarkScale; centroid varying vec3 vLeaf; varying vec3 vTp; flat varying float vFade; float trans; uniform sampler2D uTwigN; uniform sampler2D uBark;\n' + DITHER)
         .replace('#include <map_fragment>', `
 if (vFade > 0.0 && spk() < vFade) discard;
 trans = 0.0;
@@ -322,11 +335,11 @@ if (vLeaf.x > 0.5) {
   // Far off, small gaps close up: ask for less of a leaf, or crowns thin out with distance.
   if (tx.a < mix(0.45, 0.22, smoothstep(15.0, 90.0, length(vViewPosition)))) discard;
   float l = dot(tx.rgb, vec3(0.3, 0.55, 0.15));
-  diffuseColor.rgb = mix(vec3(l), tx.rgb, 0.72) * ${TINT[md.leaf < 0 ? 6 : md.leaf]} * mix(vec3(0.84, 0.94, 0.9), vec3(1.2, 1.08, 0.84), vLeaf.z) * vLeaf.y;
+  diffuseColor.rgb = mix(vec3(l), tx.rgb, 0.72) * uTint * mix(vec3(0.84, 0.94, 0.9), vec3(1.2, 1.08, 0.84), vLeaf.z) * vLeaf.y;
   trans = 0.6 * vLeaf.y;
 } else {
-  vec3 bk = texture2D(uBark, vec2(vMapUv.x * ${md.leaf === 5 ? '3.0' : '2.0'}, vTp.y * 0.55)).rgb;
-  diffuseColor.rgb = 2.0 * bk * bk * ${BARK(md.leaf)} * vLeaf.y;
+  vec3 bk = texture2D(uBark, vec2(vMapUv.x * uBarkScale, vTp.y * 0.55)).rgb;
+  diffuseColor.rgb = 2.0 * bk * bk * uBarkCol * vLeaf.y;
 }`)
         // Leaves are lit from both sides, with light glowing through from behind.
         .replace('#include <normal_fragment_begin>', `vec3 normal = dot(vNormal, vNormal) > 1e-8 ? normalize(vNormal) : vec3(0.0, 0.0, 1.0);
@@ -342,7 +355,7 @@ vec3 nonPerturbedNormal = normal; float faceDirection = 1.0;`)
   reflectedLight.directDiffuse += directionalLights[0].color * diffuseColor.rgb * vec3(1.15, 1.25, 0.6) * bk * trans * 0.45; }
 #endif`);
     };
-    m.customProgramCacheKey = () => `tree-${md.name}-${b1}`;
+    m.customProgramCacheKey = () => 'tree-leaf';
     return m;
   }
 
@@ -370,33 +383,45 @@ vec3 nonPerturbedNormal = normal; float faceDirection = 1.0;`)
     const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, -50, 50);
     const old = r.getClearColor(new THREE.Color()), oa = r.getClearAlpha(), ac = r.autoClear;
     r.autoClear = false;
-    this.models.forEach((md, k) => {
-      const mat = (mode: number) => new THREE.ShaderMaterial({
-        side: THREE.DoubleSide, uniforms: { map: { value: leaves }, uBark: { value: bark } },
-        vertexShader: 'attribute vec2 aLeaf; varying vec2 vUv; varying vec2 vL; varying vec3 vN; varying vec3 vP; void main(){ vUv = uv; vL = aLeaf; vN = normal; vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-        fragmentShader: `uniform sampler2D map; uniform sampler2D uBark; varying vec2 vUv; varying vec2 vL; varying vec3 vN; varying vec3 vP; void main(){ vec3 c = texture2D(uBark, vec2(vUv.x * 2.0, vP.y * 0.55)).rgb; c *= 2.0 * c * ${BARK(md.leaf)} * vL.y;
- if (vL.x > 0.5) { vec4 t = texture2D(map, vUv); if (t.a < 0.25) discard; float l = dot(t.rgb, vec3(0.3, 0.55, 0.15)); c = mix(vec3(l), t.rgb, 0.72) * ${TINT[md.leaf < 0 ? 6 : md.leaf]} * vL.y; }
+    const uBarkCol = { value: new THREE.Vector3() };
+    const uTint = { value: new THREE.Vector3() };
+    const uBg = { value: new THREE.Color() };
+    const mkBakeMat = (mode: number) => new THREE.ShaderMaterial({
+      side: THREE.DoubleSide,
+      uniforms: { map: { value: leaves }, uBark: { value: bark }, uBarkCol, uTint },
+      vertexShader: 'attribute vec2 aLeaf; varying vec2 vUv; varying vec2 vL; varying vec3 vN; varying vec3 vP; void main(){ vUv = uv; vL = aLeaf; vN = normal; vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: `uniform sampler2D map; uniform sampler2D uBark; uniform vec3 uBarkCol; uniform vec3 uTint; varying vec2 vUv; varying vec2 vL; varying vec3 vN; varying vec3 vP; void main(){ vec3 c = texture2D(uBark, vec2(vUv.x * 2.0, vP.y * 0.55)).rgb; c *= 2.0 * c * uBarkCol * vL.y;
+ if (vL.x > 0.5) { vec4 t = texture2D(map, vUv); if (t.a < 0.25) discard; float l = dot(t.rgb, vec3(0.3, 0.55, 0.15)); c = mix(vec3(l), t.rgb, 0.72) * uTint * vL.y; }
  gl_FragColor = ${mode ? 'vec4(normalize(vN) * 0.5 + 0.5, 1.0)' : 'vec4(sqrt(c), 1.0)'}; }`,
-      });
+    });
+    const bakeMats = [mkBakeMat(0), mkBakeMat(1)];
+    const backGeo = new THREE.PlaneGeometry(200, 200);
+    const backMat = new THREE.ShaderMaterial({
+      depthTest: false, depthWrite: false, uniforms: { c: uBg },
+      vertexShader: 'void main(){ gl_Position = vec4(sign(position.xy), 0.0, 1.0); }',
+      fragmentShader: 'uniform vec3 c; void main(){ gl_FragColor = vec4(c, 0.0); }',
+    });
+    const back = new THREE.Mesh(backGeo, backMat);
+    back.frustumCulled = false;
+    back.renderOrder = -1;
+    const mesh = new THREE.Mesh(this.nearGeo[0], bakeMats[0]);
+    mesh.frustumCulled = false;
+    const sc = new THREE.Scene();
+    sc.add(back, mesh);
+    const bgs = [0x5d6636, 0x667038, 0x67753a, 0x606a40, 0x455634, 0x535f33];
+    this.models.forEach((md, k) => {
+      uBarkCol.value.set(...BARK(md.leaf));
+      uTint.value.set(...TINT[md.leaf < 0 ? 6 : md.leaf]);
       const w = Math.max(md.r * 1.06, 0.1), h = md.h * 1.02;
       cam.left = -w; cam.right = w; cam.bottom = 0; cam.top = h;
       cam.updateProjectionMatrix();
+      mesh.geometry = this.nearGeo[k];
       [col, nrm].forEach((rt, mode) => {
-        const mesh = new THREE.Mesh(this.nearGeo[k], mat(mode));
-        mesh.frustumCulled = false;
-        const sc = new THREE.Scene();
-        sc.add(mesh);
+        mesh.material = bakeMats[mode];
         rt.texture.generateMipmaps = k === N - 1;
-        r.setRenderTarget(rt, k);
-        const bg = [0x5d6636, 0x667038, 0x67753a, 0x606a40, 0x455634, 0x535f33][md.leaf] ?? 0x6b655c;
+        const bg = bgs[md.leaf] ?? 0x6b655c;
+        uBg.value.set(mode ? 0x80c080 : bg).convertLinearToSRGB();
         r.setClearColor(0, 0);
-        const back = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.ShaderMaterial({
-          depthTest: false, depthWrite: false, uniforms: { c: { value: new THREE.Color(mode ? 0x80c080 : bg).convertLinearToSRGB() } },
-          vertexShader: 'void main(){ gl_Position = vec4(sign(position.xy), 0.0, 1.0); }', fragmentShader: 'uniform vec3 c; void main(){ gl_FragColor = vec4(c, 0.0); }',
-        }));
-        back.frustumCulled = false;
-        back.renderOrder = -1;
-        sc.add(back);
         rt.scissorTest = false;
         rt.viewport.set(0, 0, CELL * 4, CELL * 2);
         r.setRenderTarget(rt, k);
@@ -409,9 +434,12 @@ vec3 nonPerturbedNormal = normal; float faceDirection = 1.0;`)
           r.setRenderTarget(rt, k);
           r.render(sc, cam);
         }
-        (mesh.material as THREE.Material).dispose();
       });
     });
+    bakeMats[0].dispose();
+    bakeMats[1].dispose();
+    backMat.dispose();
+    backGeo.dispose();
     r.setRenderTarget(null);
     r.setClearColor(old, oa);
     r.autoClear = ac;
@@ -430,15 +458,15 @@ vec3 nonPerturbedNormal = normal; float faceDirection = 1.0;`)
       this.group.add(q);
       return q;
     };
-    this.models.forEach((md, i) => {
-      const d = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide, map: leaves });
-      d.onBeforeCompile = (s) => {
-        s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aLeaf; varying float vLeaf;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvLeaf = aLeaf.x;');
-        s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vLeaf;').replace('#include <map_fragment>', `if (vLeaf > 0.5 && texture2D(map, vMapUv).a < 0.4) discard;`);
-      };
-      d.customProgramCacheKey = () => 'treeD';
+    const d = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide, map: leaves });
+    d.onBeforeCompile = (s) => {
+      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aLeaf; varying float vLeaf;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvLeaf = aLeaf.x;');
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vLeaf;').replace('#include <map_fragment>', `if (vLeaf > 0.5 && texture2D(map, vMapUv).a < 0.4) discard;`);
+    };
+    d.customProgramCacheKey = () => 'treeD';
+    this.models.forEach((_, i) => {
       this.near.push(inst(this.nearGeo[i], this.mats[i], Math.min(count[i], 140), true));
-      this.mid.push(inst(this.farGeo[i], this.mats[i], count[i], true));
+      this.mid.push(inst(this.farGeo[i], this.mats[i], count[i], false));
       this.near[i].customDepthMaterial = this.mid[i].customDepthMaterial = d;
     });
     const tex = this.bake(r);

@@ -94,7 +94,8 @@ vW = vec3(wp.x, hr.x, wp.y); vRoad = hr.y;`);
 uniform sampler3D uNoise3; uniform float uWet; uniform vec3 uPal[23]; uniform vec4 uVeg; varying vec3 vW; varying float vRoad; float gRough; float gPud; vec3 gN;
 vec2 gdx, gdy; const mat2 TURN = mat2(0.79, 0.61, -0.61, 0.79);
 // Two rotated samples at unrelated scales break up the repeat. Only fetched where the layer shows.
-void lay(vec2 p, float L, float sc, float k, out vec3 c, out vec4 nr){
+void lay(vec2 p, float L, float sc, float k, bool dual, out vec3 c, out vec4 nr){
+  if (!dual){ c = sColG(p / sc, L, gdx / sc, gdy / sc); nr = sNrmG(p / sc, L, gdx / sc, gdy / sc); return; }
   float s2 = sc * 1.37; vec2 u = p / sc, q = TURN * p / s2; float w = smoothstep(0.38, 0.62, k); c = vec3(0.0); nr = vec4(0.0);
   if (w < 0.99){ c += sColG(u, L, gdx / sc, gdy / sc) * (1.0 - w); nr += sNrmG(u, L, gdx / sc, gdy / sc) * (1.0 - w); }
   if (w > 0.01){ vec2 a = TURN * gdx / s2, b = TURN * gdy / s2; c += sColG(q, L, a, b) * w; vec4 n = sNrmG(q, L, a, b); n.xy = n.xy * TURN; nr += n * w; } }
@@ -129,16 +130,16 @@ vec3 col = fieldCol(ty, p, ld.a, n, n2, mix(0.5, fine, 0.35), dist);
 // Photo ground under the crop colour: a main layer, and bare earth or weeds showing through by height.
 float LA = ty == 1 || ty == 3 || ty == 4 ? ${Tex.Soil}.0 : ty == 2 ? ${Tex.Dirt}.0 : ty == 0 ? ${Tex.Weeds}.0 : ${Tex.Grass}.0;
 float LB = ty == 1 || ty == 4 ? ${Tex.Dirt}.0 : ty == 3 ? ${Tex.Dirt}.0 : ty == 0 ? ${Tex.Grass}.0 : ${Tex.Weeds}.0;
-gdx = dFdx(p); gdy = dFdy(p); bool det = dist < 220.0;
-float k1 = det ? texture(uNoise3, vec3(p * 0.047, 0.22)).r : 0.5;
+gdx = dFdx(p); gdy = dFdy(p); bool det = dist < 140.0; bool dual = dist < 65.0;
+float k1 = dual ? texture(uNoise3, vec3(p * 0.047, 0.22)).r : 0.5;
 vec3 pc = vec3(1.0), t3; vec4 pn = vec4(0.0, 0.0, 0.6, 0.5), t4;
-if (det) { lay(p, LA, 2.7, k1, pc, pn); float m0 = fine * 0.55 + n * 0.45; if (m0 > 0.36) { lay(p + 7.3, LB, 2.3, k1, t3, t4); float mb = smoothstep(0.42, 0.6, m0 + (t4.w - pn.w) * 0.22); pc = mix(pc, t3, mb); pn = mix(pn, t4, mb); } float df = smoothstep(150.0, 220.0, dist); pc = mix(pc, vec3(1.0), df); }
+if (det) { lay(p, LA, 2.7, k1, dual, pc, pn); float m0 = fine * 0.55 + n * 0.45; if (m0 > 0.36) { lay(p + 7.3, LB, 2.3, k1, dual, t3, t4); float mb = smoothstep(0.42, 0.6, m0 + (t4.w - pn.w) * 0.22); pc = mix(pc, t3, mb); pn = mix(pn, t4, mb); } float df = smoothstep(95.0, 140.0, dist); pc = mix(pc, vec3(1.0), df); }
 col *= mix(vec3(1.0), pc, 0.9);
 float lawn = ty == 5 ? smoothstep(0.05, 0.1, ld.g) * (1.0 - smoothstep(0.2, 0.3, ld.g)) * smoothstep(2.0, 4.0, vRoad) : 0.0;
 // Between standing plants the ground is in their shade. Further off, ground and grass are one colour.
 if (ty != 3 && ty != 4) col *= mix(vec3(0.60, 0.56, 0.48), vec3(1.0), max(smoothstep(35.0, 100.0, dist), smoothstep(4.5, 1.0, vRoad)));
 col = mix(col, uPal[22] * vec3(0.62, 0.80, 0.58) * (0.6 + 0.65 * fine) * mix(vec3(1.0), pc, 0.45), lawn * 0.85);
-vec3 dc = vec3(1.0); vec4 dn = vec4(0.0, 0.0, 0.6, 0.5); if (det && (uVeg.z > 0.01 || ld.b > 0.2 || ld.g > 0.01 || uTR.w > 0.0 && length(p - uTPos.xz) < uTR.x * 3.0 + 40.0)) lay(p, ${Tex.Dirt}.0, 3.1, k1, dc, dn);
+vec3 dc = vec3(1.0); vec4 dn = vec4(0.0, 0.0, 0.6, 0.5); if (det && (uVeg.z > 0.01 || ld.b > 0.2 || ld.g > 0.01 || uTR.w > 0.0 && length(p - uTPos.xz) < uTR.x * 3.0 + 40.0)) lay(p, ${Tex.Dirt}.0, 3.1, k1, dual, dc, dn);
 vec3 dirtC = mix(uPal[13], uPal[14], fine) * dc;
 float d1 = smoothstep(0.55, 0.95, ld.b + (fine - 0.5) * 0.5 + (dn.w - 0.5) * 0.2), d2 = clamp(ld.g * 1.4 * (0.5 + fine), 0.0, 1.0) * (1.0 - lawn);
 col = mix(col, dirtC * 0.72, d1);
@@ -153,7 +154,7 @@ if (uVeg.z > 0.01){
     col = mix(col, rc, rk); pn = mix(pn, dn, rk);
   }
 }
-vec3 gc = vec3(1.0); vec4 gn = vec4(0.0, 0.0, 0.6, 0.5); if (det && vRoad < 5.0) lay(p, ${Tex.Gravel}.0, 2.1, k1, gc, gn);
+vec3 gc = vec3(1.0); vec4 gn = vec4(0.0, 0.0, 0.6, 0.5); if (det && vRoad < 5.0) lay(p, ${Tex.Gravel}.0, 2.1, k1, dual, gc, gn);
 float sh = 1.0 - smoothstep(0.2, 2.6, vRoad + (fine - 0.5) * 2.4 + (0.5 - gn.w) * 1.1);
 col = mix(col, vec3(0.25, 0.215, 0.175) * gc, sh); pn = mix(pn, gn, sh);
 // Ground scoured by the vortex.
@@ -248,15 +249,19 @@ vec2 q2 = mat2(0.79, 0.61, -0.61, 0.79) * p / (ts * 1.41); float tw = smoothstep
 vec3 tc = mix(sCol(p / ts, L0), sCol(q2, L0), tw); vec4 tn = mix(sNrm(p / ts, L0), sNrm(q2, L0), tw); gNx = tn.xy * (kind == 1 ? 1.0 : 0.7);
 float low = 0.0;
 if (kind == 1) {
-  float big = texture(uNoise3, vec3(p * 0.0083, 0.37)).r, mid = texture(uNoise3, vec3(p * 0.055, 0.66)).r, bad = smoothstep(0.42, 0.6, big + (mid - 0.5) * 0.4), bare, hole, b2, b3, t2 = abs(x - trackAt(s));
+  float big = texture(uNoise3, vec3(p * 0.0083, 0.37)).r, mid = texture(uNoise3, vec3(p * 0.055, 0.66)).r, bad = smoothstep(0.42, 0.6, big + (mid - 0.5) * 0.4), bare, hole, t2 = abs(x - trackAt(s));
   float crown = exp(-sq(t2 * 1.9)), bank = exp(-sq((abs(x) - 3.25) * 1.7));
   // How loose it is: thick in the middle and at the sides, scattered elsewhere, swept clean by tyres.
-  float close = clamp(1.25 - rdist / 60.0, 0.0, 1.0), h0 = 0.0; bare = exp(-sq((t2 - 0.95) * 2.7)); hole = 0.0;
-  vec2 slope = vec2(0.0);
-  if (rdist < 90.0){
-    h0 = relief(vec2(x, s), bad, bare, hole); float e = 0.03 + rdist * 0.0012, f2, f3;
-    vec2 dh = vec2(relief(vec2(x + e, s), bad, b2, f2), relief(vec2(x, s + e), bad, b3, f3)) - h0; dh /= e; slope = dh;
-    vec2 tn2 = normalize(vTan), sd = vec2(-tn2.y, tn2.x); gNx += -(sd * dh.x + tn2 * dh.y) * 1.5 * close;
+  float close = smoothstep(50.0, 10.0, rdist), h0 = 0.0; bare = exp(-sq((t2 - 0.95) * 2.7)); hole = 0.0;
+  vec2 slopeW = vec2(0.0);
+  if (rdist < 50.0){
+    h0 = relief(vec2(x, s), bad, bare, hole);
+    vec2 dpx = dFdx(p), dpy = dFdy(p); float det = dpx.x * dpy.y - dpx.y * dpy.x;
+    if (abs(det) > 1e-6) {
+      float dhx = dFdx(h0), dhy = dFdy(h0);
+      slopeW = clamp(vec2(dhx * dpy.y - dhy * dpx.y, dhy * dpx.x - dhx * dpy.x) / det, vec2(-1.8), vec2(1.8));
+      gNx += -slopeW * 1.5 * close;
+    }
   }
   float grit = clamp(0.75 * crown + 1.05 * bank + 0.5 * exp(-sq((t2 - 2.0) * 1.5)) + (mid - 0.5) * 1.3 + (n - 0.5) * 0.8 - bare * 0.75, 0.0, 1.0);
   // Red clay, darker where it stays damp, paler and smoother where it is packed.
@@ -271,7 +276,7 @@ if (kind == 1) {
   col *= 1.0 - 0.42 * hole - 0.16 * bare * (1.0 - smoothstep(0.35, 0.65, mid)) - 0.22 * exp(-sq((t2 - 0.62) * 7.0)) * close - 0.18 * exp(-sq((t2 - 1.3) * 7.0)) * close;
   col *= 0.86 + 0.28 * smoothstep(0.35, 0.65, texture(uNoise3, vec3(p * 0.33, 0.12)).r);
   // Even flat grey light has a side it comes from.
-  { vec2 tn3 = normalize(vTan); float sl = dot(-(vec2(-tn3.y, tn3.x) * slope.x + tn3 * slope.y), normalize(uSunDir.xz)); col *= clamp(1.0 + 1.7 * sl, 0.55, 1.5); }
+  { float sl = dot(-slopeW * close, normalize(uSunDir.xz)); col *= clamp(1.0 + 1.7 * sl, 0.55, 1.5); }
   // Straw and dead weeds caught on the crown and along the banks.
   float weed = (crown * smoothstep(0.50, 0.66, mid + (g - 0.5) * 0.5) + 0.8 * smoothstep(3.0, 3.9, abs(x) + (m - 0.5) * 1.4)) * (0.5 + 0.5 * g); col = mix(col, mix(vec3(0.155, 0.15, 0.062), vec3(0.30, 0.245, 0.125), g) * (0.55 + 0.7 * tn.w), clamp(weed * 0.8, 0.0, 0.8));
   low = 0.55 * bare + 1.1 * hole - 0.5 * crown - 0.5 * bank;
@@ -283,7 +288,7 @@ if (kind == 1) {
   // Oil line down the middle of each lane, then repairs and cracking.
   col *= 1.0 - 0.22 * exp(-pow((abs(x) - 2.1) * 1.6, 2.0));
   float ck = 0.0;
-  if (rdist < 90.0) {
+  if (rdist < 50.0) {
     vec2 wp = p + (vec2(m, texture(uNoise3, vec3(p * 0.16, 0.4)).r) - 0.5) * 1.6;
     float bad = smoothstep(0.52, 0.66, texture(uNoise3, vec3(p * 0.012, 0.55)).r + (m - 0.5) * 0.25);
     float w1 = smoothstep(0.25, 0.8, worn) * bad * 0.7;

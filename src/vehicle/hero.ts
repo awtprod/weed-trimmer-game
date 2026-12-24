@@ -148,27 +148,36 @@ gBare = (smoothstep(0.70, 0.76, sc) * 0.6 + smoothstep(0.66, 0.70, chip)) * (isB
 base = mix(base, vec3(0.34, 0.33, 0.31), gBare);
 base = mix(base, vec3(0.20, 0.085, 0.035), smoothstep(0.60, 0.68, chip) * (1.0 - smoothstep(0.68, 0.72, chip)) * (isB + isT) * 0.55);
 base *= 0.4 + 0.6 * vc.a;`);
-    const put = (name: string, m: THREE.Material, shadow = true) => {
-      const p = part('hero', name)!;
+    const put = (p: NonNullable<ReturnType<typeof part>>, m: THREE.Material, shadow = false) => {
       const q = new THREE.Mesh(p.geo, m);
       q.castShadow = shadow;
       q.receiveShadow = true;
       this.body.add(q);
-      return { mesh: q, src: p.mat };
+      return q;
     };
-    const hs = part('hero', 'hull')!.mat;
+    const hullPart = part('hero', 'hull')!;
+    const hs = hullPart.mat;
     const hullMat = weather(new THREE.MeshPhysicalMaterial({ map: hs.map, roughnessMap: hs.roughnessMap, metalnessMap: hs.metalnessMap, metalness: 1, roughness: 1, clearcoat: 0.4, clearcoatRoughness: 0.25, envMapIntensity: 1.5 }), 'hull', `
 vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`);
-    const hull = put('hull', hullMat).mesh;
-    const armour = put('armour', this.paintMat).mesh;
-    const gs = part('hero', 'frame')!.mat;
+    const hull = put(hullPart, hullMat);
+    const armour = put(part('hero', 'armour')!, this.paintMat);
+    const framePart = part('hero', 'frame')!;
+    const gs = framePart.mat;
     const gear = new THREE.MeshStandardMaterial({ map: gs.map, roughnessMap: gs.roughnessMap, metalnessMap: gs.metalnessMap, metalness: 1, roughness: 1 });
-    const chassis = put('frame', gear).mesh;
+    const chassis = put(framePart, gear);
     const inside = part('hero', 'cabin')!;
     this.cabin.add(new THREE.Mesh(inside.geo, gear));
+    // Low-poly shadow proxy replaces ~88k high-poly hull/armour/frame/wheel triangles in every shadow pass.
+    const shProxy = new THREE.Mesh(
+      new Mesher().box(0, 0.22, -0.02, 2.15, 1.05, 4.9, '#fff').box(0, 1.08, -0.78, 1.85, 0.72, 2.75, '#fff').build(),
+      new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }),
+    );
+    shProxy.castShadow = true;
+    shProxy.receiveShadow = false;
+    this.body.add(shProxy);
 
     this.glass = new THREE.MeshStandardMaterial({ color: '#0d1413', transparent: true, opacity: 0.34, roughness: 0.03, metalness: 0.3, envMapIntensity: 2.4, side: THREE.DoubleSide, depthWrite: false });
-    const pane = put('glass', this.glass, false).mesh;
+    const pane = put(part('hero', 'glass')!, this.glass, false);
     pane.renderOrder = 5;
     // Cracks spread as a net; the worst hit pieces of it are gone and you can see in.
     this.glass.onBeforeCompile = (s) => {
@@ -310,7 +319,8 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`);
       const side = new THREE.Group();
       side.rotation.y = x < 0 ? Math.PI : 0;
       const q = new THREE.Mesh(g, mat);
-      q.castShadow = q.receiveShadow = true;
+      q.castShadow = false;
+      q.receiveShadow = true;
       q.userData.sign = x < 0 ? -1 : 1;
       side.add(q);
       w.add(side);
