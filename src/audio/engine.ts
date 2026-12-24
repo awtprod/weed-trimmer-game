@@ -302,6 +302,15 @@ export class Sound {
       if (k > 0.45) for (let i = 0; i < 9; i++) setTimeout(() => this.hit(3500 + Math.random() * 4500, 0.08, 0.16 * k, 9), 40 + Math.random() * 380);
     }
   }
+  /** Green wood giving way: a run of sharp reports, a groan, and the thump of what comes down. */
+  crack(k: number) {
+    if (!this.ctx || k < 0.03) return;
+    k = Math.min(1, k);
+    const n = 5 + Math.floor(Math.random() * 6);
+    for (let i = 0, at = 0; i < n; i++) { const q = 700 + Math.random() * 1900, v = (0.55 - (0.35 * i) / n) * k; setTimeout(() => this.hit(q, 0.045 + Math.random() * 0.05, v, 2.2), at); at += 14 + Math.random() * 75; }
+    this.burst('bandpass', 1500, 380, 0.22, 0.42 * k);
+    this.burst('lowpass', 420, 70, 0.55, 0.4 * k, 0.1, this.brown);
+  }
   thunder(dist: number) {
     if (!this.ctx) return;
     // Sound covers 343 metres a second, so count the seconds.

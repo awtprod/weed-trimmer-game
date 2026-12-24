@@ -4,6 +4,7 @@ import { GLSL_STORM, linkStorm } from '../storm/shared';
 import { Land } from './land';
 import { GLSL_LAND } from './terrain';
 import { shadeByCorner, THIN_SHADOW } from './textures';
+import { GLSL_BREAK } from './fracture';
 
 const _box = new THREE.Box3();
 const _bMin = new THREE.Vector3();
@@ -231,7 +232,10 @@ const PRESSED = `
 { vec3 at = (instanceMatrix * vec4(transformed, 1.0)).xyz; vec2 gh = heightAt(at.xz); float lie = at.y - gh.x - 0.15 * smoothstep(1.4, 0.2, gh.y), c = 0.42;
   if (lie < c) { vec3 up = vec3(instanceMatrix[0].y, instanceMatrix[1].y, instanceMatrix[2].y); transformed += up * ((c * exp(max(lie / c - 1.0, -7.0)) - lie) / dot(up, up)); } }
 #endif`;
-export interface Tree { x: number; y: number; z: number; s: number; rot: number; kind: number; model: number; alive: boolean }
+/** `stub` is how much of a broken one still stands, metres. */
+export interface Tree { x: number; y: number; z: number; s: number; rot: number; kind: number; model: number; alive: boolean; stub?: number }
+/** A whole tree, one that has come down, or what is left standing of it. */
+type State = 'whole' | 'down' | 'stub';
 
 /** Trees at three levels of detail: full mesh, thin mesh, and pictures of the full mesh from eight sides. */
 let pictures: { col: THREE.Texture; nrm: THREE.Texture } | null = null;
@@ -297,10 +301,15 @@ export class Forest {
   }
   /** What a tree is drawn with once it is down. */
   fallen(k: number) {
-    return { mat: this.leafMaterial(this.models[k], k, true), depth: this.depth(true) };
+    return { mat: this.leafMaterial(this.models[k], k, 'down'), depth: this.depth('down') };
+  }
+  /** And what stands where it broke. */
+  stub(k: number) {
+    return { mat: this.leafMaterial(this.models[k], k, 'stub'), depth: this.depth('stub') };
   }
 
-  private leafMaterial(md: Model, k: number, down = false) {
+  private leafMaterial(md: Model, k: number, state: State = 'whole') {
+    const down = state === 'down', torn = state !== 'whole', side = down ? '-1.0' : '1.0';
     const [b0, b1] = this.band(k);
     const uBand = { value: new THREE.Vector2(b0, b1) };
     const uHInv = { value: 0.9 / md.h };
@@ -318,30 +327,30 @@ export class Forest {
       s.uniforms.uBarkCol = uBarkCol;
       s.uniforms.uBarkScale = uBarkScale;
       s.vertexShader = s.vertexShader
-        .replace('#include <common>', `#include <common>\n${GLSL_STORM}\n${down ? GLSL_LAND : ''}\nuniform vec2 uBand; uniform float uHInv; attribute vec2 aLeaf; centroid varying vec3 vLeaf; varying vec3 vTp; flat varying float vFade;`)
+        .replace('#include <common>', `#include <common>\n${GLSL_STORM}\n${down ? GLSL_LAND : ''}\n${torn ? 'attribute vec4 aCut; flat varying vec4 vCut;' : ''}\nuniform vec2 uBand; uniform float uHInv; attribute vec2 aLeaf; centroid varying vec3 vLeaf; varying vec3 vTp; flat varying float vFade;`)
         .replace('#include <begin_vertex>', `#include <begin_vertex>
 { vec2 ip = vec2(0.0);
 #ifdef USE_INSTANCING
  ip = instanceMatrix[3].xz;
  vFade = ${down ? '0.0' : 'smoothstep(uBand.x, uBand.y, distance(ip, cameraPosition.xz))'};
 #else
- vFade = 0.0;
+ vFade = 0.0; ip = modelMatrix[3].xz;
 #endif
- vLeaf = vec3(aLeaf, fract(ip.x * 0.137 + ip.y * 0.071)); vTp = position;
+ ${torn ? 'vCut = aCut;' : ''} vLeaf = vec3(aLeaf, fract(ip.x * 0.137 + ip.y * 0.071)); vTp = position;
  vec2 w = stormWind(ip); float sp = length(w); float hh = position.y * position.y * uHInv * 0.12;
  float g = 0.55 + 0.45 * sin(uTime * (1.6 + sp * 0.05) + ip.x * 0.7 + position.y * 0.35);
  vec2 dw = normalize(w + 0.001) * (1.0 - exp(-sp * 0.022)) * hh * g * 1.4;
 #ifdef USE_INSTANCING
  vec2 ax = normalize(instanceMatrix[0].xz); dw = vec2(dot(dw, ax), dot(dw, vec2(-ax.y, ax.x)));
 #endif
- ${down ? 'dw *= 0.12;' : ''} transformed.xz += dw;
+ ${down ? 'dw *= 0.12;' : state === 'stub' ? 'dw *= 0.0;' : ''} transformed.xz += dw;
  // Each spray of leaves flutters about its stem, harder at the tip.
  float ph = uTime * (6.0 + sp * 0.12) + position.x * 3.1 + position.z * 2.7 + position.y * 1.3;
  transformed += max(0.0, aLeaf.x * 2.5 - 1.5) * vec3(sin(ph), 0.6 * sin(ph * 1.31 + 1.0), cos(ph * 0.87)) * min(0.025 + sp * 0.0022, 0.17); }${down ? PRESSED : ''}`);
       if (down) { s.uniforms.uHeight = { value: this.ground }; s.uniforms.uLand = { value: null }; }
       s.fragmentShader = s.fragmentShader
         .replace('#include <shadowmap_pars_fragment>', THIN_SHADOW)
-        .replace('#include <common>', '#include <common>\nuniform vec3 uTint; uniform vec3 uBarkCol; uniform float uBarkScale; centroid varying vec3 vLeaf; varying vec3 vTp; flat varying float vFade; float trans; uniform sampler2D uTwigN; uniform sampler2D uBark;\n' + DITHER)
+        .replace('#include <common>', '#include <common>\nuniform vec3 uTint; uniform vec3 uBarkCol; uniform float uBarkScale; centroid varying vec3 vLeaf; varying vec3 vTp; flat varying float vFade; float trans; uniform sampler2D uTwigN; uniform sampler2D uBark;\n' + (torn ? `flat varying vec4 vCut;\n${GLSL_BREAK}` : '') + DITHER)
         .replace('#include <map_fragment>', `
 if (vFade > 0.0 && spk() < vFade) discard;
 trans = 0.0;
@@ -355,6 +364,11 @@ if (vLeaf.x > 0.5) {
 } else {
   vec3 bk = texture2D(uBark, vec2(vMapUv.x * uBarkScale, vTp.y * 0.55)).rgb;
   diffuseColor.rgb = 2.0 * bk * bk * uBarkCol * vLeaf.y;
+${torn ? `  float left = barkLeft(vTp, vCut, ${side}); if (left < 0.0) discard;
+  // The bark has peeled further than the wood has torn, and inside there is only wood.
+  float an = atan(vTp.z - vCut.y, vTp.x - vCut.x) * 2.55, col = floor(an), pk = bh(col + vCut.w * 5.0), q = left / vCut.z;
+  if (q < 3.5 && (!gl_FrontFacing || q < 0.12 + 2.2 * pk * pk * pk - 0.5 * abs(fract(an) - 0.5)))
+    diffuseColor.rgb = vec3(0.45, 0.335, 0.2) * (0.72 + 0.5 * bh(floor(an * 9.0))) * (0.7 + 0.5 * bk.g) * (gl_FrontFacing ? 1.0 : 0.6);` : ''}
 }`)
         // Leaves are lit from both sides, with light glowing through from behind.
         .replace('#include <normal_fragment_begin>', `vec3 normal = dot(vNormal, vNormal) > 1e-8 ? normalize(vNormal) : vec3(0.0, 0.0, 1.0);
@@ -370,7 +384,7 @@ vec3 nonPerturbedNormal = normal; float faceDirection = 1.0;`)
   reflectedLight.directDiffuse += directionalLights[0].color * diffuseColor.rgb * vec3(1.15, 1.25, 0.6) * bk * trans * 0.45; }
 #endif`);
     };
-    m.customProgramCacheKey = () => (down ? 'tree-leaf-down' : 'tree-leaf');
+    m.customProgramCacheKey = () => `tree-leaf-${state}`;
     return m;
   }
 
@@ -461,14 +475,15 @@ vec3 nonPerturbedNormal = normal; float faceDirection = 1.0;`)
     return (pictures = { col: col.texture, nrm: nrm.texture });
   }
 
-  private depth(down: boolean) {
+  private depth(state: State) {
+    const down = state === 'down', torn = state !== 'whole';
     const d = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide, map: leaves });
     d.onBeforeCompile = (s) => {
       if (down) { s.uniforms.uHeight = { value: this.ground }; s.uniforms.uLand = { value: null }; }
-      s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\n${down ? GLSL_LAND : ''}\nattribute vec2 aLeaf; varying float vLeaf;`).replace('#include <begin_vertex>', `#include <begin_vertex>\nvLeaf = aLeaf.x;${down ? PRESSED : ''}`);
-      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vLeaf;').replace('#include <map_fragment>', `if (vLeaf > 0.5 && texture2D(map, vMapUv).a < 0.4) discard;`);
+      s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\n${down ? GLSL_LAND : ''}\nattribute vec2 aLeaf; varying float vLeaf;${torn ? 'attribute vec4 aCut; flat varying vec4 vCut; varying vec3 vTp;' : ''}`).replace('#include <begin_vertex>', `#include <begin_vertex>\nvLeaf = aLeaf.x;${torn ? 'vCut = aCut; vTp = position;' : ''}${down ? PRESSED : ''}`);
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying float vLeaf;${torn ? `flat varying vec4 vCut; varying vec3 vTp;\n${GLSL_BREAK}` : ''}`).replace('#include <map_fragment>', `if (vLeaf > 0.5 && texture2D(map, vMapUv).a < 0.4) discard;${torn ? ` if (vLeaf < 0.5 && barkLeft(vTp, vCut, ${down ? '-1.0' : '1.0'}) < 0.0) discard;` : ''}`);
     };
-    d.customProgramCacheKey = () => (down ? 'treeD-down' : 'treeD');
+    d.customProgramCacheKey = () => `treeD-${state}`;
     return d;
   }
 
@@ -484,7 +499,7 @@ vec3 nonPerturbedNormal = normal; float faceDirection = 1.0;`)
       this.group.add(q);
       return q;
     };
-    const d = this.depth(false);
+    const d = this.depth('whole');
     this.models.forEach((_, i) => {
       this.near.push(inst(this.nearGeo[i], this.mats[i], Math.min(count[i], 140), true));
       this.mid.push(inst(this.farGeo[i], this.mats[i], count[i], false));

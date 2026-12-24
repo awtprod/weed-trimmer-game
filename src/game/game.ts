@@ -280,6 +280,14 @@ export class Game {
       this.snd.thunder(d);
       if (d < 900 && this.phase === 'play' && this.t > 12) this.voice.say('bolt', 2, 25);
     };
+    world.onCrack = (x, y, z, k, leaf) => {
+      const d = hypot(x - this.truck.p.x, z - this.truck.p.z);
+      if (d > 260) return;
+      this.snd.crack(k * clamp(1 - d / 260, 0.05, 1));
+      if (leaf >= 0) this.wx.burst('leaf', Math.round(10 + 14 * k), x, y, z, 5, 3, 0, 0, leaf >= 4 ? 0.7 : 1);
+      this.wx.burst('chip', Math.round(6 * k), x, y, z, 4, 3);
+      if (k > 1 && y < this.world.land.ground(x, z) + 6) this.wx.burst('dust', 5, x, y, z, 5, 1.2, 0, 0, 2);
+    };
     world.onBreak = (e) => {
       const d = hypot(e.x - this.truck.p.x, e.z - this.truck.p.z);
       if (e.by === 'car' && d < 12) this.tally.smash++;

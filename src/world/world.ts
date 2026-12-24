@@ -28,6 +28,7 @@ interface Span { a: Structure; b: Structure; big: boolean; /** Straight stays, a
 const _w = new THREE.Vector3();
 const _d = new THREE.Vector3();
 const _w2 = new THREE.Vector3();
+const _q2 = new THREE.Quaternion(), _e2 = new THREE.Euler();
 const _o = new THREE.Vector3();
 const _e = new THREE.Vector3();
 const _iq = new THREE.Quaternion();
@@ -136,7 +137,8 @@ export class World {
     this.grass = new Grass(this.land, this.grassDensity);
     this.verge = new Verge(this.land, Math.min(1.4, this.grassDensity));
     this.debris = new Debris(this.land, this.mat);
-    this.timber = new Timber(this.land, this.forest);
+    this.timber = new Timber(this.land, this.forest, this.surf);
+    this.timber.onCrack = (x, y, z, k, leaf) => this.onCrack(x, y, z, k, leaf);
     paletteOf(this.place.pal).forEach((c, i) => U.uPal.value[i].set(...c));
     U.uGrow.value = [...this.place.grow];
     U.uVeg.value.set(...this.place.veg);
@@ -1094,6 +1096,7 @@ void main(){ vec4 a = viewMatrix * vec4(aA, 1.0), b = viewMatrix * vec4(aB, 1.0)
       if (v > 40 && Math.random() < (v - 40) * 0.05 * dt) {
         this.forest.set(t, false);
         this.timber.uproot(t);
+        if (t.stub) this.slivers(t.x, t.y + t.stub, t.z, this.forest.size(t.model).trunk * t.s, _d.copy(_w).multiplyScalar(0.5), 5);
         this.onBreak({ kind: 'tree', x: t.x, y: t.y, z: t.z, by: 'storm' });
       }
     });
@@ -1129,21 +1132,36 @@ void main(){ vec4 a = viewMatrix * vec4(aA, 1.0), b = viewMatrix * vec4(aB, 1.0)
     }
   }
 
-  /** The truck breaks a tree off. `side`: which side of the truck met it. */
+  /** The truck breaks a tree off, or the stem a storm left standing. `side`: which side of the truck met it. */
   fellTree(t: Tree, vel: THREE.Vector3, side: number) {
-    this.forest.set(t, false);
-    this.timber.fell(t, vel, side);
-    // What is left standing where it broke off.
-    const md = this.forest.size(t.model), w = md.trunk * t.s * 2.1, h = 0.28 + Math.random() * 0.16;
-    if (w > 0.2) {
-      const d = this.debris.spawn({ prim: 'cyl', pos: new THREE.Vector3(t.x, this.land.ground(t.x, t.z) + h / 2 - 0.05, t.z), quat: new THREE.Quaternion(), size: new THREE.Vector3(w, h, w), color: new THREE.Color('#6b543b'), tex: Tex.BarnWood, emis: 0, hold: 0, index: 0, live: false }, _d.set(0, 0, 0), 0);
-      d.rest = 1.25;
+    const md = this.forest.size(t.model), w = md.trunk * t.s, y = this.land.ground(t.x, t.z), sp = hypot(vel.x, vel.z);
+    if (t.alive) {
+      this.forest.set(t, false);
+      this.timber.fell(t, vel, side);
+    } else {
+      // Dry snags go to lengths.
+      const up = t.stub ?? 0;
+      this.timber.shatter(t, vel.x, vel.z);
+      for (let h = 0.9; h < up; h += 1.3) this.debris.spawn({ prim: 'cyl', pos: new THREE.Vector3(t.x, y + h, t.z), quat: new THREE.Quaternion(), size: new THREE.Vector3(w * 1.6, Math.min(1.2, up - h + 0.3), w * 1.6), color: new THREE.Color('#5d4b39'), tex: Tex.Bark, emis: 0, hold: 0, index: 0, live: false }, _d.set(vel.x * 0.5 + (Math.random() - 0.5) * 3, 1 + Math.random() * 2, vel.z * 0.5 + (Math.random() - 0.5) * 3), 3);
     }
+    this.slivers(t.x, y + 0.6, t.z, w, vel, Math.min(9, 3 + sp * 0.3));
     this.onBreak({ kind: 'tree', x: t.x, y: t.y, z: t.z, by: 'car' });
   }
-  treesNear(x: number, z: number, r: number, f: (t: Tree) => void) {
-    this.treeHash.query(x, z, r, (t) => t.alive && f(t));
+  /** Long pale splinters thrown from a break. */
+  private slivers(x: number, y: number, z: number, w: number, vel: THREE.Vector3, n: number) {
+    if (w < 0.06) return;
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * 6.283, l = 0.25 + Math.random() * 0.75;
+      _q2.setFromEuler(_e2.set(Math.random() * 3, a, Math.random() * 3));
+      this.debris.spawn({ prim: 'box', pos: new THREE.Vector3(x + Math.cos(a) * w, y + Math.random() * 0.5, z + Math.sin(a) * w), quat: _q2, size: new THREE.Vector3(0.02 + Math.random() * 0.03, l, 0.04 + Math.random() * 0.05), color: new THREE.Color('#c9a26a'), tex: Tex.BarnWood, emis: 0, hold: 0, index: 0, live: false }, _d.set(vel.x * (0.3 + Math.random() * 0.4) + Math.cos(a) * 3, 1.5 + Math.random() * 4, vel.z * (0.3 + Math.random() * 0.4) + Math.sin(a) * 3), 9);
+    }
   }
+  treesNear(x: number, z: number, r: number, f: (t: Tree) => void) {
+    this.treeHash.query(x, z, r, (t) => (t.alive || (t.stub ?? 0) > 1.1) && f(t));
+  }
+
+  /** A tree giving way or landing: where, how hard, and what sort of leaf. */
+  onCrack: (x: number, y: number, z: number, k: number, leaf: number) => void = () => {};
 
   update(dt: number, cam: THREE.Vector3, dir: THREE.Vector3, viewDist: number, frustum?: THREE.Frustum) {
     if (this.old && ++this.waited > 4) this.sweep();
