@@ -170,7 +170,7 @@ export class Game {
     this.tornado = new Tornado(world);
     this.traffic = new Traffic(world);
     this.cattle = new Cattle(world);
-    this.crowd = new Crowd(world);
+    this.crowd = new Crowd(world, save.quality === 'low');
     this.trailer = new Trailer(world);
     this.finish = this.buildFinish();
     this.zone = new THREE.Mesh(new THREE.RingGeometry(7, 8.4, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 1.9, 0.2), transparent: true, opacity: 0.85 }));
@@ -810,7 +810,7 @@ export class Game {
     this.roofCows(dt);
     this.cattle.update(dt, tr, this.time);
     this.cattle.flush();
-    this.crowd.update(dt, tr, this.time);
+    this.crowd.update(dt, tr);
     this.populate(dt);
 
     if (live && storm && gap < 0 && tr.anchored < 0.8) {
@@ -1857,9 +1857,11 @@ export class Game {
   }
   /** Puts everything back that the view from inside the cab hides, so the truck can be looked at from outside, or undoes that. */
   outside(on: boolean) {
-    if (this.mode !== 'cab') return;
-    this.hero.driver.root.visible = on;
-    this.hero.weed.setDetail(on ? 'far' : 'full');
+    const cab = this.mode === 'cab', close = this.save.quality === 'low' ? 'far' : 'full';
+    // A lens can come right up to the windows, so both get their real skin for the picture.
+    this.hero.weed.setDetail(on ? close : cab ? 'full' : 'far');
+    this.hero.driver.setDetail(on ? close : 'far');
+    if (cab) this.hero.driver.root.visible = on;
   }
 
   private tornadoBearing() {

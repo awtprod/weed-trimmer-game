@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { readMoves } from '../chars/moves';
 
-export const FOLK = 8;
+export const FOLK = 16;
 const NAMES = ['hero', 'weed', 'driver', 'sedan', 'sedan2', 'wagon', 'pickup', 'pickup2', 'suv', 'van', 'police', 'tractor', 'semi', 'cow', ...Array.from({ length: FOLK }, (_, i) => `folk${i}`)] as const;
 export type AssetName = (typeof NAMES)[number] | `folk${number}`;
 const store = new Map<string, THREE.Group>();
@@ -11,12 +12,13 @@ const store = new Map<string, THREE.Group>();
 export async function loadAssets(onProgress: (k: number) => void) {
   const l = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   let n = 0;
-  await Promise.all(NAMES.map(async (name) => {
+  const moves = async () => { const r = await fetch('models/clips.bin'); if (!r.ok) throw new Error('models/clips.bin'); readMoves(await r.arrayBuffer()); };
+  await Promise.all([moves().catch(moves), ...NAMES.map(async (name) => {
     const url = `models/${name}.glb`;
     const g = await l.loadAsync(url).catch(() => l.loadAsync(url));
     store.set(name, g.scene);
     onProgress(++n / NAMES.length);
-  }));
+  })]);
 }
 export function asset(name: AssetName) {
   const g = store.get(name);

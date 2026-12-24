@@ -57,7 +57,17 @@ void main(){
     this.rim.target.position.set(-0.4, 0.8, 0);
     o.add(this.rim, this.rim.target);
     this.aim.set(-0.43, 5000.955, 0.2);
-    this.key.position.set(0.7, 2.2, 3);
+    // Enough of a shadow that the cap shades his eyes and his chin shades his neck.
+    this.key.target.position.copy(this.aim).setY(this.aim.y - 5000);
+    this.key.position.set(0.55, 2.55, 2.1).add(this.key.target.position);
+    o.add(this.key, this.key.target);
+    this.key.castShadow = true;
+    this.key.shadow.mapSize.set(1024, 1024);
+    this.key.shadow.radius = 4;
+    this.key.shadow.bias = -0.0006;
+    this.key.shadow.normalBias = 0.003;
+    Object.assign(this.key.shadow.camera, { left: -0.55, right: 0.55, top: 0.45, bottom: -0.65, near: 1, far: 5 });
+    this.weed.root.traverse((q) => { q.castShadow = q.receiveShadow = true; });
   }
 
   /** The chaser's clutter: a rack of radios behind the seats, a laptop with the radar on it, a cable run, and the pine tree off the mirror. */
@@ -131,7 +141,7 @@ void main(){
     this.cam.lookAt(this.aim);
     this.cam.rotateZ(Math.sin(time * 9) * j * 1.4);
     this.key.color.copy(U.uSunCol.value);
-    this.key.intensity = 1.55 * (1 - night * 0.8) + U.uFlash.value * 1.6;
+    this.key.intensity = 2.3 * (1 - night * 0.8) + U.uFlash.value * 1.6;
     this.hemi.color.copy(U.uCloudLight.value).multiplyScalar(2.2);
     this.hemi.intensity = 2.1;
     this.dash.intensity = (0.1 + night * 0.7) * 1.7;
@@ -144,7 +154,9 @@ void main(){
     this.tree.rotation.set(0.1 * Math.sin(time * 4.3), 0.6 * Math.sin(time * 1.3), swing * (0.35 + Math.min(1, speed / 22)));
     if (time - this.inked > 0.12 || time < this.inked) { this.inked = time; this.paintRadar(time); }
   }
-  render(v: View) {
+  render(v: View, r: THREE.WebGLRenderer, shadow: boolean) {
+    this.key.castShadow = shadow;
+    r.shadowMap.needsUpdate = shadow;
     v.render(this.scene, null, this.cam);
   }
 }

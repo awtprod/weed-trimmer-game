@@ -89,4 +89,4 @@ These drive the real game in Chrome with a GPU. Start the dev server first.
 
 ## Licences
 
-Vehicles and cows are CC BY 4.0, by the people listed in `src/ui/credits.ts`. People and ground textures are CC0. The tree generator is EZ-Tree (MIT). The game's own code has no licence yet, so ask before reusing it.
+Vehicles and cows are CC BY 4.0, by the people listed in `src/ui/credits.ts`. People and their motion capture are from Microsoft Rocketbox (MIT, notice in `public/LICENSES.txt`). Ground textures are CC0. The tree generator is EZ-Tree (MIT). The game's own code has no licence yet, so ask before reusing it.

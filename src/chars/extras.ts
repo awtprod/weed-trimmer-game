@@ -1,208 +1,274 @@
 import * as THREE from 'three';
-import type { AssetName } from '../core/assets';
-import { Rig } from './rig';
+import { asset, AssetName } from '../core/assets';
+import { BONES, clip, hipAt, rotAt } from './moves';
 
-type Clip = 'film' | 'walk' | 'run' | 'dive';
-const CLIPS: Record<Clip, [number, number]> = { film: [0, 4], walk: [4, 12], run: [16, 12], dive: [28, 1] };
-const FRAMES = 29;
-const W = 1024;
-const I = new THREE.Quaternion();
-const X = new THREE.Vector3(1, 0, 0);
-const Y = new THREE.Vector3(0, 1, 0);
+export type Act = 'film' | 'photo' | 'call' | 'walk' | 'run' | 'sprint' | 'nervous' | 'look' | 'wave' | 'cheer' | 'talk' | 'point' | 'crouch' | 'dive';
+type Sex = 'M' | 'F';
+const ACTS: Act[] = ['walk', 'run', 'sprint', 'nervous', 'look', 'wave', 'cheer', 'talk', 'call', 'photo', 'point', 'crouch', 'film', 'dive'];
+const NB = 52;
+const HALF = THREE.DataUtils.toHalfFloat;
 const v3 = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z).normalize();
+/** What is in the hand: nothing, a phone held up to film, one at the ear, or one at the eye. */
+const PROP: Partial<Record<Act, number>> = { film: 1, call: 2, photo: 3 };
 
-/** One bystander, drawn many times. Poses are skinned once at load into a texture, so a crowd costs one draw call per person type. */
-export class Extras {
-  readonly mesh: THREE.InstancedMesh;
-  private frame: THREE.InstancedBufferAttribute;
+interface Span { at: number; n: number; secs: number; pace: number }
+/** Every pose of every clip for one build of body, as skinning matrices in a texture. All the men share one and all the women another. */
+class Moves {
+  readonly tex: THREE.DataTexture;
+  readonly span = {} as Record<Act, Span>;
+  /** Phone in the hand, undone back to the rest pose the mesh is stored in. */
+  readonly phone: THREE.Matrix4[] = [];
 
-  constructor(name: AssetName, count: number) {
-    const rig = new Rig(name);
-    const src = rig.meshes[0];
-    const g = src.geometry;
-    const n = g.getAttribute('position').count;
-    const P = 24;
-    const total = n + P;
-    const rows = Math.ceil(total / W);
-    const pos = new Uint16Array(W * rows * FRAMES * 4);
-    const nor = new Int8Array(W * rows * FRAMES * 4);
+  constructor(name: AssetName, sex: Sex) {
+    const root = asset(name);
+    root.updateMatrixWorld(true);
+    const bone = BONES.map((b) => root.getObjectByName(b)!);
+    const parent = bone.map((b) => BONES.indexOf(b.parent!.name));
+    const restQ = bone.map((b) => b.getWorldQuaternion(new THREE.Quaternion()));
+    const at = bone.map((b) => b.getWorldPosition(new THREE.Vector3()));
+    const off = bone.map((_, i) => (parent[i] < 0 ? new THREE.Vector3() : at[i].clone().sub(at[parent[i]]).applyQuaternion(restQ[parent[i]].clone().invert())));
+    const undo = bone.map((_, i) => new THREE.Matrix4().compose(at[i], restQ[i], new THREE.Vector3(1, 1, 1)).invert());
+    const ix = (b: string) => BONES.indexOf(b);
+    // Parents first, whatever order the file lists them in.
+    const order: number[] = [];
+    while (order.length < NB) for (let i = 0; i < NB; i++) if (!order.includes(i) && (parent[i] < 0 || order.includes(parent[i]))) order.push(i);
 
-    // Flat copies, because reading packed attributes one value at a time is slow.
-    const p = new Float32Array(n * 3), q = new Float32Array(n * 3), si = new Uint16Array(n * 4), sw = new Float32Array(n * 4), uv = new Float32Array(total * 2);
-    const a = (k: string) => g.getAttribute(k);
-    for (let i = 0; i < n; i++) {
-      for (let j = 0; j < 3; j++) {
-        p[i * 3 + j] = a('position').getComponent(i, j);
-        q[i * 3 + j] = a('normal').getComponent(i, j);
-      }
-      for (let j = 0; j < 4; j++) {
-        si[i * 4 + j] = a('skinIndex').getComponent(i, j);
-        sw[i * 4 + j] = a('skinWeight').getComponent(i, j);
-      }
-      uv[i * 2] = a('uv').getX(i);
-      uv[i * 2 + 1] = a('uv').getY(i);
-    }
-    const phone = new THREE.BoxGeometry(0.16, 0.08, 0.012);
-    const m = new THREE.Matrix4(), t = new THREE.Vector3(), t2 = new THREE.Vector3(), h = new THREE.Vector3(), k = new THREE.Vector3();
-    const half = THREE.DataUtils.toHalfFloat;
-    const put = (f: number, i: number) => {
-      const o = ((f * rows + Math.floor(i / W)) * W + (i % W)) * 4;
-      pos[o] = half(t.x);
-      pos[o + 1] = half(t.y);
-      pos[o + 2] = half(t.z);
-      t2.normalize();
-      nor[o] = t2.x * 127;
-      nor[o + 1] = t2.y * 127;
-      nor[o + 2] = t2.z * 127;
+    const src: { act: Act; frames: number[]; secs: number; pace: number }[] = ACTS.map((act) => {
+      const c = act === 'film' ? clip(`nervous${sex}`) : act === 'dive' ? null : act === 'crouch' || act === 'point' ? clip(act) : clip(act + sex);
+      return { act, frames: c ? Array.from({ length: c.n }, (_, i) => c.at + i) : [0], secs: c?.secs ?? 1, pace: c?.pace ?? 0 };
+    });
+    const rows = src.reduce((s, c) => s + c.frames.length, 0);
+    const W = NB * 3;
+    const data = new Uint16Array(W * rows * 4);
+    const q = BONES.map(() => new THREE.Quaternion()), p = BONES.map(() => new THREE.Vector3());
+    const m = new THREE.Matrix4(), one = new THREE.Vector3(1, 1, 1), h = new THREE.Vector3(), t = new THREE.Vector3(), turn = new THREE.Quaternion();
+    const segs = (a: string, b: string) => at[ix(b)].clone().sub(at[ix(a)]).normalize();
+    const aim = (b: string, next: string, d: THREE.Vector3, body: THREE.Quaternion) => {
+      const from = segs(b, next).applyQuaternion(body);
+      const k = new THREE.Quaternion().setFromUnitVectors(from, d.applyQuaternion(body)).multiply(body);
+      q[ix(b)].copy(k).multiply(restQ[ix(b)]);
+      return k;
     };
-    for (let f = 0; f < FRAMES; f++) {
-      const film = f < 4;
-      const hop = this.pose(rig, f);
-      rig.root.updateMatrixWorld(true);
-      const bones = src.skeleton.bones.map((b, i) => m.multiplyMatrices(b.matrixWorld, src.skeleton.boneInverses[i]).multiply(src.bindMatrix).elements.slice());
-      for (let i = 0; i < n; i++) {
-        t.set(0, hop, 0);
-        t2.set(0, 0, 0);
-        const x = p[i * 3], y = p[i * 3 + 1], z = p[i * 3 + 2], nx = q[i * 3], ny = q[i * 3 + 1], nz = q[i * 3 + 2];
-        for (let j = 0; j < 4; j++) {
-          const w = sw[i * 4 + j];
-          if (!w) continue;
-          const e = bones[si[i * 4 + j]];
-          t.x += w * (e[0] * x + e[4] * y + e[8] * z + e[12]);
-          t.y += w * (e[1] * x + e[5] * y + e[9] * z + e[13]);
-          t.z += w * (e[2] * x + e[6] * y + e[10] * z + e[14]);
-          t2.x += w * (e[0] * nx + e[4] * ny + e[8] * nz);
-          t2.y += w * (e[1] * nx + e[5] * ny + e[9] * nz);
-          t2.z += w * (e[2] * nx + e[6] * ny + e[10] * nz);
+    const follow = (b: string, k: THREE.Quaternion) => q[ix(b)].copy(k).multiply(restQ[ix(b)]);
+    const curl = (s: 'l' | 'r', hand: THREE.Quaternion, bend: number) => {
+      const ax = at[ix(`pinky_01_${s}`)].clone().sub(at[ix(`index_01_${s}`)]).normalize();
+      if (s === 'r') ax.negate();
+      for (const f of ['index', 'middle', 'ring', 'pinky']) for (let i = 1; i <= 3; i++) follow(`${f}_0${i}_${s}`, hand.clone().multiply(turn.setFromAxisAngle(ax, bend * i * 0.8)));
+      for (let i = 1; i <= 3; i++) follow(`thumb_0${i}_${s}`, hand);
+    };
+    let row = 0;
+    for (const c of src) {
+      const first = row;
+      c.frames.forEach((f, fi) => {
+        const a = (fi / c.frames.length) * Math.PI * 2;
+        if (c.act === 'dive') {
+          // Mid-leap, arms out. The body is laid flat by whoever places it.
+          for (let i = 0; i < NB; i++) q[i].copy(restQ[i]);
+          const b = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.12);
+          ['spine_01', 'spine_02', 'spine_03', 'neck_01', 'clavicle_l', 'clavicle_r'].forEach((k) => follow(k, b));
+          follow('head', new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -0.5));
+          for (const [s, g] of [['l', 1], ['r', -1]] as const) {
+            aim(`upperarm_${s}`, `lowerarm_${s}`, v3(g * 0.35, 0.85, 0.4), b);
+            const k = aim(`lowerarm_${s}`, `hand_${s}`, v3(g * 0.1, 0.95, 0.3), b);
+            follow(`hand_${s}`, k); curl(s, k, 0.1);
+            aim(`thigh_${s}`, `calf_${s}`, v3(g * 0.12, -1, g * 0.25), new THREE.Quaternion());
+            aim(`calf_${s}`, `foot_${s}`, v3(g * 0.05, -0.8, -0.6), new THREE.Quaternion());
+            const e = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.7);
+            follow(`foot_${s}`, e); follow(`ball_${s}`, e);
+          }
+          h.copy(at[0]);
+        } else {
+          for (let i = 0; i < NB; i++) rotAt(f, i, q[i]);
+          hipAt(f, h);
+          if (c.act === 'film') {
+            // Real weight shifts from the hips up, with both hands kept on the phone.
+            const b = q[ix('spine_03')].clone().multiply(restQ[ix('spine_03')].clone().invert());
+            const e = new THREE.Euler().setFromQuaternion(b, 'YXZ');
+            b.setFromEuler(new THREE.Euler(e.x * 0.6, e.y * 0.6, e.z * 0.6, 'YXZ'));
+            follow('spine_03', b);
+            follow('neck_01', b); follow('head', b.clone().multiply(turn.setFromAxisAngle(new THREE.Vector3(1, 0, 0), -0.1)));
+            for (const [s, g] of [['l', 1], ['r', -1]] as const) {
+              follow(`clavicle_${s}`, b);
+              aim(`upperarm_${s}`, `lowerarm_${s}`, v3(g * 0.2, -0.86, 0.5), b);
+              const k = aim(`lowerarm_${s}`, `hand_${s}`, v3(g * -0.42, 0.78 + Math.sin(a) * 0.015, 0.56), b);
+              // Palms face each other across the phone.
+              const w = k.clone().multiply(turn.setFromAxisAngle(segs(`lowerarm_${s}`, `hand_${s}`), g * -0.5));
+              follow(`hand_${s}`, w); curl(s, w, 0.34);
+            }
+          }
         }
-        put(f, i);
-      }
-      // Phone, held between both hands while filming and pocketed otherwise.
-      rig.bones.get('middle_01_l')!.getWorldPosition(h);
-      rig.bones.get('middle_01_r')!.getWorldPosition(k);
-      h.lerp(k, 0.5).add(k.set(0, 0.05, 0.035));
-      for (let i = 0; i < P; i++) {
-        t.fromBufferAttribute(phone.getAttribute('position'), i).multiplyScalar(film ? 1 : 0).add(h);
-        t2.fromBufferAttribute(phone.getAttribute('normal'), i);
-        put(f, n + i);
-      }
+        for (const i of order) if (parent[i] < 0) p[i].copy(h); else p[i].copy(off[i]).applyQuaternion(q[parent[i]]).add(p[parent[i]]);
+        let o = row * W * 4;
+        for (let i = 0; i < NB; i++) {
+          const e = m.compose(p[i], q[i], one).multiply(undo[i]).elements;
+          for (let r = 0; r < 3; r++) for (let k = 0; k < 4; k++) data[o++] = HALF(e[k * 4 + r]);
+        }
+        if (PROP[c.act] && fi === (c.act === 'photo' ? Math.round(c.frames.length * 0.45) : 0)) {
+          const hr = ix('hand_r');
+          const world = new THREE.Matrix4();
+          if (c.act === 'film') {
+            t.copy(p[ix('middle_02_l')]).add(p[ix('middle_02_r')]).multiplyScalar(0.5);
+            world.compose(t.add(new THREE.Vector3(0, 0.035, 0.012)), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -0.12), one);
+          } else if (c.act === 'photo') {
+            t.copy(p[ix('index_02_l')]).add(p[ix('index_02_r')]).multiplyScalar(0.5);
+            const out = t.clone().sub(p[ix('head')]).sub(new THREE.Vector3(0, 0.1, 0)).normalize(), side = p[ix('hand_l')].clone().sub(p[ix('hand_r')]).normalize(), up = new THREE.Vector3().crossVectors(out, side).normalize();
+            world.makeBasis(side.crossVectors(up, out).normalize(), up, out).setPosition(t);
+          } else {
+            // Flat against the ear, along the line of the palm.
+            t.copy(p[ix('middle_01_r')]).lerp(p[ix('hand_r')], 0.35);
+            const up = p[ix('index_01_r')].clone().sub(p[ix('pinky_01_r')]).normalize(), out = p[ix('head')].clone().add(new THREE.Vector3(0, 0.09, 0.03)).sub(t).normalize(), side = new THREE.Vector3().crossVectors(up, out).normalize();
+            world.makeBasis(p[ix('middle_01_r')].clone().sub(p[ix('hand_r')]).normalize(), side, out).setPosition(t.addScaledVector(out, 0.035));
+          }
+          m.compose(p[hr], q[hr], one).multiply(undo[hr]);
+          this.phone[PROP[c.act]! - 1] = m.clone().invert().multiply(world);
+        }
+        row++;
+      });
+      this.span[c.act] = { at: first, n: c.frames.length, secs: c.secs, pace: c.pace };
     }
-    const tex = (d: Uint16Array | Int8Array, type: THREE.TextureDataType) => {
-      const x = new THREE.DataTexture(d as never, W, rows * FRAMES, THREE.RGBAFormat, type);
-      if (d instanceof Int8Array) x.internalFormat = 'RGBA8_SNORM';
-      x.needsUpdate = true;
-      return x;
-    };
-    const u = { tPos: { value: tex(pos, THREE.HalfFloatType) }, tNor: { value: tex(nor, THREE.ByteType) } };
+    this.tex = new THREE.DataTexture(data, W, rows, THREE.RGBAFormat, THREE.HalfFloatType);
+    this.tex.needsUpdate = true;
+  }
+}
+const moves = new Map<Sex, Moves>();
+const WOMEN = new Set([1, 3, 6, 9, 11, 15]);
+const movesFor = (sex: Sex) => {
+  let m = moves.get(sex);
+  if (!m) moves.set(sex, (m = new Moves(sex === 'M' ? 'folk0' : 'folk1', sex)));
+  return m;
+};
+/** Phones get maps a quarter of the size. */
+function shrink(t: THREE.Texture) {
+  const i = t.image as ImageBitmap, c = document.createElement('canvas');
+  c.width = i.width / 2; c.height = i.height / 2;
+  c.getContext('2d')!.drawImage(i, 0, 0, c.width, c.height);
+  t.image = c;
+  t.needsUpdate = true;
+}
 
-    const geo = new THREE.BufferGeometry();
-    // Rest positions are only here for bounds. The texture has the real ones.
-    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(total * 3), 3));
-    geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(total * 3).fill(0.577), 3));
-    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-    const idx = Array.from(g.index!.array as Uint16Array);
-    for (const i of Array.from(phone.index!.array)) idx.push(i + n);
-    geo.setIndex(idx);
-    this.frame = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3);
-    geo.setAttribute('aFrame', this.frame);
+/** Bone matrices come from a texture, and two frames are mixed per person, so a crowd costs two draw calls per face. */
+const HEAD = `#include <common>
+precision highp sampler2D; uniform sampler2D tBone; attribute vec4 aFrame; attribute vec4 aBone; attribute vec4 aWeight; attribute float aProp; varying float vProp;
+mat4 gSkin;
+mat4 boneAt(int b, int f){ vec4 a = texelFetch(tBone, ivec2(b * 3, f), 0), c = texelFetch(tBone, ivec2(b * 3 + 1, f), 0), d = texelFetch(tBone, ivec2(b * 3 + 2, f), 0); return mat4(a.x, c.x, d.x, 0.0, a.y, c.y, d.y, 0.0, a.z, c.z, d.z, 0.0, a.w, c.w, d.w, 1.0); }
+void pose(){ gSkin = mat4(0.0); int f0 = int(aFrame.x), f1 = int(aFrame.y); for (int i = 0; i < 4; i++) { float w = aWeight[i]; if (w < 0.004) continue; int b = int(aBone[i]); gSkin += w * (1.0 - aFrame.z) * boneAt(b, f0); if (aFrame.z > 0.004) gSkin += w * aFrame.z * boneAt(b, f1); } }`;
+const MOVE = 'vProp = aProp; vec3 transformed = (gSkin * vec4(position, 1.0)).xyz; if (aProp > 0.5 && abs(mod(aProp, 10.0) - aFrame.w) > 0.5) transformed = vec3(0.0, -50.0, 0.0);';
 
-    const head = `#include <common>
-precision highp sampler2D; uniform sampler2D tPos; uniform sampler2D tNor; attribute vec3 aFrame; varying float vPhone;
-ivec2 at(float f){ return ivec2(gl_VertexID % ${W}, int(f) * ${rows} + gl_VertexID / ${W}); }`;
-    const move = `vec3 transformed = mix(texelFetch(tPos, at(aFrame.x), 0).xyz, texelFetch(tPos, at(aFrame.y), 0).xyz, aFrame.z); vPhone = step(${n}.0, float(gl_VertexID) + 0.5);`;
-    const mat = new THREE.MeshStandardMaterial({ map: (src.material as THREE.MeshStandardMaterial).map, alphaTest: 0.5, roughness: 1, side: THREE.DoubleSide, envMapIntensity: 1.7 });
+/** One bystander, drawn many times. */
+export class Extras {
+  readonly group = new THREE.Group();
+  readonly sex: Sex;
+  private near: THREE.InstancedMesh;
+  private far: THREE.InstancedMesh;
+  private moves: Moves;
+  private n = [0, 0];
+
+  constructor(who: number, count: number, low: boolean) {
+    const name = `folk${who}` as AssetName;
+    this.sex = WOMEN.has(who) ? 'F' : 'M';
+    this.moves = movesFor(this.sex);
+    const root = asset(name);
+    root.updateMatrixWorld(true);
+    const u = { tBone: { value: this.moves.tex } };
+    const src = root.getObjectByName('near') as THREE.SkinnedMesh;
+    const sm = src.material as THREE.MeshStandardMaterial;
+    if (low) { shrink(sm.map!); if (sm.normalMap) shrink(sm.normalMap); }
+    sm.map!.anisotropy = low ? 1 : 4;
+    const mat = new THREE.MeshStandardMaterial({ map: sm.map, normalMap: sm.normalMap, alphaTest: 0.42, alphaToCoverage: !low, roughness: 1, side: THREE.DoubleSide, envMapIntensity: 1.6 });
     mat.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, u);
-      s.vertexShader = s.vertexShader.replace('#include <common>', head).replace('#include <begin_vertex>', move)
-        .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = normalize(mix(texelFetch(tNor, at(aFrame.x), 0).xyz, texelFetch(tNor, at(aFrame.y), 0).xyz, aFrame.z));');
-      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vPhone;')
-        .replace('#include <map_fragment>', 'if (vPhone > 0.5) diffuseColor = vec4(0.012, 0.013, 0.016, 1.0); else {\n#include <map_fragment>\n}');
+      s.vertexShader = s.vertexShader.replace('#include <common>', HEAD).replace('#include <beginnormal_vertex>', 'pose(); vec3 objectNormal = normalize(mat3(gSkin) * normal);').replace('#include <begin_vertex>', MOVE);
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vProp;')
+        .replace('#include <map_fragment>', `if (vProp > 0.5) diffuseColor = vec4(vec3(0.012, 0.013, 0.016), 1.0); else {\n#include <map_fragment>\n}`)
+        .replace('#include <roughnessmap_fragment>', 'vec4 slope = texture2D(normalMap, vNormalMapUv); float roughnessFactor = vProp > 0.5 ? 0.25 : mix(0.92, 0.42, slope.b);')
+        .replace('#include <normal_fragment_maps>', 'if (vProp < 0.5) { vec2 k = (slope.xy * 2.0 - 1.0); normal = normalize(tbn * vec3(k, sqrt(max(0.05, 1.0 - dot(k, k))))); }')
+        .replace('#include <emissivemap_fragment>', 'if (vProp > 9.5) totalEmissiveRadiance += vec3(0.30, 0.36, 0.40) * (0.5 + 0.5 * smoothstep(0.2, 0.7, vMapUv.y));');
     };
-    mat.customProgramCacheKey = () => `extras${n}-${rows}`;
+    mat.customProgramCacheKey = () => 'extras3';
     const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
     depth.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, u);
-      s.vertexShader = s.vertexShader.replace('#include <common>', head).replace('#include <begin_vertex>', move);
+      s.vertexShader = s.vertexShader.replace('#include <common>', HEAD).replace('#include <begin_vertex>', `pose(); ${MOVE}`);
     };
-    depth.customProgramCacheKey = () => `extrasd${n}-${rows}`;
-    this.mesh = new THREE.InstancedMesh(geo, mat, count);
-    this.mesh.customDepthMaterial = depth;
-    this.mesh.frustumCulled = false;
-    this.mesh.castShadow = true;
-    const zero = new THREE.Matrix4().makeScale(0, 0, 0);
-    for (let i = 0; i < count; i++) this.mesh.setMatrixAt(i, zero);
+    depth.customProgramCacheKey = () => 'extras3d';
+    const make = (part: string) => {
+      const q = new THREE.InstancedMesh(this.body(root.getObjectByName(part) as THREE.SkinnedMesh, count), mat, count);
+      q.customDepthMaterial = depth;
+      q.frustumCulled = false;
+      q.count = 0;
+      q.visible = false;
+      this.group.add(q);
+      return q;
+    };
+    this.near = make('near');
+    this.far = make('far');
   }
 
-  /** Sets the rig up for one stored frame and returns how high the body bounces. */
-  private pose(r: Rig, f: number) {
-    r.begin();
-    const arm = (s: 'l' | 'r', up: THREE.Vector3, lo: THREE.Vector3, body: THREE.Quaternion, bend: number) => {
-      r.aim(`upperarm_${s}`, up.applyQuaternion(body), body);
-      const h = r.aim(`lowerarm_${s}`, lo.applyQuaternion(body), body);
-      r.turn(`hand_${s}`, h);
-      r.fingers(s, h, bend);
-    };
-    const sides = [['l', 1], ['r', -1]] as const;
-    if (f < 4) {
-      const a = (f / 4) * Math.PI * 2;
-      const b = new THREE.Quaternion().setFromAxisAngle(X, 0.04 + Math.sin(a) * 0.015).multiply(new THREE.Quaternion().setFromAxisAngle(Y, Math.sin(a) * 0.05));
-      for (let i = 1; i <= 3; i++) r.turn(`spine_0${i}`, new THREE.Quaternion().slerp(b, i / 3));
-      for (const [s, g] of sides) {
-        arm(s, v3(g * 0.24, -0.8, 0.62), v3(g * -0.44, 0.86 + Math.sin(a + g) * 0.02, 0.5), b, 0.5);
-        r.aim(`thigh_${s}`, v3(g * 0.1, -1, 0.03), I);
-        r.aim(`calf_${s}`, v3(g * 0.05, -1, -0.04), I);
-        r.turn(`foot_${s}`, new THREE.Quaternion().setFromAxisAngle(Y, g * 0.2));
+  /** The mesh in its rest pose, unpacked, with the phones added on. */
+  private body(src: THREE.SkinnedMesh, count: number) {
+    const g = src.geometry, n = g.getAttribute('position').count;
+    const rest = new THREE.Matrix4().multiplyMatrices(src.skeleton.bones[0].matrixWorld, src.skeleton.boneInverses[0]).multiply(src.bindMatrix);
+    const turn = new THREE.Matrix3().getNormalMatrix(rest);
+    const remap = src.skeleton.bones.map((b) => BONES.indexOf(b.name));
+    const boxes = [[0.158, 0.078, 0.009, 0], [0.15, 0.075, 0.009, 1], [0.15, 0.075, 0.009, 2]].map(([w, h, d, k]) => new THREE.BoxGeometry(w, h, d).applyMatrix4(this.moves.phone[k]));
+    const total = n + boxes.reduce((s, b) => s + b.getAttribute('position').count, 0);
+    const pos = new Float32Array(total * 3), nor = new Float32Array(total * 3), uv = new Float32Array(total * 2), bone = new Uint8Array(total * 4), wt = new Uint8Array(total * 4), prop = new Float32Array(total);
+    const v = new THREE.Vector3(), a = (k: string) => g.getAttribute(k);
+    const P = a('position'), N = a('normal'), T = a('uv'), J = a('skinIndex'), S = a('skinWeight');
+    for (let i = 0; i < n; i++) {
+      v.fromBufferAttribute(P, i).applyMatrix4(rest).toArray(pos, i * 3);
+      v.fromBufferAttribute(N, i).applyMatrix3(turn).normalize().toArray(nor, i * 3);
+      uv[i * 2] = T.getX(i); uv[i * 2 + 1] = T.getY(i);
+      let left = 255, best = 0;
+      for (let j = 0; j < 4; j++) { bone[i * 4 + j] = remap[J.getComponent(i, j)]; const w = Math.round(S.getComponent(i, j) * 255); wt[i * 4 + j] = w; left -= w; if (w > wt[i * 4 + best]) best = j; }
+      wt[i * 4 + best] += left;
+    }
+    const idx = Array.from(g.index!.array as Uint16Array);
+    const hand = BONES.indexOf('hand_r');
+    let o = n;
+    boxes.forEach((b, k) => {
+      const bp = b.getAttribute('position'), bn = b.getAttribute('normal'), bu = b.getAttribute('uv');
+      for (const i of Array.from(b.index!.array)) idx.push(i + o);
+      for (let i = 0; i < bp.count; i++, o++) {
+        v.fromBufferAttribute(bp, i).toArray(pos, o * 3); v.fromBufferAttribute(bn, i).toArray(nor, o * 3);
+        uv[o * 2] = bu.getX(i); uv[o * 2 + 1] = bu.getY(i);
+        bone[o * 4] = hand; wt[o * 4] = 255;
+        // The side toward the holder is the lit screen: the box lists that face last.
+        prop[o] = k + 1 + (k !== 1 && i >= 20 ? 10 : 0);
       }
-      r.turn('head', b.clone().multiply(new THREE.Quaternion().setFromAxisAngle(X, -0.08)));
-      return 0;
-    }
-    if (f === 28) {
-      // Mid-leap, arms out. The body is laid flat by whoever places it.
-      const b = new THREE.Quaternion().setFromAxisAngle(X, 0.12);
-      for (let i = 1; i <= 3; i++) r.turn(`spine_0${i}`, new THREE.Quaternion().slerp(b, i / 3));
-      for (const [s, g] of sides) {
-        arm(s, v3(g * 0.35, 0.85, 0.4), v3(g * 0.1, 0.95, 0.3), b, 0.1);
-        r.aim(`thigh_${s}`, v3(g * 0.12, -1, g * 0.25), I);
-        r.aim(`calf_${s}`, v3(g * 0.05, -0.8, -0.6), I);
-        r.turn(`foot_${s}`, new THREE.Quaternion().setFromAxisAngle(X, 0.7));
-      }
-      r.turn('head', new THREE.Quaternion().setFromAxisAngle(X, -0.5));
-      return 0;
-    }
-    const run = f >= 16;
-    const a = ((run ? f - 16 : f - 4) / 12) * Math.PI * 2;
-    const lean = run ? 0.2 : 0.04;
-    const b = new THREE.Quaternion().setFromAxisAngle(X, lean).multiply(new THREE.Quaternion().setFromAxisAngle(Y, Math.sin(a) * (run ? 0.22 : 0.1)));
-    for (let i = 1; i <= 3; i++) r.turn(`spine_0${i}`, new THREE.Quaternion().slerp(b, i / 3));
-    let low = 0;
-    for (const [s, g] of sides) {
-      const ph = a + (g > 0 ? 0 : Math.PI);
-      const sw = -Math.sin(ph) * (run ? 0.75 : 0.42);
-      const el = run ? 1.75 : 0.45;
-      arm(s, v3(g * 0.16, -Math.cos(sw), Math.sin(sw)), v3(g * -0.12, -Math.cos(sw + el), Math.sin(sw + el)), b, run ? 1.0 : 0.45);
-      const th = Math.sin(ph) * (run ? 0.85 : 0.45) + (run ? 0.18 : 0.04);
-      // The knee folds as the leg comes through.
-      const kn = (run ? 0.3 : 0.08) + Math.max(0, Math.cos(ph)) * (run ? 1.55 : 0.75);
-      r.aim(`thigh_${s}`, v3(g * 0.04, -Math.cos(th), Math.sin(th)), I);
-      r.aim(`calf_${s}`, v3(g * 0.01, -Math.cos(th - kn), Math.sin(th - kn)), I);
-      r.turn(`foot_${s}`, new THREE.Quaternion().setFromAxisAngle(X, clamp01(-(th - kn)) * 0.8 - Math.max(0, th) * 0.3));
-      low = Math.max(low, 0.46 * Math.cos(th) + 0.42 * Math.cos(th - kn));
-    }
-    r.turn('head', new THREE.Quaternion().setFromAxisAngle(X, run ? 0.02 : 0));
-    // Whichever foot is lowest carries the weight, with a little air at a run.
-    return low - 0.88 + (run ? 0.05 * Math.abs(Math.cos(a)) : 0);
+    });
+    const q = new THREE.BufferGeometry();
+    q.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    q.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+    q.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    q.setAttribute('aBone', new THREE.BufferAttribute(bone, 4));
+    q.setAttribute('aWeight', new THREE.BufferAttribute(wt, 4, true));
+    q.setAttribute('aProp', new THREE.BufferAttribute(prop, 1));
+    q.setAttribute('aFrame', new THREE.InstancedBufferAttribute(new Float32Array(count * 4), 4));
+    q.setIndex(idx);
+    return q;
   }
 
-  /** `cycle` is in loops, not seconds. */
-  play(i: number, clip: Clip, cycle: number) {
-    const [at, n] = CLIPS[clip];
-    const x = (((cycle % 1) + 1) % 1) * n;
-    const a = Math.floor(x) % n;
-    this.frame.setXYZ(i, at + a, at + ((a + 1) % n), x - Math.floor(x));
+  /** Metres per second at which this act's feet stay put. */
+  pace(a: Act) { return this.moves.span[a].pace; }
+  secs(a: Act) { return this.moves.span[a].secs; }
+  /** Two frames and a mix for `act`, `secs` in. */
+  frame(act: Act, secs: number, out: THREE.Vector4) {
+    const s = this.moves.span[act], x = ((((secs / s.secs) % 1) + 1) % 1) * s.n, i = Math.floor(x) % s.n;
+    return out.set(s.at + i, s.at + ((i + 1) % s.n), x - Math.floor(x), PROP[act] ?? 0);
   }
-  flush() {
-    this.mesh.instanceMatrix.needsUpdate = true;
-    this.frame.needsUpdate = true;
+  begin() { this.n[0] = this.n[1] = 0; }
+  put(m: THREE.Matrix4, f: THREE.Vector4, close: boolean) {
+    const k = close ? 0 : 1, q = close ? this.near : this.far, i = this.n[k]++;
+    q.setMatrixAt(i, m);
+    (q.geometry.getAttribute('aFrame') as THREE.InstancedBufferAttribute).setXYZW(i, f.x, f.y, f.z, f.w);
+  }
+  flush(shadow: boolean) {
+    [this.near, this.far].forEach((q, k) => {
+      q.count = this.n[k];
+      q.visible = q.count > 0;
+      q.castShadow = shadow;
+      if (q.count) { q.instanceMatrix.needsUpdate = true; q.geometry.getAttribute('aFrame').needsUpdate = true; }
+    });
   }
 }
-const clamp01 = (x: number) => Math.min(1, Math.max(0, x));

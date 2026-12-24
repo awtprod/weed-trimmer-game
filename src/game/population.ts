@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { clamp, damp, Rng, sat } from '../core/math';
 import { U } from '../storm/shared';
 import { luck, stance } from '../storm/survey';
-import { Extras } from '../chars/extras';
+import { Act, Extras } from '../chars/extras';
 import { FOLK, part } from '../core/assets';
 import { facing, reshade } from '../vehicle/wreck';
 import { buildCar, CarKind, carMaterial, CarModel } from '../vehicle/cars';
@@ -809,47 +809,67 @@ export class Cattle {
   }
 }
 
-interface Soul { batch: number; i: number; who: number; on: boolean; p: THREE.Vector3; h: number; mode: 'film' | 'run' | 'dive' | 'air'; t: number; v: THREE.Vector3; roll: number }
+type Watch = 'film' | 'photo' | 'call' | 'look' | 'nervous' | 'talk' | 'point' | 'wave' | 'cheer';
+interface Soul { who: number; batch: number; on: boolean; p: THREE.Vector3; h: number; mode: 'film' | 'run' | 'dive'; t: number; v: THREE.Vector3; roll: number; act: Act; secs: number; rate: number; size: number; role: Watch; roleT: number; lead: number; fade: number; from: number; f: THREE.Vector4 }
+const ROLES: [Watch, number][] = [['film', 0.36], ['nervous', 0.14], ['photo', 0.1], ['look', 0.12], ['talk', 0.1], ['point', 0.07], ['call', 0.07], ['cheer', 0.04]];
+/** The trooper and the firefighter: they wave people on instead of filming. */
+export const TROOPER = 12;
+const CREW = new Set([TROOPER, 13]);
+const PER = 6;
 
 /** Townspeople and chasers. They film, they run, and they always dive clear in time. */
 export class Crowd {
   readonly group = new THREE.Group();
-  private cast = Array.from({ length: FOLK }, (_, i) => new Extras(`folk${i}`, Math.ceil(52 / FOLK)));
+  private cast: Extras[];
   private folk: Soul[] = [];
-  private counts = new Int32Array(FOLK);
-  private near = new Uint8Array(FOLK);
+  private busy = new Int32Array(FOLK);
   onScream: (p: THREE.Vector3) => void = () => {};
 
-  constructor(private world: World) {
-    for (const h of this.cast) {
-      h.mesh.count = 0;
-      h.mesh.visible = false;
-      h.mesh.castShadow = false;
-      this.group.add(h.mesh);
-    }
-    for (let b = 0; b < 2; b++) for (let i = 0; i < 26; i++) this.folk.push({ batch: b, i, who: (b * 26 + i) % FOLK, on: false, p: new THREE.Vector3(), h: 0, mode: 'film', t: 0, v: new THREE.Vector3(), roll: 0 });
+  constructor(private world: World, low: boolean) {
+    this.cast = Array.from({ length: FOLK }, (_, i) => new Extras(i, PER, low));
+    for (const h of this.cast) this.group.add(h.group);
+    for (let i = 0; i < 52; i++) this.folk.push({ who: 0, batch: i < 26 ? 0 : 1, on: false, p: new THREE.Vector3(), h: 0, mode: 'film', t: 0, v: new THREE.Vector3(), roll: 0, act: 'film', secs: 0, rate: 1, size: 1, role: 'film', roleT: 0, lead: 0, fade: 1, from: 0, f: new THREE.Vector4() });
   }
   clear() {
     for (const f of this.folk) f.on = false;
-    for (const h of this.cast) {
-      h.mesh.count = 0;
-      h.mesh.visible = false;
-      h.mesh.castShadow = false;
-    }
+    this.busy.fill(0);
+    for (const h of this.cast) { h.begin(); h.flush(false); }
   }
-  add(x: number, z: number, mode: 'film' | 'run') {
+  private role(f: Soul) {
+    let x = Math.random();
+    f.role = CREW.has(f.who) ? (x < 0.6 ? 'wave' : x < 0.8 ? 'look' : 'nervous') : 'film';
+    if (!CREW.has(f.who)) for (const [r, w] of ROLES) if ((x -= w) < 0) { f.role = r; break; }
+    f.roleT = 7 + Math.random() * 9;
+  }
+  add(x: number, z: number, mode: 'film' | 'run', who = -1) {
     const f = this.folk.find((q) => !q.on && q.batch === (mode === 'film' ? 0 : 1));
     if (!f) return;
+    // Whoever is seen least just now, so no two alike stand together.
+    if (who < 0) {
+      let best = 1e9;
+      for (let i = 0; i < FOLK; i++) { const s = this.busy[i] + Math.random() * 0.9 + (CREW.has(i) ? (mode === 'run' ? 1e3 : 1.1) : 0); if (s < best) { best = s; who = i; } }
+    }
+    if (this.busy[who] >= PER) return;
+    this.busy[who]++;
+    f.who = who;
     f.on = true;
     f.mode = mode;
     f.p.set(x, this.world.land.ground(x, z), z);
-    f.t = 0;
-    f.roll = 0;
+    f.t = f.roll = 0;
     f.v.set(0, 0, 0);
+    f.secs = Math.random() * 12;
+    f.rate = 0.92 + Math.random() * 0.16;
+    f.size = 0.95 + Math.random() * 0.1;
+    f.lead = (Math.random() - 0.5) * 0.9;
+    f.fade = 1;
+    f.h = Math.random() * 6.28;
+    this.role(f);
+    f.act = mode === 'film' ? f.role : 'walk';
   }
+  private drop(f: Soul) { f.on = false; this.busy[f.who]--; }
   populate(at: THREE.Vector3, dx: number, dz: number, road: Road | null, s: number, town: boolean) {
     let n = 0;
-    for (const f of this.folk) if (f.on) { if (Math.hypot(f.p.x - at.x, f.p.z - at.z) > 330) f.on = false; else n++; }
+    for (const f of this.folk) if (f.on) { if (Math.hypot(f.p.x - at.x, f.p.z - at.z) > 330) this.drop(f); else n++; }
     if (!road || n > (town ? 34 : 9)) return;
     const l = Math.hypot(dx, dz) || 1;
     for (let k = 0; k < (town ? 3 : 1); k++) {
@@ -861,12 +881,19 @@ export class Crowd {
       this.add(a.x - a.tz * off, a.z + a.tx * off, Math.random() < 0.6 ? 'film' : 'run');
     }
   }
-  update(dt: number, truck: Truck, time: number) {
+  private play(f: Soul, act: Act) {
+    if (f.act === act) return;
+    f.from = f.f.z < 0.5 ? f.f.x : f.f.y;
+    f.fade = 0;
+    // Runs and walks start on a random foot, gestures from their beginning.
+    f.secs = act === 'run' || act === 'walk' || act === 'sprint' ? Math.random() : 0;
+    f.act = act;
+  }
+  update(dt: number, truck: Truck) {
     const tp = U.uTPos.value;
-    this.counts.fill(0);
-    this.near.fill(0);
     for (const f of this.folk) {
       if (!f.on) continue;
+      const cast = this.cast[f.who];
       const dx = f.p.x - truck.p.x;
       const dz = f.p.z - truck.p.z;
       const d = Math.hypot(dx, dz);
@@ -874,17 +901,20 @@ export class Crowd {
       const tz = f.p.z - tp.z;
       const td = U.uTR.value.w > 0.3 ? Math.hypot(tx, tz) : 1e9;
       f.t -= dt;
-      let sp = 0;
       const closing = -(truck.v.x * -dx + truck.v.z * -dz) / (d || 1);
       if (f.mode !== 'dive' && d < 5.5 + Math.max(0, closing) * 0.42 && truck.speed > 3) {
         // Leap sideways, away from the truck's line of travel.
         const vl = truck.speed || 1;
         const side = Math.sign(dx * truck.v.z - dz * truck.v.x) || 1;
         f.v.set((truck.v.z / vl) * side * 8.5, 4.2, (-truck.v.x / vl) * side * 8.5);
+        f.h = Math.atan2(f.v.x, f.v.z);
         f.mode = 'dive';
-        f.t = 2.4;
+        f.t = 3;
+        this.play(f, 'dive');
+        f.fade = 0.5;
         this.onScream(f.p);
       }
+      let want = f.h;
       if (f.mode === 'dive') {
         f.v.y -= 11 * dt;
         f.p.addScaledVector(f.v, dt);
@@ -893,41 +923,66 @@ export class Crowd {
           f.p.y = g;
           f.v.multiplyScalar(Math.exp(-6 * dt));
         }
-        f.roll = damp(f.roll, f.t > 0.7 ? 1.45 : 0, 8, dt);
+        // Flat out, then up through a crouch, then away.
+        f.roll = damp(f.roll, f.t > 1.5 ? 1.45 : 0, f.t > 1.5 ? 8 : 5, dt);
+        if (f.t < 1.5) this.play(f, 'crouch');
         if (f.t < 0) {
           f.mode = f.batch ? 'run' : 'film';
           f.roll = 0;
+          f.roleT = 0;
         }
-      } else if (f.batch === 1) {
-        f.h = td < 1200 ? Math.atan2(tx, tz) + Math.sin(f.i) * 0.7 : f.h;
-        sp = td < 500 ? 5.2 : 1.4;
-        f.p.x += Math.sin(f.h) * sp * dt;
-        f.p.z += Math.cos(f.h) * sp * dt;
-        f.p.y = this.world.land.ground(f.p.x, f.p.z);
-      } else f.h = td < 2500 ? Math.atan2(-tx, -tz) : Math.atan2(-dx, -dz);
+      } else if (f.batch === 1 || td < U.uTR.value.x * 1.5 + 190) {
+        // Now and then somebody has to stop and look back at it.
+        if (f.act !== 'look' && f.batch === 1 && f.t < 0 && td > 420 && td < 2500) { if (Math.random() < 0.4) { this.play(f, 'look'); f.t = 2.6; } else f.t = 5 + Math.random() * 6; }
+        if (f.act === 'look' && f.t > 0) want = Math.atan2(-tx, -tz);
+        else {
+          if (f.act === 'look') f.t = 6 + Math.random() * 8;
+          const act: Act = td < 260 ? 'sprint' : td < 600 ? 'run' : 'walk';
+          this.play(f, act);
+          if (td < 1200) want = Math.atan2(tx, tz) + f.lead;
+          const sp = cast.pace(act) * f.rate * f.size;
+          f.p.x += Math.sin(f.h) * sp * dt;
+          f.p.z += Math.cos(f.h) * sp * dt;
+          f.p.y = this.world.land.ground(f.p.x, f.p.z);
+        }
+      } else {
+        f.roleT -= dt;
+        if (f.roleT < 0) this.role(f);
+        // The truck coming by at speed, backwards, is a show of its own.
+        const show = d < 55 && truck.speed > 8 && (f.role === 'cheer' || f.role === 'wave' || f.role === 'talk');
+        this.play(f, f.role === 'cheer' && !show ? 'film' : f.role === 'talk' && show ? 'cheer' : f.role);
+        want = show || f.role === 'wave' || td > 2500 ? Math.atan2(-dx, -dz) : Math.atan2(-tx, -tz) + (f.role === 'call' || f.role === 'talk' ? f.lead * 2 : 0);
+        // Pointing goes out to the left of the body.
+        if (f.role === 'point') want -= 0.7;
+      }
+      const turn = Math.atan2(Math.sin(want - f.h), Math.cos(want - f.h));
+      f.h += turn * (1 - Math.exp(-5 * dt));
       // They bolt for shelter before the core arrives.
       if (td < U.uTR.value.x * 1.5 + 34) {
-        f.on = false;
+        this.drop(f);
         continue;
       }
-      // Pack active bystanders contiguously into 0..count-1 so idle slots never cost vertices.
-      const h = this.cast[f.who];
-      const slot = this.counts[f.who]++;
-      if (d < 70) this.near[f.who] = 1;
-      _q.setFromAxisAngle(_up, f.h);
-      if (f.roll > 0.01) _q.multiply(_q2.setFromAxisAngle(_v.set(1, 0, 0), f.roll));
-      h.mesh.setMatrixAt(slot, _m.compose(f.p, _q, _v.set(1, 1, 1)));
-      if (f.mode === 'dive') h.play(slot, f.t > 0.5 ? 'dive' : 'run', time * 2);
-      else if (f.batch) h.play(slot, sp > 3 ? 'run' : 'walk', time * (sp > 3 ? 1.55 : 0.85) + f.i * 0.37);
-      else h.play(slot, 'film', time * 0.35 + f.i * 0.37);
-    }
-    for (let w = 0; w < FOLK; w++) {
-      const h = this.cast[w];
-      const n = this.counts[w];
-      h.mesh.count = n;
-      h.mesh.visible = n > 0;
-      h.mesh.castShadow = this.near[w] === 1;
-      if (n > 0) h.flush();
+      f.secs += dt * f.rate;
+      f.fade = Math.min(1, f.fade + dt * 4);
+      cast.frame(f.act, f.secs, f.f);
+      // While one act turns into the next, mix the pose it left with the one it is going to.
+      if (f.fade < 1) f.f.set(f.from, f.f.x, f.fade * f.fade * (3 - 2 * f.fade), f.f.w);
     }
   }
+  /** Hands everyone to the renderer, in detail for those the lens is close to. */
+  place(cam: THREE.PerspectiveCamera) {
+    const zoom = Math.tan((cam.fov * Math.PI) / 360) / 0.55;
+    for (const h of this.cast) h.begin();
+    this.shade.fill(0);
+    for (const f of this.folk) {
+      if (!f.on) continue;
+      const d = f.p.distanceTo(cam.position) * zoom;
+      if (d < 60) this.shade[f.who] = 1;
+      _q.setFromAxisAngle(_up, f.h);
+      if (f.roll > 0.01) _q.multiply(_q2.setFromAxisAngle(_v.set(1, 0, 0), f.roll));
+      this.cast[f.who].put(_m.compose(f.p, _q, _v.setScalar(f.size)), f.f, d < 24);
+    }
+    this.cast.forEach((h, i) => h.flush(this.shade[i] === 1));
+  }
+  private shade = new Uint8Array(FOLK);
 }

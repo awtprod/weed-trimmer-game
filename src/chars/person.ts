@@ -33,7 +33,26 @@ interface PersonPart {
   farGeo: THREE.BufferGeometry;
   nearDic?: Record<string, number>;
   nearInf?: number[];
-  mouth: boolean;
+}
+
+/** Skin, eyes and cloth. The normal map's blue channel holds shine, and vertex colour holds shade baked from the whole body. */
+function flesh(mat: THREE.MeshStandardMaterial, name: string) {
+  const skin = name === 'skin', eyes = name === 'eyes';
+  mat.roughness = eyes ? 0.07 : 0.9;
+  mat.envMapIntensity = eyes ? 1.5 : 1;
+  if (mat.map) mat.map.anisotropy = 8;
+  mat.onBeforeCompile = (s) => {
+    let f = s.fragmentShader
+      .replace('#include <color_fragment>', '')
+      .replace('#include <aomap_fragment>', 'float shade = vColor.r; reflectedLight.indirectDiffuse *= shade; reflectedLight.indirectSpecular *= shade * shade; reflectedLight.directDiffuse *= mix(0.45, 1.0, shade); reflectedLight.directSpecular *= shade;');
+    if (mat.normalMap) f = f
+      .replace('#include <roughnessmap_fragment>', `vec4 slope = texture2D(normalMap, vNormalMapUv); float roughnessFactor = ${skin ? 'mix(0.62, 0.30, clamp(slope.b * 1.5, 0.0, 1.0))' : 'mix(0.95, 0.45, slope.b)'};`)
+      .replace('#include <normal_fragment_maps>', `vec2 k = (slope.xy * 2.0 - 1.0) * ${skin ? '1.15' : '1.2'}; normal = normalize(tbn * vec3(k, sqrt(max(0.05, 1.0 - dot(k, k)))));`);
+    // Light leaks through skin: red furthest, so the edge of a shadow glows instead of going grey.
+    if (skin) f = f.replace('#include <lights_physical_pars_fragment>', THREE.ShaderChunk.lights_physical_pars_fragment.replace('reflectedLight.directDiffuse += irradiance * diffuseBRDF * ( 1.0 - F );', 'vec3 leak = vec3(0.34, 0.13, 0.07); reflectedLight.directDiffuse += saturate((dot(geometryNormal, directLight.direction) + leak) / (1.0 + leak)) * directLight.color * diffuseBRDF * ( 1.0 - F );'));
+    s.fragmentShader = f;
+  };
+  mat.customProgramCacheKey = () => `flesh-${skin ? 's' : eyes ? 'e' : 'c'}${mat.normalMap ? 'n' : ''}`;
 }
 
 /** Shares existing vertex/index GPU buffers without copying attribute data. */
@@ -53,7 +72,6 @@ export class Person {
   private cur: Pose = structuredClone(POSES.brace);
   private faces: { inf: number[]; dic: Record<string, number> }[] = [];
   private parts: PersonPart[] = [];
-  private mouthMeshes: THREE.SkinnedMesh[] = [];
   private headsetMesh: THREE.Mesh | null = null;
   private headsetStd: THREE.MeshStandardMaterial | null = null;
   private headsetFar: THREE.MeshLambertMaterial | null = null;
@@ -80,28 +98,9 @@ export class Person {
     this.root.add(this.rig.root);
     for (const m of this.rig.meshes) {
       m.frustumCulled = false;
-      const thin = /hair|brow|lash/.test(m.name);
-      const mouth = /teeth|tongue/.test(m.name);
       const mat = (m.material = (m.material as THREE.MeshStandardMaterial).clone());
-      if (thin) Object.assign(mat, { transparent: m.name !== 'hair', alphaTest: m.name === 'hair' ? 0.45 : 0.02, depthWrite: m.name === 'hair', side: THREE.DoubleSide });
-      // The eye model has a clear cornea in front of the iris, so drop its see-through texels.
-      else Object.assign(mat, { transparent: false, alphaTest: m.name === 'eyes' ? 0.5 : 0, depthWrite: true, side: THREE.FrontSide });
-      if (m.name === 'eyes') Object.assign(mat, { roughness: 0.12, envMapIntensity: 1.6 });
-      if (m.name === 'skin') mat.envMapIntensity = 0.7;
-      // Nothing casts shade inside a mouth here, so it is painted in, darker toward the throat.
-      if (mouth) {
-        const lit = m.name === 'teeth' ? 0.62 : 0.4;
-        m.geometry.computeBoundingBox();
-        const box = m.geometry.boundingBox!;
-        mat.envMapIntensity = 0.15;
-        mat.color.setScalar(lit);
-        mat.onBeforeCompile = (q) => {
-          q.vertexShader = q.vertexShader.replace('#include <common>', '#include <common>\nvarying float vIn;').replace('#include <begin_vertex>', `#include <begin_vertex>\nvIn = clamp((position.z - ${box.min.z.toFixed(4)}) / ${(box.max.z - box.min.z).toFixed(4)}, 0.0, 1.0);`);
-          q.fragmentShader = q.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vIn;').replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= 0.12 + 0.88 * vIn * vIn;');
-        };
-        mat.customProgramCacheKey = () => `mouth-${m.name}`;
-        this.mouthMeshes.push(m);
-      }
+      Object.assign(mat, { side: THREE.FrontSide, vertexColors: true, metalness: 0 });
+      flesh(mat, m.name);
       // Drop identically zero morph targets (e.g. teeth/tongue only move on jaw, eyes only on lookL/lookR)
       // and keep a morphless shallow geometry for exterior 'far' views.
       const srcGeo = m.geometry;
@@ -152,12 +151,9 @@ export class Person {
       const farMat = new THREE.MeshLambertMaterial({
         map: mat.map,
         color: mat.color,
-        transparent: mat.transparent,
-        alphaTest: mat.alphaTest,
-        depthWrite: mat.depthWrite,
-        side: mat.side,
+        vertexColors: true,
       });
-      this.parts.push({ m, stdMat: mat, farMat, nearGeo, farGeo, nearDic, nearInf, mouth });
+      this.parts.push({ m, stdMat: mat, farMat, nearGeo, farGeo, nearDic, nearInf });
     }
     if (kind === 'weed') this.headset();
     this.gesture = kind === 'weed' ? 'brace' : 'wheel';
@@ -168,11 +164,7 @@ export class Person {
     if (this.detail === d) return;
     this.detail = d;
     const far = d === 'far';
-    const showMouth = this.jaw > 0.015;
     for (const p of this.parts) {
-      if (d === 'full') p.m.visible = !p.mouth || showMouth;
-      else if (d === 'face') p.m.visible = p.m.name !== 'shoes' && (!p.mouth || showMouth);
-      else p.m.visible = !/shoes|teeth|tongue|lash|brow/.test(p.m.name);
       p.m.material = far ? p.farMat : p.stdMat;
       p.m.geometry = far ? p.farGeo : p.nearGeo;
       p.m.morphTargetDictionary = far ? undefined : p.nearDic;
@@ -187,18 +179,18 @@ export class Person {
     eyes.geometry.computeBoundingBox();
     const e = new THREE.Box3().setFromObject(eyes, true).getCenter(new THREE.Vector3());
     const g = this.rig.mount('head');
-    const y = e.y - 0.012, z = e.z - 0.088, K = '#151617';
+    const y = e.y - 0.022, z = e.z - 0.094, K = '#151617';
     const x = new Mesher();
     const arc: [number, number, number][] = [];
     for (let i = 0; i <= 14; i++) {
       const a = (i / 14) * Math.PI;
-      arc.push([Math.cos(a) * 0.096, y + 0.02 + Math.sin(a) * 0.132, z - 0.012]);
+      arc.push([Math.cos(a) * 0.092, y + 0.02 + Math.sin(a) * 0.138, z - 0.012]);
     }
     x.tube(arc, 0.0065, K, 8);
     for (const s of [-1, 1]) {
-      x.cyl(s * 0.089, y, z, 0.037, 0.022, '#26282a', [0, 0, Math.PI / 2], 0.037, 24).cyl(s * 0.105, y, z, 0.031, 0.016, K, [0, 0, Math.PI / 2], 0.034, 24).cyl(s * 0.114, y, z, 0.017, 0.004, '#a02a1e', [0, 0, Math.PI / 2], 0.017, 20);
+      x.cyl(s * 0.081, y, z, 0.034, 0.02, '#1c1d1f', [0, 0, Math.PI / 2], 0.036, 28).cyl(s * 0.0945, y, z, 0.031, 0.01, K, [0, 0, Math.PI / 2], 0.033, 28).cyl(s * 0.1, y, z, 0.022, 0.004, '#2e3134', [0, 0, Math.PI / 2], 0.026, 24).cyl(s * 0.1025, y, z, 0.009, 0.002, '#a02a1e', [0, 0, Math.PI / 2], 0.009, 16);
     }
-    x.tube([[0.105, y - 0.018, z + 0.01], [0.1, y - 0.062, z + 0.052], [0.055, y - 0.082, z + 0.108]], 0.0028, K, 6).ball(0.05, y - 0.083, z + 0.112, 0.0115, 0.0095, 0.0115, '#0b0c0c', 10);
+    x.tube([[0.094, y - 0.018, z + 0.01], [0.089, y - 0.05, z + 0.052], [0.066, y - 0.073, z + 0.09], [0.043, y - 0.078, z + 0.109]], 0.0021, K, 6).ball(0.038, y - 0.078, z + 0.112, 0.0095, 0.008, 0.0095, '#0b0c0c', 12);
     this.headsetStd = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45 });
     this.headsetFar = new THREE.MeshLambertMaterial({ vertexColors: true });
     this.headsetMesh = new THREE.Mesh(x.build(), this.headsetStd);
@@ -258,12 +250,10 @@ export class Person {
     // Face
     this.jaw = damp(this.jaw, this.open, this.open > this.jaw ? 42 : 20, dt);
     const j = this.jaw;
-    const showMouth = j > 0.015;
-    for (const m of this.mouthMeshes) m.visible = showMouth;
     const loud = sat((j - 0.25) * 1.6);
     const lips = 0.5 + 0.5 * Math.sin(time * 9.3 + s) * Math.sin(time * 5.1);
-    this.face('jaw', sat(j * 1.12));
-    this.face('scream', loud * (0.35 + this.panic * 0.45) * (0.65 + lips * 0.35));
+    this.face('jaw', sat(j * 1.12) * 1.45);
+    this.face('scream', loud * (0.5 + this.panic * 0.5) * (0.65 + lips * 0.35));
     this.face('round', j * (1 - loud) * lips * 0.7);
     this.face('smile', (1 - loud) * (this.kind === 'weed' ? 0.4 : 0.12) * (1 - j));
     this.blink -= dt;

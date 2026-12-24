@@ -4,7 +4,7 @@ import { U } from '../storm/shared';
 import type { CarKind } from '../vehicle/cars';
 import type { Road } from '../world/roads';
 import type { Structure } from '../world/parts';
-import type { Car } from './population';
+import { TROOPER, type Car } from './population';
 import type { EventId } from './deal';
 import type { Game } from './game';
 
@@ -169,7 +169,7 @@ export class Surprises {
       this.hazards.push({ s: one.s, lat: -side * half * 0.55, name: 'Roadblock', car: one }, { s: two.s, lat: side * half * 0.55, name: 'Roadblock', car: two });
       for (const d of [far - 6, far + 70]) {
         const a = this.at(c, d);
-        for (const k of [-1, 1]) g.crowd.add(a.x - a.tz * k * (half + 2.4), a.z + a.tx * k * (half + 2.4), 'film');
+        for (const k of [-1, 1]) g.crowd.add(a.x - a.tz * k * (half + 2.4), a.z + a.tx * k * (half + 2.4), 'film', TROOPER);
       }
       say('ev_block');
     } else if (e === 'semi') {

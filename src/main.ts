@@ -273,6 +273,7 @@ async function main() {
     projView.multiplyMatrices(game.cam.projectionMatrix, game.cam.matrixWorldInverse);
     frustum.setFromProjectionMatrix(projView);
     world.update(dt, game.cam.position, dir, tier.dist, frustum);
+    game.crowd.place(game.cam);
     r.info.reset();
     r.shadowMap.needsUpdate = true;
     view.render(world.scene, wx.scene, game.cam);
@@ -315,7 +316,7 @@ async function main() {
       pip.present(look2(), rPip);
       if (frame % 2) {
         face.through(pip.comp.texture, game.pipCam, !game.pipMirror, world.scene.environment);
-        face.render(cam2);
+        face.render(cam2, r, !!tier.main.ao);
       }
       cam2.present({ ...look2(), exposure: 1.05, tint: [1, 1, 1], night: m.look.night * 0.4 }, rFace);
     }

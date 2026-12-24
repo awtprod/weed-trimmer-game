@@ -45,7 +45,7 @@ if (want.includes('face')) {
       f.weed.gesture = i ? 'hands' : 'point';
       for (let k = 0; k < 50; k++) { f.weed.lookYaw = 0.1; f.update(1 / 60, 3 + k / 60, 10, o, i ? 1 : 0.2, 0, 0); }
       const c = f.cam.clone(); const v = bu.view; const a = c.aspect; f.cam.aspect = innerWidth / innerHeight; f.cam.updateProjectionMatrix();
-      f.render(v); v.present({ ...bu.light.mood.look, bloom: 0, exposure: 1.05, tint: [1, 1, 1] }, null); f.cam.aspect = a; f.cam.updateProjectionMatrix();
+      f.render(v, bu.r, true); v.present({ ...bu.light.mood.look, bloom: 0, exposure: 1.05, tint: [1, 1, 1] }, null); f.cam.aspect = a; f.cam.updateProjectionMatrix();
       return bu.r.domElement.toDataURL('image/png');
     }, [o, i]);
     (await import('node:fs')).writeFileSync(`tools/shots/look-face${i}.png`, Buffer.from(png.split(',')[1], 'base64'));
@@ -64,16 +64,19 @@ if (want.includes('cars') || want.includes('folk') || want.includes('cow')) {
       const [x, z] = P(-14 - (i % 4) * 7.5 - Math.floor(i / 4) * 1.5, 10 + Math.floor(i / 4) * 5.5 + (k === 'semi' ? 4 : 0));
       c.group.visible = true; c.group.position.set(x, L.ground(x, z) + 0.03, z); c.group.rotation.set(0, h - 0.5, 0);
     });
-    for (let i = 0; i < 16; i++) { const [x, z] = P(12 + (i % 8) * 1.1, 9 + Math.floor(i / 8) * 1.6); g.crowd.add(x, z, i < 8 ? 'film' : 'run'); }
-    const keep = g.tornado.strength; void keep;
-    g.crowd.update(0.001, g.truck, 2.2);
+    // Everyone in the cast, each doing something else, facing the lens.
+    const acts = ['film', 'photo', 'nervous', 'call', 'look', 'talk', 'film', 'wave', 'cheer', 'point', 'nervous', 'film', 'wave', 'look', 'talk', 'film'];
+    for (let i = 0; i < 16; i++) {
+      const [x, z] = P(12 + (i % 8) * 1.15, 9 + Math.floor(i / 8) * 1.7); g.crowd.add(x, z, 'film', i);
+      const f = g.crowd.folk.filter((q) => q.on).at(-1); f.h = h - Math.PI / 2 + (i % 3 - 1) * 0.35; f.act = window.ACT ?? acts[i]; f.secs = 1.1 + i * 0.7; g.crowd.cast[i].frame(f.act, f.secs, f.f);
+    }
     for (let i = 0; i < 5; i++) { const [x, z] = P(28 + i * 2.6, 9 + (i % 2) * 2); const c = g.cattle.spawn(x, z); c.speed = 3; g.cattle.pose(c, 1.3); }
     g.cattle.flush();
     const e = (a, s, y) => { const [x, z] = P(a, s); return [x, L.ground(x, z) + y, z]; };
-    return { cars: [e(-24, -3, 2.6), e(-26, 14, 0.6)], cars2: [e(-14, 4, 1.7), e(-15.5, 10, 0.8)], folk: [e(16, 3.2, 1.6), e(15.9, 10, 0.95)], folk2: [e(13.6, 6.4, 1.6), e(13.6, 9, 1.45)], cow: [e(31, 3, 1.5), e(32.5, 10, 0.8)] };
+    return { cars: [e(-24, -3, 2.6), e(-26, 14, 0.6)], cars2: [e(-14, 4, 1.7), e(-15.5, 10, 0.8)], folk: [e(16, 3.4, 1.6), e(15.9, 10, 0.95)], folk2: [e(13.2, 7.1, 1.6), e(13.3, 9, 1.4)], folk3: [e(17.2, 7.1, 1.6), e(17.3, 9, 1.4)], cow: [e(31, 3, 1.5), e(32.5, 10, 0.8)] };
   });
   if (want.includes('cars')) { await snap('cars', ...at.cars, 58, true); await snap('cars2', ...at.cars2, 48, true); }
-  if (want.includes('folk')) { await snap('folk', ...at.folk, 48, true); await snap('folk2', ...at.folk2, 40, true); }
+  if (want.includes('folk')) { await snap('folk', ...at.folk, 48, true); await snap('folk2', ...at.folk2, 45, true); await snap('folk3', ...at.folk3, 45, true); }
   if (want.includes('cow')) await snap('cow', ...at.cow, 50, true);
 }
 await b.close();
