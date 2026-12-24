@@ -43,6 +43,15 @@ export function ringAt(t: Trunk, y: number): Ring {
   return { x: a.x + (b.x - a.x) * u, z: a.z + (b.z - a.z) * u, r: a.r + (b.r - a.r) * u };
 }
 
+/** The same without making anything, all the way to the tip of a tree `h` metres tall: past the lowest limb the stem tapers off. */
+export function wood(t: Trunk, y: number, h: number, out: Ring) {
+  const top = t.rings.length - 1, f = clamp(y / t.step, 0, top), i = Math.min(Math.floor(f), Math.max(0, top - 1)), a = t.rings[i], b = t.rings[i + 1] ?? a, u = f - i, end = top * t.step;
+  out.x = a.x + (b.x - a.x) * u;
+  out.z = a.z + (b.z - a.z) * u;
+  out.r = (a.r + (b.r - a.r) * u) * (y > end ? 1 - 0.85 * clamp((y - end) / (h - end), 0, 1) : 1);
+  return out;
+}
+
 /** The part of a trunk that stays standing, a little too long: the shader tears the top off along the grain. */
 export function stub(g: THREE.BufferGeometry, cut: THREE.Vector4) {
   const idx = g.index!.array, src = ['position', 'normal', 'uv', 'aLeaf'].map((k) => [k, g.attributes[k].array, g.attributes[k].itemSize] as const), pos = g.attributes.position.array, leaf = g.attributes.aLeaf.array, keep: number[] = [];

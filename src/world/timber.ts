@@ -6,7 +6,8 @@ import type { Forest, Tree } from './flora';
 import type { Land } from './land';
 import type { Surfaces } from './textures';
 import { settle } from '../render/pose';
-import { BOUGH, bough, measure, pit, ringAt, rootPlate, splinters, stub, tornMaterial, type Trunk } from './fracture';
+import { clear, deepest, near, nearest, type Block } from './clash';
+import { BOUGH, bough, measure, pit, ringAt, rootPlate, splinters, stub, tornMaterial, wood, type Ring, type Trunk } from './fracture';
 
 const EACH = 12;
 /** How many broken stems, root plates and torn ends there can be at once. The oldest make way. */
@@ -31,10 +32,22 @@ interface Log {
   cracked: boolean; limb: boolean;
   /** Trunk thickness at each place, and how far the crown reaches there. */
   hard: number[]; soft: number[];
+  /** What stands near enough to fall against, looked up once a frame. */
+  posts: Tree[]; blocks: Block[]; logs: Log[];
+  /** What it was last touching: standing trees (and how tall they were), buildings, other fallen trees (and how old they were). It moves again when one goes. */
+  on1: Tree[]; tall: number[]; on2: Block[]; on3: Log[]; old: number[];
+  /** Steps since it last leaned on something. */
+  free: number;
+  /** Its place among those moving this frame. */
+  turn: number;
 }
+/** What else is standing round about. */
+export interface Around { tree: (x: number, z: number, r: number, f: (t: Tree) => void) => void; block: (x: number, z: number, r: number, f: (b: Block) => void) => void }
 export interface Body { x: number; y: number; z: number; s: number; c: number; vx: number; vz: number }
 
 const _r = new THREE.Vector3(), _n = new THREE.Vector3(), _u = new THREE.Vector3(), _w = new THREE.Vector3(), _t = new THREE.Vector3(), _a = new THREE.Vector3(), _p = new THREE.Vector3(), _s = new THREE.Vector3();
+const _a0 = new THREE.Vector3(), _a1 = new THREE.Vector3(), _b0 = new THREE.Vector3(), _b1 = new THREE.Vector3(), _c = new THREE.Vector3(), _d = new THREE.Vector3(), _f = new THREE.Vector3(), _rb = new THREE.Vector3(), _ub = new THREE.Vector3();
+const _g: Ring = { x: 0, z: 0, r: 0 };
 const _q = new THREE.Quaternion(), _m = new THREE.Matrix4(), _m2 = new THREE.Matrix4(), _k = new THREE.Vector3(), _e = new THREE.Euler();
 const WOOD = { pale: new THREE.Color(0.62, 0.46, 0.27), pine: new THREE.Color(0.7, 0.47, 0.25), dead: new THREE.Color(0.4, 0.35, 0.29), limb: new THREE.Color(0.66, 0.52, 0.32) }, WHITE = new THREE.Color(1, 1, 1);
 interface Kind { mesh: THREE.InstancedMesh; cut: THREE.InstancedBufferAttribute; logs: Log[]; next: number; h: number; r: number; trunk: number; low: number; model: number; limb: boolean }
@@ -43,7 +56,7 @@ const along = (L: Log, f: number) => L.base + f * (L.H - L.base) - L.c;
 
 /**
  * Felled and uprooted trees. Each is a long stiff body with its weight a little below the middle, touching the ground along its whole length: it goes over about
- * its foot, comes down on its branches, and ends up lying on whatever is there, road or field. Leaves that would be under the surface are pressed flat on it by
+ * its foot, comes down on its branches, and ends up lying on whatever is there: road, field, its own stem, a tree still standing, another tree or a roof. Leaves that would be under the surface are pressed flat on it by
  * the shader.
  */
 export class Timber {
@@ -67,8 +80,9 @@ export class Timber {
   readonly drag = { x: 0, z: 0, hit: 0, at: new THREE.Vector3() };
   /** How many are moving, so a quiet frame costs nothing. */
   private busy = 0;
+  private moving: Log[] = [];
 
-  constructor(private land: Land, private forest: Forest, surf: Surfaces) {
+  constructor(private land: Land, private forest: Forest, surf: Surfaces, private around: Around) {
     const add = (src: THREE.BufferGeometry, k: number, h: number, r: number, trunk: number, low: number, limb: boolean) => {
       // The same mesh as the standing ones, plus where each one broke.
       const g = new THREE.BufferGeometry(), f = forest.fallen(k), cut = new THREE.InstancedBufferAttribute(new Float32Array(EACH * 4).fill(WHOLE), 4);
@@ -123,12 +137,12 @@ export class Timber {
   private take(k: number, x: number, y: number, z: number, s: number, rot: number, cut: number, plate = 0): Log {
     const K = this.kinds[k], slot = K.next;
     K.next = (slot + 1) % EACH;
-    const L = (K.logs[slot] ??= { on: false, model: k, slot, age: 0, still: 0, rests: false, asleep: false, p: new THREE.Vector3(), v: new THREE.Vector3(), q: new THREE.Quaternion(), w: new THREE.Vector3(), s: 1, H: 1, c: 1, It: 1, Ia: 1, mass: 1, met: -9, paid: 0, base: 0, plate: 0, end: this.endNext++ % ENDS, plateAt: -1, cut: new THREE.Vector4(), spin: 0, cracked: false, limb: K.limb, hard: [], soft: [] });
+    const L = (K.logs[slot] ??= { on: false, model: k, slot, age: 0, still: 0, rests: false, asleep: false, p: new THREE.Vector3(), v: new THREE.Vector3(), q: new THREE.Quaternion(), w: new THREE.Vector3(), s: 1, H: 1, c: 1, It: 1, Ia: 1, mass: 1, met: -9, paid: 0, base: 0, plate: 0, end: this.endNext++ % ENDS, plateAt: -1, cut: new THREE.Vector4(), spin: 0, cracked: false, limb: K.limb, hard: [], soft: [], posts: [], blocks: [], logs: [], on1: [], tall: [], on2: [], on3: [], old: [], free: 99, turn: 0 });
     if (L.plateAt >= 0) this.plateOf[L.plateAt] = null;
     const whole = cut <= 0, H = K.h * s, base = whole ? 0 : cut * s, len = H - base, c = base + len * (plate ? 0.32 : 0.42), r = K.r * s, tr = K.limb ? { x: 0, z: 0, r: K.trunk } : ringAt(this.trunks[k], Math.max(0, cut));
     // The crown is widest a little above its middle. Its big limbs hold the trunk up off the ground; the twigs outside them only cushion it.
     const share = AT.map((f) => (base + f * len) / H), crown = share.map((f) => (f < K.low ? 0 : r * Math.sin(Math.PI * clamp((f - K.low) / (1.06 - K.low), 0, 1)) ** 0.7));
-    Object.assign(L, { on: true, age: 0, still: 0, rests: false, asleep: false, met: -9, paid: 0, mass: 2.2 * len * (K.trunk * s) ** 2 + plate ** 3 * 0.5, s, H, c, base, plate, plateAt: -1, spin: Math.random() * 6.283, cracked: K.limb, It: (len * len) / 14 + 0.05, Ia: Math.max(0.12 * r * r, (len * len) / 240) });
+    Object.assign(L, { on: true, age: 0, still: 0, rests: false, asleep: false, met: -9, paid: 0, mass: 2.2 * len * (K.trunk * s) ** 2 + plate ** 3 * 0.5, s, H, c, base, plate, plateAt: -1, spin: Math.random() * 6.283, cracked: K.limb, free: 99, It: (len * len) / 14 + 0.05, Ia: Math.max(0.12 * r * r, (len * len) / 240) });
     L.hard = share.map((f, i) => Math.max(K.trunk * s * (1 - 0.75 * f), crown[i] * 0.24));
     L.soft = crown.map((v) => v * 0.8);
     L.cut.set(tr.x, tr.z, tr.r, whole ? WHOLE : cut);
@@ -145,6 +159,7 @@ export class Timber {
     L.p.set(x, y + c, z);
     L.v.set(0, 0, 0);
     L.w.set(0, 0, 0);
+    for (const a of [L.posts, L.blocks, L.logs, L.on1, L.tall, L.on2, L.on3, L.old]) a.length = 0;
     K.mesh.count = Math.max(K.mesh.count, slot + 1);
     K.mesh.visible = true;
     this.ends.setColorAt(L.end, this.woodOf(K));
@@ -248,39 +263,180 @@ export class Timber {
     if (!this.busy && !this.kinds.some((k) => k.mesh.visible)) return;
     const n = Math.max(1, Math.ceil(dt * 100)), h = dt / n, tp = U.uTPos.value, reach = U.uTR.value.x * 1.6 + 25;
     this.busy = 0;
+    this.moving.length = 0;
     for (const K of this.kinds) {
       if (!K.mesh.visible) continue;
       for (const L of K.logs) {
         if (!L?.on) continue;
-        const dx = L.p.x - b.x, dz = L.p.z - b.z, close = dx * dx + dz * dz < (L.H * 0.6 + 4) ** 2;
         if (L.asleep) {
-          // Woken by the truck, or by a wind that could shift it.
-          if (close && (b.vx * b.vx + b.vz * b.vz > 0.3) && this.shove(L, b, 0)) L.asleep = false;
+          // Woken by the truck, by what it leans on giving way, or by a wind that could shift it.
+          if (this.close(L, b) && (b.vx * b.vx + b.vz * b.vz > 0.3) && this.shove(L, b, 0)) L.asleep = false;
+          else if (this.adrift(L)) L.asleep = false;
           else if (U.uTR.value.w > 0.3 && hypot(L.p.x - tp.x, L.p.z - tp.z) < reach && windAt(L.p.x, L.p.y + 1, L.p.z, _w).lengthSq() > 45 * 45) L.asleep = false;
           else continue;
           L.still = 0;
         }
-        this.busy++;
-        L.age += dt;
-        for (let i = 0; i < n; i++) this.step(L, h, close ? b : null);
-        this.write(L);
+        L.turn = this.moving.push(L);
       }
     }
+    const M = this.moving;
+    this.busy = M.length;
+    for (const L of M) { L.age += dt; this.look(L, dt); }
+    // All of them a little at a time, so two that meet agree on where they are.
+    for (let i = 0; i < n; i++) for (const L of M) this.step(L, h, this.close(L, b) ? b : null);
+    for (const L of M) this.write(L);
     // Two a frame at most, so a line of trees coming down together does not stall it.
     for (let i = 0; i < 2 && this.falling.length; i++) this.shed(this.falling.shift()!);
   }
 
-  /** Changes speed and turn by a push of `j` (per kilogram) along `d` at `_r` from the balance point. */
-  private push(L: Log, d: THREE.Vector3, j: number) {
-    L.v.addScaledVector(d, j);
-    _t.crossVectors(_r, d).multiplyScalar(j);
-    const roll = _t.dot(_u);
-    L.w.addScaledVector(_t, 1 / L.It).addScaledVector(_u, roll * (1 / L.Ia - 1 / L.It));
+  private close(L: Log, b: Body) {
+    return (L.p.x - b.x) ** 2 + (L.p.z - b.z) ** 2 < (L.H * 0.6 + 4) ** 2;
   }
-  /** How easily the point `_r` gives when pushed along `d`. */
-  private give(L: Log, d: THREE.Vector3) {
-    _t.crossVectors(_r, d);
-    const roll = _t.dot(_u);
+  /** Whether something it was leaning on has gone or moved. */
+  private adrift(L: Log) {
+    for (let i = 0; i < L.on1.length; i++) if (this.tall(L.on1[i]) !== L.tall[i]) return true;
+    for (const b of L.on2) if (!b.on()) return true;
+    for (let i = 0; i < L.on3.length; i++) { const o = L.on3[i]; if (!o.on || o.age < L.old[i] || (!o.asleep && o.v.lengthSq() > 0.1)) return true; }
+    return false;
+  }
+  /** How much of a tree is standing, metres. */
+  private tall(t: Tree) {
+    return t.stub ? t.stub : t.alive ? this.forest.size(t.model).h * t.s * 0.92 : 0;
+  }
+  /** Finds what is near enough for a tree to meet this frame. */
+  private look(L: Log, dt: number) {
+    const r = Math.max(L.c - L.base, L.H - L.c) + 0.6 + L.v.length() * dt, x = L.p.x, z = L.p.z;
+    L.posts.length = L.blocks.length = L.logs.length = L.on1.length = L.tall.length = L.on2.length = L.on3.length = L.old.length = 0;
+    const post = (t: Tree) => { if ((t.x - x) ** 2 + (t.z - z) ** 2 < (r + 0.8) ** 2) L.posts.push(t); };
+    for (const s of this.stubs) if (s.tree) post(s.tree);
+    this.around.tree(x, z, r, post);
+    this.around.block(x, z, r, (b) => { if (b.c.distanceToSquared(L.p) < (r + b.r) ** 2) L.blocks.push(b); });
+    // Loose limbs lie through one another; there are too many for it to show.
+    for (const K of this.kinds) {
+      if (!K.mesh.visible || (L.limb && K.limb)) continue;
+      for (const o of K.logs) if (o?.on && o !== L && (o.asleep || o.limb || (!L.limb && o.turn > L.turn)) && o.p.distanceToSquared(L.p) < (r + o.H * 0.6 + 0.6) ** 2) L.logs.push(o);
+    }
+  }
+
+  /** The straight line up the wood that is left of a fallen tree, from `a` along `d`. */
+  private stem(L: Log, u: THREE.Vector3, a: THREE.Vector3, d: THREE.Vector3) {
+    const r = this.girth(L, L.base).r, y = L.base + Math.min(r, (L.H - L.base) * 0.2);
+    a.copy(L.p).addScaledVector(u, y - L.c);
+    d.copy(u).multiplyScalar(L.H * 0.93 - y);
+    return y;
+  }
+  /** Where the middle of the wood is and how thick, `y` metres up a fallen tree. */
+  private girth(L: Log, y: number) {
+    const K = this.kinds[L.model];
+    if (L.limb) { _g.x = _g.z = 0; _g.r = K.trunk * L.s * (1 - (0.8 * y) / L.H); return _g; }
+    wood(this.trunks[L.model], y / L.s, K.h, _g);
+    _g.x *= L.s; _g.z *= L.s; _g.r *= L.s;
+    return _g;
+  }
+
+  /** Keeps it from passing through whatever stands or lies near it. */
+  private meet(L: Log, dt: number) {
+    if (!L.posts.length && !L.blocks.length && !L.logs.length) return;
+    const y0 = this.stem(L, _u, _a0, _a1);
+    const len = _a1.length();
+    for (const t of L.posts) {
+      const up = this.tall(t);
+      if (!up) continue;
+      const T = this.trunks[t.model], h = this.forest.size(t.model).h, cap = wood(T, up / t.s, h, _g).r * t.s, top = Math.max(0.02, up - cap);
+      if (L.p.y - L.H > t.y + top) continue;
+      const c = Math.cos(t.rot), k = Math.sin(t.rot);
+      nearest(_a0, _a1, _b0.set(t.x, t.y - 0.6, t.z), _b1.set(0, top + 0.6, 0));
+      // Trunks are not quite straight, so look again from where the middle of the wood really is.
+      wood(T, Math.max(0, (near.t * (top + 0.6) - 0.6) / t.s), h, _g);
+      _b0.x += (_g.x * c + _g.z * k) * t.s; _b0.z += (_g.z * c - _g.x * k) * t.s;
+      nearest(this.bent(L, y0 + near.s * len), _a1, _b0, _b1);
+      const s = near.s, y = near.t * (top + 0.6) - 0.6;
+      wood(T, Math.max(0, y / t.s), h, _g);
+      const rb = _g.r * t.s;
+      _b0.set(t.x + (_g.x * c + _g.z * k) * t.s, t.y + y, t.z + (_g.z * c - _g.x * k) * t.s);
+      // It hangs on the splinters of a broken end more than it does on bark.
+      if (this.against(L, y0 + s * len, _a0, s, rb, null, dt, t.stub && y > top - 0.05 ? 0.8 : 0.4)) { L.on1.push(t); L.tall.push(up); }
+    }
+    for (const o of L.logs) {
+      _ub.set(0, 1, 0).applyQuaternion(o.q);
+      const yo = this.stem(o, _ub, _b0, _b1);
+      nearest(_a0, _a1, _b0, _b1);
+      const lo = _b1.length(), ga = this.girth(o, yo + near.t * lo);
+      _c.set(ga.x, 0, ga.z).applyQuaternion(o.q).add(_b0);
+      nearest(this.bent(L, y0 + near.s * len), _a1, _c, _b1);
+      const s = near.s, at = near.t, y = yo + at * lo, g = this.girth(o, y), rb = g.r;
+      _b0.addScaledVector(_b1, at).add(_f.set(g.x, 0, g.z).applyQuaternion(o.q));
+      if (this.against(L, y0 + s * len, _a0, s, rb, o, dt, 0.45)) { L.on3.push(o); L.old.push(o.age); }
+    }
+    for (const b of L.blocks) {
+      if (!b.on()) continue;
+      const deep = deepest(b, _a0, _a1);
+      // Along a flat roof or wall it lies on both ends as well as its middle.
+      for (let i = 0; i < 3; i++) {
+        const s = i ? i - 1 : deep;
+        if (i && Math.abs(s - deep) < 0.08) continue;
+        const g = this.girth(L, y0 + s * len), r = g.r;
+        _d.copy(_a0).addScaledVector(_a1, s).add(_f.set(g.x, 0, g.z).applyQuaternion(L.q));
+        const gap = clear(b, _d, _n) - r;
+        if (gap < 0.5 && this.bump(L, _r.copy(_d).addScaledVector(_n, -r).sub(L.p), gap, null, dt, 0.5) && !L.on2.includes(b)) L.on2.push(b);
+      }
+    }
+  }
+  /** The foot of the line up it, moved over to pass through the middle of the wood at height `y`. */
+  private bent(L: Log, y: number) {
+    const g = this.girth(L, y);
+    return _d.set(g.x, 0, g.z).applyQuaternion(L.q).add(_a0);
+  }
+  /** One place on it, `s` of the way along the line at height `y`, against round wood `rb` thick with its middle at `_b0`. */
+  private against(L: Log, y: number, a: THREE.Vector3, s: number, rb: number, o: Log | null, dt: number, grip: number) {
+    const g = this.girth(L, y), ra = g.r;
+    _d.copy(a).addScaledVector(_a1, s).add(_f.set(g.x, 0, g.z).applyQuaternion(L.q));
+    _n.subVectors(_d, _b0);
+    const d = _n.length(), gap = d - ra - rb;
+    if (gap > 0.5) return false;
+    if (d > 1e-3) _n.divideScalar(d); else _n.set(0, 1, 0);
+    _c.copy(_b0).addScaledVector(_n, rb);
+    if (o) _rb.subVectors(_c, o.p);
+    return this.bump(L, _r.subVectors(_c, L.p), gap, o, dt, grip);
+  }
+  /** Stops it at a touch, `_n` being the way out and `r` the place. The other one, if it is free to move, takes its share. */
+  private bump(L: Log, r: THREE.Vector3, gap: number, o: Log | null, dt: number, grip: number) {
+    _s.crossVectors(L.w, r).add(L.v);
+    if (o && !o.asleep) _s.sub(_f.crossVectors(o.w, _rb)).sub(o.v);
+    // Met before it gets there, so a fast tip cannot jump through.
+    const vn = _s.dot(_n), want = gap > 0 ? -gap / dt : Math.min(1.6, Math.max(0, -gap - 0.012) * 7);
+    if (vn < want) {
+      if (o?.asleep && vn < -1.5 && L.mass * -vn > o.mass * 0.6) { o.asleep = false; o.still = 0; }
+      const free = o && !o.asleep, ease = (d: THREE.Vector3) => this.give(L, d) / L.mass + (free ? this.give(o, d, _rb, _ub) / o.mass : 0);
+      const p = (want - vn) / ease(_n);
+      this.push(L, _n, p / L.mass);
+      if (free) this.push(o, _n, -p / o.mass, _rb, _ub);
+      _s.addScaledVector(_n, -vn);
+      const slip = _s.length();
+      if (slip > 1e-3) {
+        _f.copy(_s).divideScalar(-slip);
+        const q = Math.min(slip / ease(_f), grip * p);
+        this.push(L, _f, q / L.mass);
+        if (free) this.push(o, _f, -q / o.mass, _rb, _ub);
+      }
+      if (!L.cracked && vn < -3 && L.age > 0.3) { L.cracked = true; this.falling.push({ L, k: Math.min(2, 0.4 - vn * 0.15), n: 2 }); }
+    }
+    if (gap > 0.05) return false;
+    L.free = 0;
+    return true;
+  }
+
+  /** Changes speed and turn by a push of `j` (per kilogram) along `d` at `r` from the balance point. */
+  private push(L: Log, d: THREE.Vector3, j: number, r = _r, u = _u) {
+    L.v.addScaledVector(d, j);
+    _t.crossVectors(r, d).multiplyScalar(j);
+    const roll = _t.dot(u);
+    L.w.addScaledVector(_t, 1 / L.It).addScaledVector(u, roll * (1 / L.Ia - 1 / L.It));
+  }
+  /** How easily the point `r` gives when pushed along `d`. */
+  private give(L: Log, d: THREE.Vector3, r = _r, u = _u) {
+    _t.crossVectors(r, d);
+    const roll = _t.dot(u);
     return 1 + (_t.lengthSq() - roll * roll) / L.It + (roll * roll) / L.Ia;
   }
 
@@ -299,6 +455,9 @@ export class Timber {
       const down = L.rests && Math.abs(_u.y) < 0.6, a = (L.limb ? 0.012 : L.plate ? 0.004 : 0.0055) * sp * sp * (down ? 0.3 : 1);
       if (!down || a > 4.5) this.push(L, _w, Math.min(0.5 * sp, (down ? a - 3 : a) * dt));
     }
+    L.free++;
+    L.on1.length = L.tall.length = L.on2.length = L.on3.length = L.old.length = 0;
+    this.meet(L, dt);
     let touch = 0, lean = 0;
     for (let i = 0; i < AT.length; i++) {
       // The edge of the root plate is what it stands on once it leans.
@@ -312,7 +471,12 @@ export class Timber {
         _t.crossVectors(L.w, _r);
         const vy = L.v.y + _t.y, f = 2.4 * (g + soft - py) - 2.6 * vy;
         if (f > 0) {
-          this.push(L, _n.set(0, 1, 0), Math.min(f, 14) * dt * 0.3);
+          const j = Math.min(f, 14) * dt * 0.3;
+          this.push(L, _n.set(0, 1, 0), j);
+          // And they catch in the grass, so it does not skate along on them.
+          _s.crossVectors(L.w, _r).add(L.v).setY(0);
+          const slip = _s.length();
+          if (slip > 1e-3) { _n.copy(_s).divideScalar(-slip); this.push(L, _n, Math.min(slip / this.give(L, _n), 0.7 * j)); }
           lean++;
         }
         _u.set(0, 1, 0).applyQuaternion(L.q);
@@ -337,9 +501,18 @@ export class Timber {
         }
       }
     }
+    if (L.free === 0) {
+      // Caught between two things, or between one and the ground: once more, now that each has pushed.
+      L.on1.length = L.tall.length = L.on2.length = L.on3.length = L.old.length = 0;
+      this.meet(L, dt);
+    }
     if (b) this.shove(L, b, dt);
-    L.rests = touch > 1 || (touch > 0 && lean > 0);
-    const damp = Math.exp(-(L.rests ? 2.2 : 0.12) * dt);
+    // A broad crown can carry a trunk clear of the ground; once that has all but stopped it is down too.
+    L.rests = touch > 1 || (touch > 0 && lean > 0) || (lean > 1 && L.v.lengthSq() < 1.5);
+    // Hung up on something, it creaks to a stop.
+    const hung = L.free < 8, on = L.on1.length + L.on2.length + L.on3.length, calm = L.v.lengthSq() < 0.01 && L.w.lengthSq() < 0.01;
+    const held = L.rests || (hung && (touch > 0 || lean > 0 || on > 1)) || (calm && touch + lean + on > 0);
+    const damp = Math.exp(-(L.rests ? 2.2 : hung ? 0.9 : 0.12) * dt);
     L.w.multiplyScalar(damp);
     if (L.rests) {
       // Broken branches dig in, so once it is down it hardly rolls or slides unless something strong moves it.
@@ -355,8 +528,8 @@ export class Timber {
     if (wl > 1e-4) L.q.premultiply(_q.setFromAxisAngle(_a.copy(L.w).normalize(), Math.min(wl, 5) * dt)).normalize();
     // Lying still for a while, it stops being worked out.
     // (It can lose touch for a step as it settles, which is not the same as moving.)
-    if (L.v.lengthSq() > 0.06 || L.w.lengthSq() > 0.025) L.still = 0;
-    else L.still = Math.max(0, L.still + (L.rests ? dt : -dt * 0.5));
+    if (L.v.lengthSq() > 0.06 || L.w.lengthSq() > (L.limb ? (L.age > 3 ? 1 : 0.2) : 0.025)) L.still = 0;
+    else L.still = Math.max(0, L.still + (held ? dt : -dt * 0.5));
     if (L.still > 0.8 || L.age > 90) L.asleep = true;
   }
 
@@ -415,12 +588,19 @@ export class Timber {
     if (L.plateAt >= 0) this.show(this.plates, L.plateAt, _m2.compose(_p.set(0, 0, 0), _q.identity(), _s.setScalar(L.plate / L.s)).premultiply(_m));
   }
 
+  /** For tests: the wood itself, as places along it (x, y, z, thickness). */
+  private wire(l: Log, u: THREE.Vector3) {
+    return Array.from({ length: 41 }, (_, i) => {
+      const y = l.base + ((l.H * 0.9 - l.base) * i) / 40, g = this.girth(l, y), at = new THREE.Vector3(g.x, 0, g.z).applyQuaternion(l.q).add(l.p).addScaledVector(u, y - l.c);
+      return [at.x, at.y, at.z, g.r];
+    });
+  }
   /** For tests: where each fallen tree is and how far its trunk is above or below the surface. */
   report() {
     return this.kinds.flatMap((K) => K.logs.filter((l) => l?.on).map((l) => {
       const u = new THREE.Vector3(0, 1, 0).applyQuaternion(l.q);
       const gaps = AT.map((f) => { const y = along(l, f); return l.p.y + u.y * y - this.land.ground(l.p.x + u.x * y, l.p.z + u.z * y); });
-      return { model: l.model, limb: l.limb, plate: l.plate, base: l.base, height: l.H, x: l.p.x, z: l.p.z, lean: Math.acos(clamp(u.y, -1, 1)) * 57.3, asleep: l.asleep, age: l.age, low: Math.min(...gaps), foot: gaps[0], tip: gaps[AT.length - 1], v: l.v.length() };
+      return { model: l.model, limb: l.limb, plate: l.plate, base: l.base, height: l.H, x: l.p.x, z: l.p.z, lean: Math.acos(clamp(u.y, -1, 1)) * 57.3, asleep: l.asleep, age: l.age, low: Math.min(...gaps), foot: gaps[0], tip: gaps[AT.length - 1], v: l.v.length(), w: l.w.length(), on: l.on1.length + l.on2.length + l.on3.length, stem: this.wire(l, u) };
     }));
   }
 }

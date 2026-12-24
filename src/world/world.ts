@@ -3,6 +3,7 @@ import { pose, settle } from '../render/pose';
 import { clamp, hash2, hypot, noise2, Rng, SpatialHash } from '../core/math';
 import { U } from '../storm/shared';
 import type { Broken } from './broken';
+import { block, type Block } from './clash';
 import { Debris, windAt } from './debris';
 import { Timber } from './timber';
 import { Forest, Grass, Tree } from './flora';
@@ -137,7 +138,7 @@ export class World {
     this.grass = new Grass(this.land, this.grassDensity);
     this.verge = new Verge(this.land, Math.min(1.4, this.grassDensity));
     this.debris = new Debris(this.land, this.mat);
-    this.timber = new Timber(this.land, this.forest, this.surf);
+    this.timber = new Timber(this.land, this.forest, this.surf, { tree: (x, z, r, f) => this.treeHash.query(x, z, r, (t) => t.alive && f(t)), block: (x, z, r, f) => this.blocksNear(x, z, r, f) });
     this.timber.onCrack = (x, y, z, k, leaf) => this.onCrack(x, y, z, k, leaf);
     paletteOf(this.place.pal).forEach((c, i) => U.uPal.value[i].set(...c));
     U.uGrow.value = [...this.place.grow];
@@ -1158,6 +1159,30 @@ void main(){ vec4 a = viewMatrix * vec4(aA, 1.0), b = viewMatrix * vec4(aB, 1.0)
   }
   treesNear(x: number, z: number, r: number, f: (t: Tree) => void) {
     this.treeHash.query(x, z, r, (t) => (t.alive || (t.stub ?? 0) > 1.1) && f(t));
+  }
+
+  private blockOf = new WeakMap<object, Block>();
+  private met = new Set<Collider>();
+  /** Everything built that a falling tree could come down on: walls and roofs piece by piece, other things as one simple shape. */
+  private blocksNear(x: number, z: number, r: number, f: (b: Block) => void) {
+    this.lots(x, z, r, (s) => {
+      for (const p of s.parts) {
+        const { x: w, y: h, z: d } = p.size;
+        if (!p.live || p.prim === 'prism' || p.prim === 'cone' || p.prim === 'ball' || w + h + d - Math.max(w, h, d) - Math.min(w, h, d) < 0.6 || hypot(p.pos.x - x, p.pos.z - z) > r + (w + h + d) / 2) continue;
+        let b = this.blockOf.get(p);
+        if (!b) this.blockOf.set(p, (b = block(p.pos, p.quat, w / 2, h / 2, d / 2, () => p.live)));
+        f(b);
+      }
+    });
+    this.met.clear();
+    this.colliders.query(x, z, r, (k) => {
+      if (!k.on || this.met.has(k)) return;
+      this.met.add(k);
+      let b = this.blockOf.get(k);
+      // A round one is as good as square at this size.
+      if (!b) this.blockOf.set(k, (b = block(new THREE.Vector3(k.x, (k.y0 + k.y1) / 2, k.z), new THREE.Quaternion().setFromAxisAngle(_e.set(0, 1, 0), Math.atan2(k.s, k.c)), k.hz ? k.hx : k.hx * 0.89, (k.y1 - k.y0) / 2, k.hz || k.hx * 0.89, () => k.on)));
+      f(b);
+    });
   }
 
   /** A tree giving way or landing: where, how hard, and what sort of leaf. */
