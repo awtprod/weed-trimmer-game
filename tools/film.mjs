@@ -27,7 +27,7 @@ await p.evaluate(({ id, at, gap, drive }) => {
     else {
       const d = gap + g.tornado.core; g.tornado.chase = null; g.tornado.wander = false; g.tornado.aim = { x: g.tornado.x, z: g.tornado.z, v: 0 }; g.tornado.speed = 0; g.update(1 / 60); g.tornado.x = g.truck.p.x + f.x * d; g.tornado.z = g.truck.p.z + f.z * d; g.update(1 / 60); g.phase = 'play';
       const e = new V(-5, 0.5, -7).applyMatrix4(g.hero.root.matrixWorld); e.y = Math.max(e.y, bu.world.land.ground(e.x, e.z) + 1.4);
-      g.cam.position.copy(e); g.cam.up.set(0, 1, 0); g.cam.lookAt(g.tornado.x, e.y + d * 0.3, g.tornado.z); g.cam.fov = 66; g.trauma = 0; g.speedBlur = 0; g.cam.updateProjectionMatrix();
+      g.cam.position.copy(e); g.cam.up.set(0, 1, 0); g.cam.lookAt(g.tornado.x, e.y + d * 0.3, g.tornado.z); g.cam.fov = 66; g.trauma = 0; g.cam.updateProjectionMatrix();
     }
     bu.U.uTime.value += 1 / 30; bu.world.storm?.(1 / 30); bu.world.debris.update(1 / 30);
   };

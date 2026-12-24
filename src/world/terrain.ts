@@ -73,7 +73,12 @@ export class TerrainMesh {
       s.uniforms.uSurf = { value: surf.col };
       s.uniforms.uSurfN = { value: surf.nrm };
       s.vertexShader = s.vertexShader
-        .replace('#include <common>', `#include <common>\n${GLSL_LAND}\nuniform float uCell; varying vec3 vW; varying float vRoad;`)
+        .replace('#include <common>', `#include <common>\n${GLSL_LAND}\nuniform float uCell; uniform vec4 uVeg; varying vec3 vW; varying float vRoad;
+// Ledges too narrow for the triangles this far off are averaged into the slope, or their edges turn into saw teeth.
+float smoothed(vec2 p, float c, float h){
+  if (c < 6.0) return h; float s = 0.0, k = c * 0.6;
+  for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) s += heightAt(p + vec2(x, y) * k).x;
+  return s / 9.0; }`)
         .replace('#include <beginnormal_vertex>', `vec3 objectNormal = vec3(0.0, 1.0, 0.0);`)
         .replace('#include <begin_vertex>', `
 vec2 gp = position.xz; vec2 e = abs(gp) / ${(N / 2).toFixed(1)};
@@ -81,6 +86,7 @@ float mk = smoothstep(0.78, 0.96, max(e.x, e.y));
 gp -= fract(gp * 0.5) * 2.0 * mk;
 vec2 wp = gp * uCell + modelMatrix[3].xz;
 vec2 hr = heightAt(wp);
+if (uVeg.z > 0.01 && uCell * 2.0 > 6.0 && hr.y > 34.0) hr.x = mix(hr.x, mix(smoothed(wp, uCell, hr.x), smoothed(wp, uCell * 2.0, hr.x), mk), smoothstep(34.0, 58.0, hr.y));
 vec3 transformed = vec3(gp.x, hr.x, gp.y);
 vW = vec3(wp.x, hr.x, wp.y); vRoad = hr.y;`);
       s.fragmentShader = s.fragmentShader
@@ -128,11 +134,13 @@ float k1 = det ? texture(uNoise3, vec3(p * 0.047, 0.22)).r : 0.5;
 vec3 pc = vec3(1.0), t3; vec4 pn = vec4(0.0, 0.0, 0.6, 0.5), t4;
 if (det) { lay(p, LA, 2.7, k1, pc, pn); float m0 = fine * 0.55 + n * 0.45; if (m0 > 0.36) { lay(p + 7.3, LB, 2.3, k1, t3, t4); float mb = smoothstep(0.42, 0.6, m0 + (t4.w - pn.w) * 0.22); pc = mix(pc, t3, mb); pn = mix(pn, t4, mb); } float df = smoothstep(150.0, 220.0, dist); pc = mix(pc, vec3(1.0), df); }
 col *= mix(vec3(1.0), pc, 0.9);
+float lawn = ty == 5 ? smoothstep(0.05, 0.1, ld.g) * (1.0 - smoothstep(0.2, 0.3, ld.g)) * smoothstep(2.0, 4.0, vRoad) : 0.0;
 // Between standing plants the ground is in their shade. Further off, ground and grass are one colour.
 if (ty != 3 && ty != 4) col *= mix(vec3(0.60, 0.56, 0.48), vec3(1.0), max(smoothstep(35.0, 100.0, dist), smoothstep(4.5, 1.0, vRoad)));
+col = mix(col, uPal[22] * vec3(0.62, 0.80, 0.58) * (0.6 + 0.65 * fine) * mix(vec3(1.0), pc, 0.45), lawn * 0.85);
 vec3 dc = vec3(1.0); vec4 dn = vec4(0.0, 0.0, 0.6, 0.5); if (det && (uVeg.z > 0.01 || ld.b > 0.2 || ld.g > 0.01 || uTR.w > 0.0 && length(p - uTPos.xz) < uTR.x * 3.0 + 40.0)) lay(p, ${Tex.Dirt}.0, 3.1, k1, dc, dn);
 vec3 dirtC = mix(uPal[13], uPal[14], fine) * dc;
-float d1 = smoothstep(0.55, 0.95, ld.b + (fine - 0.5) * 0.5 + (dn.w - 0.5) * 0.2), d2 = clamp(ld.g * 1.4 * (0.5 + fine), 0.0, 1.0);
+float d1 = smoothstep(0.55, 0.95, ld.b + (fine - 0.5) * 0.5 + (dn.w - 0.5) * 0.2), d2 = clamp(ld.g * 1.4 * (0.5 + fine), 0.0, 1.0) * (1.0 - lawn);
 col = mix(col, dirtC * 0.72, d1);
 col = mix(col, dirtC * 1.05 + 0.03, d2);
 pn = mix(pn, dn, max(d1, d2));

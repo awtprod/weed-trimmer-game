@@ -84,7 +84,9 @@ export class Land {
       if (d > 40) continue;
       const w = 1 - smooth(9, 38, d);
       let y = lerp(this.h[k], ry[k], w);
-      y -= ditch[k] * smooth(4.5, 8, d) * (1 - smooth(9, 15, d));
+      // No ditches in town.
+      const gx = Math.abs((k % GRID) * CELL - HALF), gz = Math.abs(Math.floor(k / GRID) * CELL - HALF);
+      y -= ditch[k] * smooth(236, 285, Math.max(gx, gz)) * smooth(4.5, 8, d) * (1 - smooth(9, 15, d));
       this.h[k] = y;
     }
   }
@@ -223,6 +225,8 @@ export class Land {
         const rv = this.roads.riverAt(x, z, 70);
         if (rv.dist < rv.w + 34) type = Field.Pasture;
         this.landData[k] = type;
+        // A little of the gravel channel marks a mown lawn.
+        if (type === Field.Yard) this.landData[k + 1] = 30;
         this.landData[k + 2] = Math.round(sat(1 - (rv.dist - rv.w) / 26) * 255);
         this.landData[k + 3] = f.dir * 255;
       }

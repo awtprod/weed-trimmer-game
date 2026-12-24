@@ -31,7 +31,7 @@ for (const [k, s] of Object.entries(spots)) {
     else if (s.find) { const q = bu.world.structures.filter((x) => x.kind === s.find)[s.n]; at = new V(q.x, q.y + 2.5, q.z); eye = new V(q.x + s.off[0], q.y + s.off[1], q.z + s.off[2]); }
     else if (s.tree) { const q = bu.world.forest.trees[s.tree]; at = new V(q.x, q.y + 4, q.z); eye = new V(q.x + s.off[0], q.y + s.off[1], q.z + s.off[2]); }
     else { const y = bu.world.land.ground(s.eye[0], s.eye[2]); eye = new V(s.eye[0], y + s.eye[1], s.eye[2]); at = new V(s.at[0], y + s.at[1], s.at[2]); }
-    g.cam.position.copy(eye); g.cam.up.set(0, 1, 0); g.cam.lookAt(at); g.cam.fov = s.fov; g.trauma = 0; g.speedBlur = 0;
+    g.cam.position.copy(eye); g.cam.up.set(0, 1, 0); g.cam.lookAt(at); g.cam.fov = s.fov; g.trauma = 0;
     bu.light.update?.(eye.clone().lerp(at, 0.3)); 
     for (let i = 0; i < 14; i++) bu.draw(1 / 60);
   }, { s, fresh: last !== s.m });

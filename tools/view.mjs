@@ -27,7 +27,7 @@ for (const [i, v] of views.entries()) {
     if (at) { const [id, s] = at.split(','), r = L.roads.get(id), q = L.roads.at(r, +s); o.set(q.x, q.y, q.z); f = new V(q.tx, 0, q.tz).normalize(); g.truck.p.set(q.x - q.tx * 30, q.y + 1.2, q.z - q.tz * 30); }
     const d = gap + g.tornado.core, tick = () => { g.tornado.x = o.x + f.x * d; g.tornado.z = o.z + f.z * d; g.tornado.aim = { x: g.tornado.x, z: g.tornado.z, v: 0 }; g.tornado.speed = 0; if (g.phase !== "play") return; g.truck.health = 100; g.update(1 / 60); bu.U.uTime.value += 1 / 60; bu.world.debris.update(1 / 60); };
     for (let k = 0; k < 420; k++) tick(); g.tornado.flicker = 2.4; bu.U.uGlow.value.w = 0; bu.U.uFlash.value = 0;
-    const cam = () => { const e = new V(o.x - f.z * side, 0, o.z + f.x * side); e.y = L.ground(e.x, e.z) + up; const a = Math.atan2(f.x, f.z) - yaw * D; g.cam.position.copy(e); g.cam.up.set(0, 1, 0); g.cam.fov = fov; g.cam.lookAt(e.x + Math.sin(a) * Math.cos(pitch * D), e.y + Math.sin(pitch * D), e.z + Math.cos(a) * Math.cos(pitch * D)); g.trauma = 0; g.speedBlur = 0; bu.light.update(e); bu.U.uFlash.value = 0; };
+    const cam = () => { const e = new V(o.x - f.z * side, 0, o.z + f.x * side); e.y = L.ground(e.x, e.z) + up; const a = Math.atan2(f.x, f.z) - yaw * D; g.cam.position.copy(e); g.cam.up.set(0, 1, 0); g.cam.fov = fov; g.cam.lookAt(e.x + Math.sin(a) * Math.cos(pitch * D), e.y + Math.sin(pitch * D), e.z + Math.cos(a) * Math.cos(pitch * D)); g.trauma = 0; bu.light.update(e); bu.U.uFlash.value = 0; };
     g.cine = false; if (g.phase === 'play') g.phase = 'paused';
     const px = new Uint8Array(4), rd = () => bu.r.getContext().readPixels(0, 0, 1, 1, 6408, 5121, px);
     for (let k = 0; k < 16; k++) { bu.U.uTime.value += 1 / 60; cam(); bu.draw(1 / 60); } rd();

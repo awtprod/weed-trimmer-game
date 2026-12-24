@@ -13,7 +13,7 @@ for (const s of want) console.log(await p.evaluate((s) => {
   bu.menu.h.play(bu.missions[0]); g.openT = 9; document.getElementById('hud').hidden = true; g.tornado.live?.(null); g.tornado.want = g.tornado.strength = 1; g.tornado.chase = null; g.wx.boltEvery = 0;
   const f = g.truck.forward(new V()), d = 420 + g.tornado.core, hold = () => { g.tornado.x = g.truck.p.x + f.x * d; g.tornado.z = g.truck.p.z + f.z * d; g.tornado.aim = { x: g.tornado.x, z: g.tornado.z, v: 0 }; g.tornado.speed = 0; };
   g.tornado.morph(s); for (let k = 0; k < 700; k++) { hold(); g.update(1 / 60); U.uTime.value += 1 / 60; }
-  bu.scale = 1; g.phase = 'paused'; g.cine = false; g.cam.position.set(g.truck.p.x, g.truck.p.y + 3, g.truck.p.z); g.cam.up.set(0, 1, 0); g.cam.lookAt(g.tornado.x, g.truck.p.y + 130, g.tornado.z); g.cam.fov = 60; g.trauma = 0; g.speedBlur = 0;
+  bu.scale = 1; g.phase = 'paused'; g.cine = false; g.cam.position.set(g.truck.p.x, g.truck.p.y + 3, g.truck.p.z); g.cam.up.set(0, 1, 0); g.cam.lookAt(g.tornado.x, g.truck.p.y + 130, g.tornado.z); g.cam.fov = 60; g.trauma = 0;
   bu.wx && (bu.wx.scene.visible = false);
   const W = 1280, H = 720, c2 = document.createElement('canvas'); c2.width = W; c2.height = H; const x2 = c2.getContext('2d', { willReadFrequently: true });
   const step = () => { U.uTime.value += 1 / 60; U.uTRot.value.x += g.tornado.shape.spin / 60; bu.draw(1 / 60); };

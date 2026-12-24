@@ -25,7 +25,7 @@ for (const [i, j] of jobs.entries()) {
     if (look !== 'play') {
       g.hero.root.updateMatrixWorld(true);
       const eye = new V(...(look === 'side' ? [-300, 2, -100] : [-5, 0.5, -7])).applyMatrix4(g.hero.root.matrixWorld); eye.y = Math.max(eye.y, bu.world.land.ground(eye.x, eye.z) + 1.4);
-      g.cam.position.copy(eye); g.cam.up.set(0, 1, 0); g.cam.lookAt(g.tornado.x, eye.y + d * 0.26, g.tornado.z); g.cam.fov = 66; g.trauma = 0; g.speedBlur = 0;
+      g.cam.position.copy(eye); g.cam.up.set(0, 1, 0); g.cam.lookAt(g.tornado.x, eye.y + d * 0.26, g.tornado.z); g.cam.fov = 66; g.trauma = 0;
     }
     document.getElementById('menu').style.display = 'none';
     const px = new Uint8Array(4), rd = () => bu.r.getContext().readPixels(0, 0, 1, 1, 6408, 5121, px);

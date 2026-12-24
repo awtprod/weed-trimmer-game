@@ -15,6 +15,7 @@ import { buildStormNoise } from './storm/noise';
 import { buildNoise3, U } from './storm/shared';
 import { Hud } from './ui/hud';
 import { Menu } from './ui/menu';
+import { Photo } from './ui/photo';
 import { loadSurfaces, SURFACE_FILES } from './world/textures';
 import { loadTrees } from './world/flora';
 import { PLACE_IDS, PlaceId, PLACES } from './world/places';
@@ -28,6 +29,8 @@ const TIERS: Record<Quality, Tier> = {
   ultra: { tex: 1024, trees: 1.6, grass: 1.5, shadow: 4096, fx: 1.4, dist: 3600, ratio: 2, pipEvery: 1, main: { ao: 20, ssr: true, samples: 4, skySteps: 30, funnelSteps: 76, atmosScale: 0.75, bloomLevels: 6 }, pip: { samples: 4, skySteps: 12, funnelSteps: 30, atmosScale: 0.5, bloomLevels: 0 } },
 };
 
+/** Middles of the truck and the trailer, from their own origins. */
+const BOX = [new THREE.Matrix4().makeTranslation(0, 0.9, 0), new THREE.Matrix4().makeTranslation(0, 1.6, 0)];
 const $ = (id: string) => document.getElementById(id)!;
 const boot = async (msg: string, k: number) => {
   $('boot-msg').textContent = msg;
@@ -131,6 +134,7 @@ async function main() {
       game.phase = held;
       snd.suspend(false);
     },
+    photo: () => shoot(),
     quit() {
       $('hud').hidden = true;
       snd.suspend(false);
@@ -146,8 +150,37 @@ async function main() {
     },
     reload: () => location.reload(),
   });
+  // Pictures are taken with the clock stopped; leaving goes back to the pause sign.
+  const photo: Photo = new Photo($('photo'), canvas, {
+    cam: game.cam, view, subject: () => game.truck.p.clone().setY(game.truck.p.y + 0.7), ground: (x, z) => world.land.ground(x, z), clear: (a, b) => game.sight(a, b),
+    shoot(full) {
+      const was = scale;
+      if (full && scale < 1) { scale = 1; layout(); }
+      for (let i = full ? 0 : 1; i < 2; i++) draw(0);
+      if (full && was < 1) { scale = was; restore = true; }
+    },
+    leave() {
+      game.outside(false);
+      $('hud').hidden = false;
+      layout();
+      menu.pause(game.mission);
+    },
+    name: () => `back-up-${game.mission.id}-${Math.floor(performance.now() / 1000)}`,
+  });
+  const shoot = () => {
+    if (game.phase !== 'paused') {
+      held = game.phase;
+      game.phase = 'paused';
+      snd.suspend(true);
+    }
+    menu.close();
+    $('hud').hidden = true;
+    game.outside(true);
+    photo.open();
+  };
+  game.onPhoto = shoot;
   input.onAction = (a) => {
-    if (!menu.open) game.action(a);
+    if (!menu.open && !photo.on) game.action(a);
   };
   game.onPause = () => {
     held = game.phase;
@@ -163,7 +196,7 @@ async function main() {
     menu.result(res);
   };
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden && !menu.open) game.action('pause');
+    if (document.hidden && !menu.open && !photo.on) game.action('pause');
   });
 
   // Reflections come from a small sky dome per light mood.
@@ -192,6 +225,9 @@ async function main() {
   };
 
   let scale = 1;
+  /** Drop back to the working resolution after a full-size picture. */
+  let restore = false;
+  const own = [new THREE.Matrix4(), new THREE.Matrix4()], last3 = new THREE.Vector3();
   let cap = 1;
   let rPip = { x: 0, y: 0, w: 1, h: 1 };
   let rFace = { x: 0, y: 0, w: 1, h: 1 };
@@ -242,11 +278,19 @@ async function main() {
     view.render(world.scene, wx.scene, game.cam);
     const u = view.pFinal.u;
     const on = game.phase !== 'title';
-    u.uBlur.value = on ? game.speedBlur : 0;
+    // The road streaks past as it would on film with a 1/95 s shutter. Cuts and stopped clocks do not streak.
+    u.uShutter.value = on && save.blur && tier.main.ao && dt > 0 && last3.distanceToSquared(game.cam.position) < 12 ? 1 / 95 / dt : 0;
+    last3.copy(game.cam.position);
+    if (u.uShutter.value) {
+      u.uOwn.value = [own[0].copy(game.hero.root.matrixWorld).multiply(BOX[0]).invert(), own[1].copy(game.trailer.group.matrixWorld).multiply(BOX[1]).invert()];
+      u.uOwnSize.value[0].set(1.5, 1.9, 3.3);
+      u.uOwnSize.value[1].set(...(game.trailer.on ? [2.2, 3.4, 4.2] : [0, 0, 0]) as [number, number, number]);
+    }
+    u.uSharp.value = 0.85;
     u.uShake.value = game.trauma;
-    u.uLens.value = on ? Math.min(1, wx.rainAmount * 1.3) * (game.mode === 'cab' ? 0.9 : 0.4) : 0;
-    u.uCrack.value = game.mode === 'cab' ? game.crack : 0;
-    view.present(m.look, null);
+    u.uLens.value = on ? Math.min(1, wx.rainAmount * 1.3) * (game.mode === 'cab' && !photo.on ? 0.9 : 0.4) : 0;
+    u.uCrack.value = game.mode === 'cab' && !photo.on ? game.crack : 0;
+    view.present(photo.on ? photo.look(m.look) : m.look, null);
     if (!$('hud').hidden && !game.cine) {
       if (frame % tier.pipEvery === 0) {
         game.pipCam.updateMatrixWorld(true);
@@ -303,11 +347,13 @@ async function main() {
     last = now;
     const dt = Math.min(0.05, raw);
     menu.poll();
+    if (restore && !(restore = false)) layout();
+    if (photo.on) photo.update(dt);
     game.update(dt);
     U.uTime.value += game.phase === 'paused' ? 0 : dt;
     draw(game.phase === 'paused' ? 0 : dt);
     // Trade resolution for frame rate, and win it back slowly.
-    if (raw < 1.0) {
+    if (raw < 1.0 && !photo.on) {
       sum += raw;
       cnt++;
       if (cnt === 40 || (cnt >= 10 && sum > 0.45)) {
@@ -326,7 +372,7 @@ async function main() {
       }
     }
   };
-  if (import.meta.env.DEV) Object.assign(window, { bu: { missions: ALL, game, world, wx, view, r, menu, save, draw, tick, U, input, snd, voice, light, THREE, get scale() { return scale; }, set scale(v: number) { scale = cap = v; layout(); } } });
+  if (import.meta.env.DEV) Object.assign(window, { bu: { missions: ALL, game, world, wx, view, r, menu, photo, save, draw, tick, U, input, snd, voice, light, THREE, get scale() { return scale; }, set scale(v: number) { scale = cap = v; layout(); } } });
   document.title = 'Back up!';
   if (!manual) requestAnimationFrame(tick);
 }

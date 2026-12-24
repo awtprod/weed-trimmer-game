@@ -162,7 +162,7 @@ void main(){
 const FINAL = /* glsl */ `
 precision highp float; in vec2 vUv; out vec4 outColor;
 uniform sampler2D uTex; uniform sampler2D uBloom; uniform float uBloomAmt; uniform float uTime2; uniform float uExposure;
-uniform float uBlur; uniform float uLens; uniform float uShake; uniform float uSat; uniform vec3 uTint; uniform float uNight; uniform float uAspect; uniform float uCrack; uniform vec2 uCrackAt; uniform float uMirror;
+uniform float uLens; uniform float uShake; uniform float uSat; uniform vec3 uTint; uniform float uNight; uniform float uAspect; uniform float uCrack; uniform vec2 uCrackAt; uniform float uMirror;
 float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 vec2 h22(vec2 p){ return fract(sin(vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)))) * 43758.5453); }
 vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
@@ -171,10 +171,39 @@ vec3 agx(vec3 v){
   v = mat3(0.842479062253094, 0.0423282422610123, 0.0423756549057051, 0.0784335999999992, 0.878468636469772, 0.0784336, 0.0792237451477643, 0.0791661274605434, 0.879142973793104) * v;
   v = clamp((log2(max(v, 1e-6)) + 12.47393) / 16.5, 0.0, 1.0); vec3 x2 = v * v, x4 = x2 * x2;
   v = 15.5 * x4 * x2 - 40.14 * x4 * v + 31.96 * x4 - 6.868 * x2 * v + 0.4298 * x2 + 0.1191 * v - 0.00232;
-  float l = dot(v, vec3(0.2126, 0.7152, 0.0722)); v = pow(max(v, 0.0), vec3(1.30)); v = l + 1.30 * (v - l);
+  float l = dot(v, vec3(0.2126, 0.7152, 0.0722)); v = pow(max(v, 0.0), vec3(1.52)); l = dot(v, vec3(0.2126, 0.7152, 0.0722)); v = l + 1.22 * (v - l);
   return clamp(mat3(1.19687900512017, -0.0528968517574562, -0.0529716355144438, -0.0980208811401368, 1.15190312990417, -0.0980434501171241, -0.0990297440797205, -0.0989611768448433, 1.15107367264116) * v, 0.0, 1.0);
 }
-uniform float uTone;
+uniform float uTone; uniform float uSharp;
+// Movement and focus both need to know how far off each point is.
+uniform sampler2D uDepth; uniform mat4 uInvViewProj; uniform mat4 uPrevViewProj; uniform mat4 uOwn[2]; uniform vec3 uOwnSize[2]; uniform float uShutter; uniform float uAperture; uniform vec2 uFocusAt; uniform float uFar; uniform float uNear;
+float lin(float d){ return uNear * uFar / (uFar - d * (uFar - uNear)); }
+// The truck and what it tows move with the camera, so they stay sharp while the road streaks past.
+bool own(vec2 uv, out vec4 w){
+  w = uInvViewProj * vec4(uv * 2.0 - 1.0, texture(uDepth, uv).r * 2.0 - 1.0, 1.0); w /= w.w;
+  for (int i = 0; i < 2; i++){ vec3 q = abs((uOwn[i] * w).xyz) - uOwnSize[i]; if (max(q.x, max(q.y, q.z)) < 0.0) return true; }
+  return false;
+}
+vec3 streak(vec2 uv){
+  vec3 c = texture(uTex, uv).rgb; vec4 w; if (own(uv, w)) return c;
+  vec4 p = uPrevViewProj * w; if (p.w <= 0.0) return c;
+  vec2 v = (uv - (p.xy / p.w * 0.5 + 0.5)) * uShutter; float l = length(v); if (l < 0.0009) return c; v *= min(1.0, 0.045 / l);
+  float n = 1.0, j = h(gl_FragCoord.xy + fract(uTime2) * 61.0) - 0.5;
+  for (int i = 0; i < 9; i++){ vec2 u = uv + v * ((float(i) + 0.5 + j) / 9.0 - 0.5); vec4 q; if (u.x < 0.0 || u.y < 0.0 || u.x > 1.0 || u.y > 1.0 || own(u, q)) continue; c += min(texture(uTex, u).rgb, vec3(14.0)); n += 1.0; }
+  return c / n;
+}
+// Photo mode's lens: points off the plane of focus spread into discs.
+vec3 bokeh(vec2 uv){
+  float f = min(lin(texture(uDepth, uFocusAt).r), 900.0), z = lin(texture(uDepth, uv).r), big = 0.022 * uAperture;
+  #define COC(z) (min(abs(1.0 / f - 1.0 / z) * f, 1.0) * big)
+  float c0 = COC(z), n = 1.0; vec3 c = texture(uTex, uv).rgb; float j = h(gl_FragCoord.xy) * 6.283;
+  for (int i = 1; i < 90; i++){
+    float r = sqrt(float(i) / 90.0) * big, a = float(i) * 2.39996 + j; vec2 u = uv + vec2(cos(a) / uAspect, sin(a)) * r;
+    float zz = lin(texture(uDepth, u).r), k = COC(zz); if (zz > z) k = min(k, c0 * 1.6);
+    float w = smoothstep(r * 0.82, r * 1.02 + 1e-5, k); c += min(texture(uTex, u).rgb, vec3(14.0)) * w; n += w;
+  }
+  return c / n;
+}
 // Raindrops sitting and sliding on the lens.
 vec3 drops(vec2 uv, float t){
   vec2 off = vec2(0.0); float m = 0.0;
@@ -217,17 +246,13 @@ void main(){
   vec3 col;
   float ca = 0.0004 + uShake * 0.004;
   vec2 dir = c * dot(c, c);
-  if (uBlur > 0.004){
-    col = vec3(0.0); float w = 0.0;
-    float jit = h(gl_FragCoord.xy + fract(uTime2) * 61.0);
-    for (int i = 0; i < 8; i++){
-      float k = (float(i) + jit) / 8.0;
-      vec2 u = uv - c * k * uBlur * smoothstep(0.05, 0.6, length(c));
-      col += texture(uTex, u).rgb; w += 1.0;
-    }
-    col /= w;
-  } else {
-    col = vec3(texture(uTex, uv + dir * ca * 6.0).r, texture(uTex, uv).g, texture(uTex, uv - dir * ca * 6.0).b);
+  if (uAperture > 0.001) col = bokeh(uv);
+  else if (uShutter > 0.001) col = streak(uv);
+  else col = vec3(texture(uTex, uv + dir * ca * 6.0).r, texture(uTex, uv).g, texture(uTex, uv - dir * ca * 6.0).b);
+  if (uSharp > 0.0 && uAperture < 0.001){
+    // Brings back the fine texture lost to smoothing, held within what the neighbours show so nothing rings.
+    vec2 px = 1.0 / vec2(textureSize(uTex, 0)); vec3 a = texture(uTex, uv + vec2(px.x, 0.0)).rgb, b = texture(uTex, uv - vec2(px.x, 0.0)).rgb, d = texture(uTex, uv + vec2(0.0, px.y)).rgb, e = texture(uTex, uv - vec2(0.0, px.y)).rgb, m = texture(uTex, uv).rgb;
+    col = max(col + clamp(m - (a + b + d + e) * 0.25, -0.12 * m, 0.12 * m) * uSharp, 0.0);
   }
   if (uBloomAmt > 0.001) col += texture(uBloom, uv).rgb * uBloomAmt;
   col *= uExposure;
@@ -235,7 +260,7 @@ void main(){
   col = mix(col, vec3(0.75), ck * 0.65);
   float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
   col = mix(vec3(lum), col, uSat) * uTint;
-  if (uTone > 0.5){ col = agx(col * 2.1); }
+  if (uTone > 0.5){ col = agx(col * 2.6); }
   else { col = aces(col);
   col = pow(col, vec3(1.0 / 2.2));
   col = mix(col, col * col * (3.0 - 2.0 * col), 0.28); }
@@ -297,6 +322,7 @@ export class View {
   private hist: THREE.WebGLRenderTarget[] = [];
   private aoT?: THREE.WebGLRenderTarget;
   private vp = new THREE.Matrix4();
+  private before = new THREE.Matrix4();
   private pDown = new Pass(DOWN, { uTex: { value: null }, uPx: { value: new THREE.Vector2() }, uFirst: { value: 0 } });
   private pUp = new Pass(UP, { uTex: { value: null }, uAdd: { value: null }, uPx: { value: new THREE.Vector2() } });
   readonly pFinal: Pass;
@@ -316,8 +342,9 @@ export class View {
     Object.assign(this.pComp.u, { uAo: { value: null }, uAoOn: { value: 0 }, uAoPx: { value: new THREE.Vector2() }, uViewProj: { value: this.vp }, uTime: U.uTime, uNoise3: U.uNoise3, uSsr: { value: 0 } });
     this.pAo = new Pass(AO, { uDepth: { value: null }, uInvProj: { value: new THREE.Matrix4() }, uPx: { value: new THREE.Vector2() }, uScale: { value: 1 }, uFar: { value: 1 }, uNear: { value: 1 }, uN: { value: 8 } });
     this.pFinal = new Pass(FINAL, {
-      uTex: { value: null }, uBloom: { value: null }, uBloomAmt: { value: 0.5 }, uTime2: { value: 0 }, uExposure: { value: 1 }, uBlur: { value: 0 }, uLens: { value: 0 },
-      uShake: { value: 0 }, uSat: { value: 1 }, uTint: { value: new THREE.Vector3(1, 1, 1) }, uNight: { value: 0 }, uAspect: { value: 1.7 }, uMirror: { value: 0 }, uCrack: { value: 0 }, uTone: { value: 1 }, uCrackAt: { value: new THREE.Vector2(0.3, 0.6) },
+      uTex: { value: null }, uBloom: { value: null }, uBloomAmt: { value: 0.5 }, uTime2: { value: 0 }, uExposure: { value: 1 }, uLens: { value: 0 },
+      uShake: { value: 0 }, uSat: { value: 1 }, uTint: { value: new THREE.Vector3(1, 1, 1) }, uNight: { value: 0 }, uAspect: { value: 1.7 }, uMirror: { value: 0 }, uCrack: { value: 0 }, uTone: { value: 1 }, uCrackAt: { value: new THREE.Vector2(0.3, 0.6) }, uSharp: { value: 0 },
+      uDepth: { value: null }, uInvViewProj: { value: this.inv }, uPrevViewProj: { value: this.before }, uOwn: { value: [new THREE.Matrix4(), new THREE.Matrix4()] }, uOwnSize: { value: [new THREE.Vector3(), new THREE.Vector3()] }, uShutter: { value: 0 }, uAperture: { value: 0 }, uFocusAt: { value: new THREE.Vector2(0.5, 0.45) }, uFar: { value: 1 }, uNear: { value: 1 },
     });
   }
 
@@ -392,7 +419,10 @@ export class View {
     this.pHist.draw(r, this.hist[0]);
     this.hist.reverse();
     const c = this.pComp.u;
+    this.before.copy(this.vp);
     this.vp.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    Object.assign(this.pFinal.u.uFar, { value: cam.far });
+    Object.assign(this.pFinal.u.uNear, { value: cam.near });
     c.uAoOn.value = this.opts.ao ? 1 : 0;
     c.uSsr.value = this.opts.ssr ? 1 : 0;
     if (this.opts.ao && this.aoT) {
@@ -444,6 +474,7 @@ export class View {
     const r = this.r;
     const u = this.pFinal.u;
     u.uTex.value = this.comp.texture;
+    u.uDepth.value = this.scene.depthTexture;
     u.uBloom.value = this.ups[0]?.texture ?? this.comp.texture;
     u.uBloomAmt.value = this.ups.length > 1 ? look.bloom : 0;
     u.uTime2.value = U.uTime.value % 100;

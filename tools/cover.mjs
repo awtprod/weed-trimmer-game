@@ -16,7 +16,7 @@ for (const [k, [e, a, f]] of Object.entries(views)) {
   await p.evaluate(([e, a, f]) => {
     const g = bu.game; g.hero.root.updateMatrixWorld(true);
     const v = (q) => new bu.THREE.Vector3(...q).applyMatrix4(g.hero.root.matrixWorld);
-    g.cam.position.copy(v(e)); g.cam.up.set(0, 1, 0); g.cam.lookAt(v(a)); g.cam.fov = f; g.trauma = 0; g.speedBlur = 0;
+    g.cam.position.copy(v(e)); g.cam.up.set(0, 1, 0); g.cam.lookAt(v(a)); g.cam.fov = f; g.trauma = 0;
     for (let i = 0; i < 4; i++) bu.draw(1 / 60);
   }, [e, a, f]);
   await p.screenshot({ path: `tools/shots/cover-${k}.png` });

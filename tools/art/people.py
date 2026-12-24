@@ -103,7 +103,7 @@ def hue_shift(a, h):
     """Turns saturated cloth to another hue and leaves whites, greys and denim shading alone."""
     r = a[..., :3]; mx, mn = r.max(-1), r.min(-1); s = (mx - mn) / (mx + 1e-5)
     i = np.array([[abs((h + k) % 1 * 6 - 3) - 1] for k in (0, 2 / 3, 1 / 3)]).clip(0, 1).ravel()
-    new = mx[..., None] * (1 - s[..., None] * .85 * (1 - i)) * .9
+    new = mx[..., None] * (1 - s[..., None] * .62 * (1 - i)) * .72
     k = np.clip((s - .5) * 6, 0, 1)[..., None]
     a[..., :3] = r * (1 - k) + new * k
     return a
@@ -247,13 +247,13 @@ def build(name, out):
         only = V.only
         for o in obs:
             if o.data.shape_keys: o.shape_key_clear()
-        V.decimate(next(o for o in obs if o['kind'] == 'suit'), 1500)
+        V.decimate(next(o for o in obs if o['kind'] == 'suit'), 3200)
         for o in obs:
-            lim = dict(skin=1700, hair=420, shoes=240, cap=200, brow=60, eyes=120).get(o['kind'])
+            lim = dict(skin=2600, hair=1500, shoes=420, cap=300, brow=60, eyes=120).get(o['kind'])
             if lim: V.decimate(o, lim)
         arm = obs[0].modifiers and next(m.object for m in obs[0].modifiers if m.type == 'ARMATURE')
         j = V.join(sorted(obs, key=lambda o: o['kind'] != 'skin'), 'folk')
-        base, alpha = bake_atlas(j, 512)
+        base, alpha = bake_atlas(j, 1024)
         im = image('folk_c', np.dstack([base, alpha])); m = bpy.data.materials.new('folk'); m.use_nodes = True; nt = m.node_tree; p = nt.nodes['Principled BSDF']
         t = nt.nodes.new('ShaderNodeTexImage'); t.image = im; nt.links.new(t.outputs[0], p.inputs['Base Color']); nt.links.new(t.outputs[1], p.inputs['Alpha']); p.inputs['Roughness'].default_value = .85
         V.finish(j, m); sel = [j, rig]

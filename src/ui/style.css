@@ -158,3 +158,18 @@ kbd { font: inherit; font-weight: 800; background: var(--white); color: var(--in
 @media (min-width: 2300px) and (min-height: 1200px) { #hud, #menu { zoom: 1.6; } #hud #pip { width: 20vw; } #hud #turn { top: calc(32px + 20vw / 2.35); } #hud #face, #hud #chat { width: 13vw; } #hud #chat { bottom: calc(34px + 13vw * .5625); } #hud #say { zoom: .65; } }
 .foot { font-weight: 600; text-shadow: 0 1px 3px #000, 0 0 12px #000; }
 @media (max-height: 560px) { #chat { display: none; } }
+
+/* Photo mode */
+#photo { position: fixed; inset: 0; z-index: 5; pointer-events: none; }
+#photo .tray { position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); width: min(880px, 94vw); padding: 16px 20px 13px; border-radius: 14px; background: rgb(16 22 21 / .82); pointer-events: auto; display: grid; gap: 14px; }
+#photo .dials { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px 22px; }
+#photo label { display: grid; gap: 7px; font-size: 16px; font-weight: 700; }
+#photo input { width: 100%; min-height: 26px; accent-color: var(--yellow); }
+#photo select { font: inherit; padding: 6px 9px 3px; border-radius: 7px; border: 0; background: var(--white); color: var(--ink); width: 100%; }
+#photo p { font-size: 16px; opacity: .92; }
+#photo .plain { background: rgb(244 244 238 / .16); } #photo .plain:hover { background: var(--white); }
+#photo.bare .tray { display: none; }
+#photo::after { content: ''; position: absolute; inset: 0; background: #fff; opacity: 0; }
+#photo.flash::after { animation: shutter .35s ease-out; } @keyframes shutter { from { opacity: .85; } to { opacity: 0; } }
+@media (max-width: 700px), (max-height: 460px) { #photo .tray { bottom: 8px; padding: 11px 13px 9px; gap: 9px; } #photo label { font-size: 14px; } #photo p { font-size: 14px; } }
+@media (max-width: 700px) { #photo .dials { grid-template-columns: 1fr 1fr; } }

@@ -98,11 +98,16 @@ else if (ty == 2) { H = 1.75 + 0.55 * rnd.z; c0 = vec3(0.028, 0.042, 0.014); c1 
   float rw = ld.a > 0.5 ? wp.x : wp.y; float snap = (floor(rw / 0.95) + 0.5) * 0.95 - rw + (rnd.x - 0.5) * 0.2; if (ld.a > 0.5) { wp.x += snap; lp.x += snap; } else { wp.y += snap; lp.y += snap; } }
 else if (ty == 4) { H = 0.13; c0 = vec3(0.25, 0.2, 0.09); c1 = vec3(0.47, 0.40, 0.19); }
 else { H = 0.13 + 0.10 * rnd.z + 0.16 * smoothstep(4.0, 8.0, hr.y); c0 = uPal[22] * 0.52; c1 = uPal[22]; }
+// Lawns: kept short and even, greener than the verge.
+float lawn = ty == 5 ? smoothstep(0.05, 0.1, ld.g) : 0.0;
+if (lawn > 0.0) { dry *= 1.0 - 0.8 * lawn; H = mix(H, 0.085 + 0.03 * rnd.z, lawn); c1 = mix(c1, uPal[22] * vec3(0.86, 1.08, 0.8), lawn); }
 H *= uGrow[ty];
 if (ty == 0 || ty == 5) { c1 = mix(c1, uPal[19], dry * 0.75 * rnd.w); H *= 0.8 + 0.5 * dry; }
 if (rnd.w > 1.0 - uVeg.y && ty == 0) { c1 = mix(c1, rnd.x > 0.5 ? vec3(0.75, 0.6, 0.12) : vec3(0.66, 0.62, 0.68), 0.6); H *= 1.25; }
 // Which picture: turf, taller grass gone to seed, wheat or corn, two of each.
-float pic = ty == 1 ? 4.0 : ty == 2 ? 6.0 : (ty != 4 && (rnd.y * 0.55 + dry * 0.55 > 0.52 || H > 0.6)) ? 2.0 : 0.0; pic += step(0.5, fract(rnd.w * 7.3));
+float pic = ty == 1 ? 4.0 : ty == 2 ? 6.0 : (ty != 4 && lawn < 0.5 && (rnd.y * 0.55 + dry * 0.55 > 0.52 || H > 0.6)) ? 2.0 : 0.0; pic += step(0.5, fract(rnd.w * 7.3));
+// Tall stems keep back from the asphalt, or the wind lays them across it.
+if (pic > 1.5 && hr.y < 1.5 + rnd.z) pic -= 2.0, H = min(H, 0.2);
 wd = (ty == 1 ? 0.95 : ty == 2 ? 1.15 : ty == 4 ? 0.55 : 0.62 + 0.3 * rnd.x) * ${far ? '1.7' : '1.0'};
 if (ty != 1 && ty != 2) H *= pic > 1.5 ? 1.75 : 1.45; else H *= 1.08;
 float t = position.y, a = ty == 2 ? (ld.a > 0.5 ? 1.27 : -0.3) + (rnd.z - 0.5) * 0.5 : rnd.z * 6.283;
@@ -191,7 +196,7 @@ diffuseColor.rgb = mix(vCol, vTop, smoothstep(0.0, 0.65, vTip.y)) * mix(vec3(dot
   }
 }
 
-/** Tree meshes and the leaf picture, made by tools/art/trees.mjs and leaves.py. */
+/** Tree meshes and the leaf picture, made by tools/art/trees.mjs, sprays.py and atlas.py. */
 interface Lod { v: number; nv: number; i: number; ni: number; big: boolean }
 interface Model { name: string; h: number; leaf: number; r: number; trunk: number; lods: Lod[] }
 let file: ArrayBuffer | null = null;

@@ -298,7 +298,7 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`);
     }
     this.backLamp = new THREE.SpotLight('#f4f7ff', 0, 70, 1.02, 0.85, 1.15);
     this.backLamp.position.set(0, 1.4, -2.3);
-    this.backLamp.target.position.set(0, -1.2, -9);
+    this.backLamp.target.position.set(0, -0.6, -13);
     this.backLamp.visible = false;
     this.body.add(this.backLamp, this.backLamp.target);
   }
@@ -455,7 +455,7 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`);
     if (lit) {
       let broken = 0;
       for (const q of this.rears) if (q.hurt > 0.4) broken++;
-      this.backLamp.intensity = (reversing ? 6 + night * 150 : night * 14) * (1 - 0.25 * night * broken);
+      this.backLamp.intensity = (reversing ? 6 + night * 118 : night * 14) * (1 - 0.25 * night * broken);
     } else {
       this.backLamp.intensity = 0;
     }

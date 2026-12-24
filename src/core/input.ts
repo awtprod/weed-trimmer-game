@@ -1,7 +1,7 @@
 import { clamp } from './math';
 
-export type Action = 'camera' | 'use' | 'horn' | 'radio' | 'pause' | 'restart' | 'confirm';
-const MAP: Record<string, Action> = { KeyC: 'camera', KeyE: 'use', KeyH: 'horn', KeyM: 'radio', Escape: 'pause', KeyP: 'pause', KeyR: 'restart', Enter: 'confirm' };
+export type Action = 'camera' | 'use' | 'horn' | 'radio' | 'pause' | 'restart' | 'confirm' | 'photo';
+const MAP: Record<string, Action> = { KeyC: 'camera', KeyE: 'use', KeyH: 'horn', KeyM: 'radio', Escape: 'pause', KeyP: 'pause', KeyR: 'restart', Enter: 'confirm', KeyT: 'photo' };
 
 /** Keyboard, gamepad and touch folded into one set of controls. */
 export class Input {
@@ -58,7 +58,7 @@ export class Input {
       this.hand ||= gp.buttons[1].pressed;
       this.anchor ||= gp.buttons[5].pressed;
       this.glance ||= gp.buttons[4].pressed;
-      const acts: [number, Action][] = [[3, 'camera'], [2, 'use'], [10, 'horn'], [12, 'radio'], [9, 'pause'], [8, 'restart']];
+      const acts: [number, Action][] = [[3, 'camera'], [2, 'use'], [10, 'horn'], [12, 'radio'], [9, 'pause'], [8, 'restart'], [13, 'photo']];
       for (const [b, a] of acts) {
         if (gp.buttons[b]?.pressed && !this.pads[b]) this.onAction(a);
         this.pads[b] = !!gp.buttons[b]?.pressed;

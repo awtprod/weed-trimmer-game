@@ -11,7 +11,7 @@ import { windAt } from '../world/debris';
 import { Field } from '../world/land';
 import { NIGHT } from '../world/parts';
 import type { Road } from '../world/roads';
-import type { World } from '../world/world';
+import type { Spot, World } from '../world/world';
 
 const _w = new THREE.Vector3();
 const _v = new THREE.Vector3();
@@ -74,6 +74,8 @@ export interface Car {
   skid: boolean;
   /** Turned this far from the way the lane runs: a roadblock, or somebody's bad day. */
   yaw: number;
+  /** Where it stands when it is not on a road. */
+  spot: Spot | null;
   /** Thrown by the storm at a marked spot: start, end, clock and flight time. */
   fly: { x0: number; y0: number; z0: number; x: number; z: number; t: number; T: number } | null;
   /** Picked up: angle and distance round the middle of the tornado, height above the ground there, how high it will go, and how long it has been up. */
@@ -129,7 +131,7 @@ export class Traffic {
     this.group.add(group);
     return {
       group, shell, panes, wheels, casters, shadow: true, model, kind, on: false, state: 'drive', odds: luck(1500), skid: false, road: null, s: 0, lane: 1, dir: 1, speed: 0, cruise: 20, heading: 0,
-      p: new THREE.Vector3(), v: new THREE.Vector3(), q: new THREE.Quaternion(), w: new THREE.Vector3(), spin: 0, passed: false, hitT: 0, yaw: 0, fly: null, ride: null,
+      p: new THREE.Vector3(), v: new THREE.Vector3(), q: new THREE.Quaternion(), w: new THREE.Vector3(), spin: 0, passed: false, hitT: 0, yaw: 0, fly: null, ride: null, spot: null,
     };
   }
 
@@ -152,7 +154,7 @@ export class Traffic {
   }
 
   /** Puts an idle car on a road. `lane` is the signed offset from the centre line, right of the tangent. */
-  place(road: Road, s: number, dir: 1 | -1, state: 'drive' | 'parked', cruise: number, want?: CarKind[], lane?: number) {
+  place(road: Road | null, s: number, dir: 1 | -1, state: 'drive' | 'parked', cruise: number, want?: CarKind[], lane?: number, spot: Spot | null = null) {
     const idle = this.cars.filter((c) => !c.on && (!want || want.includes(c.kind)));
     if (!idle.length) return null;
     const c = this.rng.pick(idle);
@@ -166,7 +168,8 @@ export class Traffic {
     c.road = road;
     c.s = s;
     c.dir = dir;
-    c.lane = lane ?? (dir * road.half) / 2;
+    c.spot = spot;
+    c.lane = lane ?? (dir * (road?.half ?? 0)) / 2;
     c.cruise = cruise;
     c.speed = state === 'drive' ? cruise : 0;
     c.passed = false;
@@ -300,9 +303,9 @@ export class Traffic {
     if ((this.curbT -= dt) > 0) return;
     this.curbT = 0.4;
     if (Math.abs(x) > 460 || Math.abs(z) > 200) return void this.used.clear();
-    const near = this.world.land.roads.nearest(0, 0, 40);
+    const near = this.world.land.roads.nearest(60, 0, 20);
     if (!near) return;
-    if (this.cars.reduce((n, c) => n + (c.on && c.state === 'parked' ? 1 : 0), 0) > 9) return;
+    if (this.cars.reduce((n, c) => n + (c.on && c.state === 'parked' && !c.spot ? 1 : 0), 0) > 9) return;
     let best = -1, bd = 230;
     for (let i = 0; i < 44; i++) {
       const cx = -215 + (i >> 1) * 20.5, d = Math.abs(cx - x);
@@ -317,14 +320,41 @@ export class Traffic {
     if (a < 0) return;
     const s = near.road.samples[a].s;
     if (this.cars.some((c) => c.on && c.road === near.road && Math.abs(c.s - s) < 8)) return;
-    this.place(near.road, s, side as 1 | -1, 'parked', 0, ['sedan', 'suv', 'pickup'], side * (near.road.half + 0.95));
+    this.place(near.road, s, side as 1 | -1, 'parked', 0, ['sedan', 'suv', 'pickup'], side * (near.road.half - 0.3));
+  }
+
+  private yardT = 0;
+  /** Stands a few cars on driveways and in farmyards round about, always leaving enough for the road. */
+  private yards(dt: number, x: number, z: number) {
+    if ((this.yardT -= dt) > 0) return;
+    this.yardT = 0.3;
+    let here = 0;
+    for (const c of this.cars) {
+      if (!c.on || !c.spot) continue;
+      if (c.state === 'parked' && Math.hypot(c.p.x - x, c.p.z - z) > 330) this.drop(c);
+      else here++;
+    }
+    if (here > 5 || this.cars.length - this.active < 11) return;
+    let best = null, bd = 300;
+    for (const q of this.world.drives) {
+      const d = Math.hypot(q.x - x, q.z - z);
+      if (d > bd || d < (here ? 110 : 14) || this.cars.some((c) => c.on && (c.spot === q || Math.hypot(c.p.x - q.x, c.p.z - q.z) < 6))) continue;
+      best = q;
+      bd = d;
+    }
+    if (best) this.place(null, 0, 1, 'parked', 0, ['sedan', 'pickup', 'suv'], 0, best);
   }
 
   private follow(c: Car, dt: number) {
-    const a = this.world.land.roads.at(c.road!, c.s);
-    c.p.set(a.x - a.tz * c.lane, 0, a.z + a.tx * c.lane);
-    c.p.y = this.world.land.ground(c.p.x, c.p.z);
-    c.heading = Math.atan2(a.tx * c.dir, a.tz * c.dir) + c.yaw;
+    if (c.spot) {
+      c.p.set(c.spot.x, this.world.land.ground(c.spot.x, c.spot.z) + c.spot.up, c.spot.z);
+      c.heading = c.spot.h + c.yaw;
+    } else {
+      const a = this.world.land.roads.at(c.road!, c.s);
+      c.p.set(a.x - a.tz * c.lane, 0, a.z + a.tx * c.lane);
+      c.p.y = this.world.land.ground(c.p.x, c.p.z);
+      c.heading = Math.atan2(a.tx * c.dir, a.tz * c.dir) + c.yaw;
+    }
     c.v.set(Math.sin(c.heading) * c.speed, 0, Math.cos(c.heading) * c.speed);
     c.q.setFromAxisAngle(_up, c.heading);
     const ahead = this.world.land.ground(c.p.x + Math.sin(c.heading) * 1.6, c.p.z + Math.cos(c.heading) * 1.6);
@@ -337,6 +367,7 @@ export class Traffic {
     const s = Math.sin(truck.heading);
     const co = Math.cos(truck.heading);
     this.kerb(dt, truck.p.x, truck.p.z);
+    this.yards(dt, truck.p.x, truck.p.z);
     for (const c of this.cars) {
       if (!c.on) continue;
       c.hitT -= dt;
@@ -362,7 +393,7 @@ export class Traffic {
         for (const o of this.cars) if (o !== c && o.on && o.road === c.road && Math.abs(o.p.x - c.p.x) < 50) gap(o.p.x - c.p.x, o.p.z - c.p.z, o.v.x * fx + o.v.z * fz);
         c.speed = want < c.speed ? Math.max(want, c.speed - 9 * dt) : Math.min(want, c.speed + 3.5 * dt);
         c.s += c.speed * c.dir * dt;
-        if (!c.road!.closed && (c.s < 5 || c.s > c.road!.length - 5)) {
+        if (!c.spot && !c.road!.closed && (c.s < 5 || c.s > c.road!.length - 5)) {
           c.on = false;
           c.group.visible = false;
           continue;

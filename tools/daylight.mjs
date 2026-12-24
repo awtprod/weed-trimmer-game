@@ -18,7 +18,7 @@ for (const id of ids) for (const way of ['play', 'to', 'from']) {
     if (way !== 'play') {
       const q = way === 'to' ? -1 : 1, l = Math.hypot(d.x, d.z);
       const eye = new V(t.x + (d.x / l) * 9 * q, 0, t.z + (d.z / l) * 9 * q); eye.y = Math.max(bu.world.land.ground(eye.x, eye.z) + 1.5, t.y + 1.4);
-      g.cam.position.copy(eye); g.cam.up.set(0, 1, 0); g.cam.lookAt(t.x, t.y + 1.6, t.z); g.cam.fov = 62; g.trauma = 0; g.speedBlur = 0;
+      g.cam.position.copy(eye); g.cam.up.set(0, 1, 0); g.cam.lookAt(t.x, t.y + 1.6, t.z); g.cam.fov = 62; g.trauma = 0;
     }
     for (let k = 0; k < 12; k++) bu.draw(1 / 60);
     const c = document.createElement('canvas'); c.width = 64; c.height = 36; const x = c.getContext('2d'); x.drawImage(bu.r.domElement, 0, 0, 64, 36);

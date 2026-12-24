@@ -74,12 +74,12 @@ export class Game {
   pipMirror = true;
   mission: Mission = MISSIONS[0];
   time = 0;
-  speedBlur = 0;
   trauma = 0;
   crack = 0;
   radio = 0;
   onEnd: (r: Result) => void = () => {};
   onPause: () => void = () => {};
+  onPhoto: () => void = () => {};
 
   /** Off for tests that need the same run every time. */
   vary = true;
@@ -518,6 +518,10 @@ export class Game {
 
   action(a: Action) {
     if (this.phase === 'title') return;
+    if (a === 'photo') {
+      if (this.phase !== 'paused') this.onPhoto();
+      return;
+    }
     if (a === 'pause') {
       if (this.phase === 'play' || this.phase === 'caught') this.onPause();
       return;
@@ -1484,6 +1488,16 @@ export class Game {
       const kind = w.surface === 'road' ? (w.slip > 0.3 && U.uWet.value < 0.5 ? 'smoke' : 'splash') : U.uWet.value > 0.6 ? 'mud' : 'dust';
       this.wx.puff(kind, w.gx, w.gy + 0.15, w.gz, tr.v.x * 0.3, kind === 'mud' ? 4 : 0.8, tr.v.z * 0.3, kind === 'mud' ? 1.4 : 1);
     }
+    // On a wet road each tyre throws up a rooster tail, and the lot hangs behind as mist.
+    const wet = U.uWet.value;
+    if (wet > 0.3 && tr.speed > 8) {
+      const v = sat((tr.speed - 8) / 20) * wet;
+      for (const w of tr.wheels) {
+        if (!w.contact || w.surface !== 'road' || Math.random() > dt * 34 * v) continue;
+        this.wx.puff('spray', w.gx, w.gy + 0.25, w.gz, tr.v.x * 0.5, 1.2 + v * 1.4, tr.v.z * 0.5, 0.7 + v);
+        if (Math.random() < 0.5) this.wx.puff('drops', w.gx, w.gy + 0.1, w.gz, tr.v.x * 0.35, 2.6 * v + 0.6, tr.v.z * 0.35, 1);
+      }
+    }
     if (tr.boosting && this.mode !== 'cab') {
       const f = tr.forward(_v);
       for (const s of [-1, 1]) {
@@ -1616,7 +1630,7 @@ export class Game {
 
   private nook = NOOKS[0];
   /** How far along a line you can see before a building or a vehicle is in the way. */
-  private sight(a: THREE.Vector3, b: THREE.Vector3, pad = 0.3) {
+  sight(a: THREE.Vector3, b: THREE.Vector3, pad = 0.3) {
     return Math.min(this.world.sight(a, b, pad), this.traffic.sight(a, b, pad));
   }
 
@@ -1670,7 +1684,6 @@ export class Game {
     const sk = (this.trauma ** 2 * 0.7 + rumble * 0.25) * sh;
     const T = this.time;
     const n = (a: number, b: number) => Math.sin(T * a + b) * 0.6 + Math.sin(T * a * 1.9 + b * 2) * 0.4;
-    this.speedBlur = damp(this.speedBlur, sat((tr.speed - 18) / 22) * 0.04 + (tr.boosting ? 0.05 : 0), 4, dt);
     let fov = 58 + sat(tr.speed / 34) * 15 + (tr.boosting ? 8 : 0);
     cam.up.set(0, 1, 0);
 
@@ -1842,6 +1855,13 @@ export class Game {
       });
     }
   }
+  /** Puts everything back that the view from inside the cab hides, so the truck can be looked at from outside, or undoes that. */
+  outside(on: boolean) {
+    if (this.mode !== 'cab') return;
+    this.hero.driver.root.visible = on;
+    this.hero.weed.setDetail(on ? 'far' : 'full');
+  }
+
   private tornadoBearing() {
     return Math.atan2(this.tornado.x - this.cam.position.x, this.tornado.z - this.cam.position.z);
   }

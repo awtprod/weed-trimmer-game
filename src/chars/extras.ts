@@ -110,7 +110,7 @@ export class Extras {
 precision highp sampler2D; uniform sampler2D tPos; uniform sampler2D tNor; attribute vec3 aFrame; varying float vPhone;
 ivec2 at(float f){ return ivec2(gl_VertexID % ${W}, int(f) * ${rows} + gl_VertexID / ${W}); }`;
     const move = `vec3 transformed = mix(texelFetch(tPos, at(aFrame.x), 0).xyz, texelFetch(tPos, at(aFrame.y), 0).xyz, aFrame.z); vPhone = step(${n}.0, float(gl_VertexID) + 0.5);`;
-    const mat = new THREE.MeshStandardMaterial({ map: (src.material as THREE.MeshStandardMaterial).map, alphaTest: 0.5, roughness: 0.85, side: THREE.DoubleSide, envMapIntensity: 1.7 });
+    const mat = new THREE.MeshStandardMaterial({ map: (src.material as THREE.MeshStandardMaterial).map, alphaTest: 0.5, roughness: 1, side: THREE.DoubleSide, envMapIntensity: 1.7 });
     mat.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, u);
       s.vertexShader = s.vertexShader.replace('#include <common>', head).replace('#include <begin_vertex>', move)

@@ -32,7 +32,7 @@ await p.evaluate(() => {
     const t = g.truck, hp = t.health; t.reset(-60, 1300, 0); t.health = hp; tick(30); i.back = 0; g.hero.root.updateMatrixWorld(true);
     const V = (a) => new bu.THREE.Vector3(...a).applyMatrix4(g.hero.root.matrixWorld);
     document.getElementById('hud').style.visibility = 'hidden';
-    g.cam.position.copy(V(eye)); g.cam.up.set(0, 1, 0); g.cam.lookAt(V(at)); g.cam.fov = 38; g.trauma = 0; g.speedBlur = 0; for (let k = 0; k < 6; k++) bu.draw(1 / 60);
+    g.cam.position.copy(V(eye)); g.cam.up.set(0, 1, 0); g.cam.lookAt(V(at)); g.cam.fov = 38; g.trauma = 0; for (let k = 0; k < 6; k++) bu.draw(1 / 60);
     document.getElementById('hud').style.visibility = '';
   };
 });

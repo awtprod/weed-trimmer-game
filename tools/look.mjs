@@ -24,7 +24,7 @@ await p.evaluate(() => {
   window.view = (eye, at, fov, world) => {
     const v = (a) => { const q = new bu.THREE.Vector3(...a); return world ? q : q.applyMatrix4(g.hero.root.matrixWorld); };
     g.hero.root.updateMatrixWorld(true);
-    g.cam.position.copy(v(eye)); g.cam.up.set(0, 1, 0); g.cam.lookAt(v(at)); g.cam.fov = fov; g.trauma = 0; g.speedBlur = 0;
+    g.cam.position.copy(v(eye)); g.cam.up.set(0, 1, 0); g.cam.lookAt(v(at)); g.cam.fov = fov; g.trauma = 0;
     for (let i = 0; i < 3; i++) bu.draw(1 / 60);
   };
 });

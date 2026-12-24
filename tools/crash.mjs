@@ -44,7 +44,7 @@ if (process.argv[2] === 'hits') {
         if (first !== undefined && k === first + 14) { bu.scale = 1; bu.draw(1 / 60); bu.draw(1 / 60); await window.still('a'); }
         if (first !== undefined && k === first + 80) {
           const c = g.cam, q = c.position.clone(), r = c.quaternion.clone(); const a = Math.atan2(at.x - s.x, at.z - s.z) + 0.5; document.getElementById('hud').hidden = true;
-          c.position.set(s.x + Math.sin(a) * (s.r + 13), s.y + 5, s.z + Math.cos(a) * (s.r + 13)); c.up.set(0, 1, 0); c.lookAt(s.x, s.y + 2.5, s.z); g.speedBlur = 0; bu.draw(1 / 60); bu.draw(1 / 60); await window.still('b'); c.position.copy(q); c.quaternion.copy(r); document.getElementById('hud').hidden = false;
+          c.position.set(s.x + Math.sin(a) * (s.r + 13), s.y + 5, s.z + Math.cos(a) * (s.r + 13)); c.up.set(0, 1, 0); c.lookAt(s.x, s.y + 2.5, s.z); bu.draw(1 / 60); bu.draw(1 / 60); await window.still('b'); c.position.copy(q); c.quaternion.copy(r); document.getElementById('hud').hidden = false;
         }
       }
       g.ui.pop = o; bu.draw(1 / 60); bu.draw(1 / 60);

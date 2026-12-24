@@ -16,6 +16,8 @@ import { Verge } from './verge';
 import { buildRiver, buildRoads, TerrainMesh } from './terrain';
 import { bakeSurfaces, Surfaces, Tex } from './textures';
 
+/** A place a car stands: its heading, and how far above the ground if on a slab. */
+export interface Spot { x: number; z: number; h: number; up: number }
 export interface BreakEvent { kind: string; x: number; y: number; z: number; by: 'storm' | 'car' }
 interface Span { a: Structure; b: Structure; start: number; n: number; on: boolean }
 
@@ -60,6 +62,8 @@ export class World {
   /** Pieces about to drop because what held them up is gone. */
   private falling: { s: Structure; p: Part; t: number }[] = [];
   private signAt = new Map<Structure, Sign>();
+  /** Spots off the road where somebody keeps a car. */
+  drives: Spot[] = [];
   private occupied: { x: number; z: number; r: number }[] = [];
   private wires!: THREE.Mesh;
   private wireBuf!: THREE.InstancedInterleavedBuffer;
@@ -98,6 +102,7 @@ export class World {
     this.falling = [];
     this.signAt.clear();
     this.occupied = [];
+    this.drives = [];
     this.spans = [];
     this.spansOf.clear();
     this.brokenSpans = [];
@@ -200,6 +205,9 @@ export class World {
         const n = Math.round(w / 8);
         const bd = new Builder(f, 'pavement', (a + b) / 2, gy((a + b) / 2, side * 9), side * 9.05, 0, 60);
         for (let i = 0; i < n; i++) bd.box(-w / 2 + ((i + 0.5) / n) * w, 0.1, 0, w / n - 0.03, 0.22, 7, Tex.Concrete, '#aca79b', { hold: 400 });
+        // Kerb face and gutter, down at the level of the road.
+        for (let i = 0; i < n; i++) bd.box(-w / 2 + ((i + 0.5) / n) * w, 0.025, -side * 4.0, w / n - 0.02, 0.17, 0.9, Tex.Concrete, '#8f8b82', { hold: 400 });
+        for (let i = 0; i < n * 2; i++) bd.box(-w / 2 + ((i + 0.5) / n / 2) * w, 0.1, -side * 3.54, w / n / 2 - 0.015, 0.26, 0.16, Tex.Concrete, '#c1bdb2', { hold: 400 });
         this.reg(bd.st);
         for (let i = 0; i < 3; i++) this.reg(Kit.streetLight(f, a + 14 + i * 34, gy(a + 14 + i * 34, side * 7) + 0.2, side * 6.9, side > 0 ? Math.PI : 0));
         this.reg(Kit.bench(f, a + 24, gy(a + 24, side * 10) + 0.2, side * 11.2, side > 0 ? Math.PI : 0));
@@ -227,7 +235,11 @@ export class World {
           if (Math.abs(zz) < 62 || !this.free(x, zz, 12) || r.chance(0.1)) continue;
           const y = gy(x, zz);
           const rot = side > 0 ? Math.PI : 0;
-          this.reg(r.chance(0.55) ? Kit.ranch(f, r, x, y, zz, rot) : Kit.farmhouse(f, r, x, y, zz, rot), 11);
+          const low = r.chance(0.55);
+          this.reg(low ? Kit.ranch(f, r, x, y, zz, rot) : Kit.farmhouse(f, r, x, y, zz, rot), 11);
+          const side2 = low ? -4.4 : 7.4, sl = low ? 7.4 : 1.5, h = Math.round(x * 7 + zz * 3) & 7;
+          if (h > 1) this.drives.push({ x: x + side2 * Math.cos(rot) + sl * Math.sin(rot), z: zz - side2 * Math.sin(rot) + sl * Math.cos(rot), h: rot + (h & 1 ? Math.PI : 0), up: low ? 0.12 : 0 });
+          this.garden(x, zz, rot, low ? [[3.0, 5], [4.0, 5], [5.1, 5], [6.2, 5]] : [[-3.7, 7.5], [-2.5, 7.6], [2.5, 7.6], [3.7, 7.5]], Math.round(x * 31 + zz));
           this.reg(Kit.mailbox(f, r, x + 5, gy(x + 5, z + side * 6), z + side * 5.6, rot));
           if (r.chance(0.5)) this.forest.plant(x + r.range(9, 13), gy(x + 11, zz + side * 6), zz + side * r.range(2, 9), r.pick([0, 0, 1, 2]), r.range(0.6, 1.05), r.range(0, 6));
           if (r.chance(0.4)) this.forest.plant(x - 7, gy(x - 7, z + side * 9), z + side * 9.4, r.pick([0, 2]), r.range(0.5, 0.8), r.range(0, 6));
@@ -252,6 +264,19 @@ export class World {
     this.signs.highway(-305, gy(-305, 40) + 1.8, 46, Math.PI, ['Whispering Winds', 'Mobile Estates'], '#7b4a2a', '#ffeec9', 1.3);
   }
 
+  /** Shrubs along a house, a gap left for the door. */
+  private garden(x: number, z: number, rot: number, spots: [number, number][], seed: number) {
+    const r = new Rng(seed);
+    if (r.chance(0.18)) return;
+    const s0 = r.range(0.42, 0.66);
+    for (const [lx, lz] of spots) {
+      if (r.chance(0.2)) continue;
+      const ax = lx + r.range(-0.2, 0.2), az = lz + r.range(-0.15, 0.15);
+      const px = x + ax * Math.cos(rot) + az * Math.sin(rot), pz = z - ax * Math.sin(rot) + az * Math.cos(rot);
+      this.forest.plant(px, this.land.ground(px, pz) - 0.05, pz, 4, s0 * r.range(0.82, 1.15), r.range(0, 6));
+    }
+  }
+
   private farm(x: number, z: number, r: Rng, road: { x: number; z: number }) {
     const L = this.land;
     const f = this.field;
@@ -263,6 +288,12 @@ export class World {
     this.occupied.push({ x, z, r: 62 });
     let p = at(-16, 12);
     this.reg(Kit.farmhouse(f, r, p.x, y, p.z, face));
+    L.paint(p.x, p.z, 15, Field.Yard, 0.12);
+    for (const [lx, lz, h] of [[-4, 4, 1.35], [5, 0, 0.25]] as const) {
+      const q = at(lx, lz);
+      this.drives.push({ x: q.x, z: q.z, h: face + h, up: 0 });
+    }
+    this.garden(p.x, p.z, face, [[-3.8, 7.5], [-2.5, 7.7], [2.5, 7.7], [3.8, 7.5], [6.3, 2.5], [6.3, -1]], Math.round(x * 17 + z));
     p = at(16, -14);
     this.reg(Kit.barn(f, r, p.x, y, p.z, face + r.range(-0.1, 0.1)));
     const n = r.int(1, 3);
