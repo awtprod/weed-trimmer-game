@@ -5,13 +5,16 @@ import * as THREE from 'three';
 export interface Clip { at: number; n: number; secs: number; pace: number }
 export let BONES: string[] = [];
 const clips = new Map<string, Clip>();
+/** How far round the body has got at each frame of a turn on the spot, radians, left positive. */
+export let TURNS: Record<string, number[]> = {};
 let hip = new Int16Array(0);
 let rot = new Int16Array(0);
 
 export function readMoves(b: ArrayBuffer) {
   const n = new DataView(b).getUint32(0, true);
-  const h = JSON.parse(new TextDecoder().decode(new Uint8Array(b, 4, n))) as { bones: string[]; frames: number; clips: Record<string, [number, number, number, number]> };
+  const h = JSON.parse(new TextDecoder().decode(new Uint8Array(b, 4, n))) as { bones: string[]; frames: number; clips: Record<string, [number, number, number, number]>; turns: Record<string, number[]> };
   BONES = h.bones;
+  TURNS = h.turns;
   for (const [k, [at, m, secs, pace]] of Object.entries(h.clips)) clips.set(k, { at, n: m, secs, pace });
   const o = 4 + n, p = h.frames * 3 + (h.frames % 2);
   hip = new Int16Array(b, o, h.frames * 3);

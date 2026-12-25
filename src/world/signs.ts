@@ -1,12 +1,24 @@
 import * as THREE from 'three';
 import { Rng } from '../core/math';
+import { TELL_FRAGMENT, TELL_VERTEX } from '../render/steady';
 import { U } from '../storm/shared';
+import { partDepth, type Structure } from './parts';
+import { GIVE, GIVE_NOW, GLSL_GIVE, SWAY } from './sway';
 
-export interface Sign { id: number; x: number; y: number; z: number; w: number; h: number; rot: number; alive: boolean }
+/** `on` is what it is fixed to. */
+export interface Sign { id: number; x: number; y: number; z: number; w: number; h: number; rot: number; alive: boolean; on?: Structure }
 interface Cell { u: number; v: number; w: number; h: number }
 
 const FONT = '"Overpass Variable", "Overpass", sans-serif';
 const S = 2048;
+
+/** Painted things give with what they are fixed to, as its parts do. */
+function swings(s: THREE.WebGLProgramParametersWithUniforms) {
+  Object.assign(s.uniforms, SWAY, { uLod: U.uLod, uStep: U.uStep, uTime: U.uTime });
+  s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\nuniform float uTime;${TELL_VERTEX}${GLSL_GIVE}`)
+    .replace('#include <begin_vertex>', `#include <begin_vertex>\nvGo = vec2(0.0); vec3 psc = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz)), at = vec3(0.0), gone = vec3(0.0);${GIVE_NOW(true)}\nif (gone != vec3(0.0)) tell(at, gone);`);
+  s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nuniform float uLod;${TELL_FRAGMENT}`).replace('#include <dithering_fragment>', '#include <dithering_fragment>\nif (vGo != vec2(0.0)) gl_FragColor.a = told();');
+}
 
 /** Every readable sign in the world, painted into one atlas and drawn in one call. */
 export class Signs {
@@ -165,8 +177,8 @@ export class Signs {
     return this.put(c, x, y, z, w, (w * 60) / 384, rot);
   }
 
-  /** The town's name painted round its water tower: a band that follows the ball, `a` wide and `h` high (half sizes), three times about. */
-  belt(name: string, a: number, h: number) {
+  /** The town's name painted round its water tower `on`: a band that follows the ball at `at`, `a` wide and `h` high (half sizes), three times about. */
+  belt(name: string, on: Structure, at: THREE.Vector3, a: number, h: number) {
     const cv = document.createElement('canvas'), g = cv.getContext('2d')!, W = (cv.width = 2048), H = (cv.height = 128);
     g.fillStyle = '#e8ece4';
     g.fillRect(0, 0, W, H);
@@ -186,11 +198,12 @@ export class Signs {
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 8;
     mat.onBeforeCompile = (s) => {
-      s.uniforms.uLod = U.uLod;
-      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uLod;').replace('#include <map_fragment>', 'diffuseColor *= texture2D(map, vMapUv, uLod);');
+      swings(s);
+      s.fragmentShader = s.fragmentShader.replace('#include <map_fragment>', 'diffuseColor *= texture2D(map, vMapUv, uLod);');
     };
-    const m = new THREE.Mesh(new THREE.SphereGeometry(1, 64, 6, 0, Math.PI * 2, Math.PI / 2 - wide, wide * 2), mat);
-    m.scale.set(a + 0.03, h + 0.03, a + 0.03);
+    const geo = new THREE.SphereGeometry(1, 64, 6, 0, Math.PI * 2, Math.PI / 2 - wide, wide * 2), m = new THREE.InstancedMesh(geo, mat, 1);
+    geo.setAttribute('iSway', new THREE.InstancedBufferAttribute(new Float32Array([on.id + 1, 0, 1, 0]), 4));
+    m.setMatrixAt(0, new THREE.Matrix4().compose(at, new THREE.Quaternion(), new THREE.Vector3(a + 0.03, h + 0.03, a + 0.03)));
     m.receiveShadow = true;
     return m;
   }
@@ -204,12 +217,11 @@ export class Signs {
     const rect = new Float32Array(this.list.length * 4);
     const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55 });
     mat.onBeforeCompile = (s) => {
-      s.uniforms.uLod = U.uLod;
-      s.vertexShader = s.vertexShader
-        .replace('#include <common>', '#include <common>\nattribute vec4 aRect; varying float vFace;')
+      swings(s);
+      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aRect; varying float vFace;')
         .replace('#include <uv_vertex>', '#include <uv_vertex>\nvMapUv = aRect.xy + uv * aRect.zw; vFace = normal.z;');
       s.fragmentShader = s.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying float vFace; uniform float uLod;')
+        .replace('#include <common>', '#include <common>\nvarying float vFace;')
         .replace('#include <map_fragment>', 'if (vFace > 0.5) diffuseColor *= texture2D(map, vMapUv, uLod * 2.0); else diffuseColor.rgb = vec3(0.32, 0.33, 0.33);')
         .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += diffuseColor.rgb * 0.06;');
     };
@@ -220,8 +232,13 @@ export class Signs {
       this.set(s, true);
     });
     geo.setAttribute('aRect', new THREE.InstancedBufferAttribute(rect, 4));
+    // On posts they swing with them. A big one billows as well, and one on a wall rattles on its bolts.
+    const sway = new Float32Array(this.list.length * 4);
+    for (const { id, on, w } of this.list) if (on && GIVE[on.gives]) sway.set([on.id + 1, 1, 42, w > 5 && on.kind === 'billboard' ? 0.04 : 0.018], id * 4);
+    geo.setAttribute('iSway', new THREE.InstancedBufferAttribute(sway, 4));
     this.mesh.frustumCulled = false;
     this.mesh.castShadow = this.mesh.receiveShadow = true;
+    this.mesh.customDepthMaterial = partDepth();
   }
 
   set(s: Sign, alive: boolean) {

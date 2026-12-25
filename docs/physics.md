@@ -34,6 +34,26 @@ What the game uses, what was measured in the real world, and where the two diffe
 | Trees uprooted, snapped | 39 to 42, 46 to 48 | From 40, likelier the stronger it blows | [11] read |
 | Flying debris | Acceleration = 0.6 x drag coefficient x area / mass x speed squared | The same, from each piece's own size and weight, plus lift for tumbling sheets | standard drag law |
 
+## What gives before it breaks
+
+| What | Real world | In the game | Source |
+|---|---|---|---|
+| How fast a tree swings | A sycamore: 0.26 times a second. Taller and thinner ones are slower | 4.5 / height in metres, so 0.3 for 15 m, between 0.27 and 1.5 | [18] abstract, [19] second-hand |
+| How a tree gives | Its crown is pressed together and streams out behind, as far as it will go by 17 to 21 m/s in one study and 25 to 28 in another | The side facing the wind is pressed in and the rest streams out. Later than that: a third of the way at 20 m/s, two thirds at 30, nine tenths at 45, so you can see it get worse | [20] read |
+| Wooden houses | One storey 7 to 14 times a second, two storeys 4 to 8, dying down by 8 to 10% | 4.5 times, 8% | [21] second-hand |
+| Wooden power poles | From about twice a second | 1.6 times, 3% | [22] second-hand for the rate, damping chosen |
+| Lamp posts | Very tall ones 0.3 to 0.6 times a second, dying down by 0.5 to 0.8% | Short ones: 2.6 times, 1.2% | [23] second-hand |
+
+How far things go over (the top of a tree by up to a third of its height, a power pole by about half a metre), how roof sheets, awnings and signs flap, how cars rock on their springs (six degrees at most) and all that tumbles past were chosen by eye. We found no measurements of those.
+
+## People
+
+| What | Real world | In the game | Source |
+|---|---|---|---|
+| In a wind | It gets in the way from about 9 m/s, walking is hard from 15, dangerous from 20. A gust of 12 from the side can take your balance | They go for shelter once it blows 12 to 19 m/s where they stand, brace from 17, stagger in gusts from 19 and cannot get anywhere past 29 | [24], [25] second-hand; the exact limits chosen |
+| Leaning into it | | As far as the push of the wind asks of somebody of ordinary size: 7 degrees at 15 m/s, 20 at 25 | drag arithmetic |
+| What to do | Get into a sturdy building or a cellar, not a shed or a mobile home. With a car, drive to shelter if there is time. Otherwise get down, cover your head, or lie in a ditch | That. Chasers by the road stay to film for as long as their nerve holds, then drive off, or lie down in the ditch if the storm is too near for that | [26] read, the ditch second-hand |
+
 ## The truck
 
 | What | Real world | In the game | Source |
@@ -101,3 +121,12 @@ The twelve shapes follow footage of real ones, mainly "Every Type of Tornado Exp
 15. "High-speed video observations of positive lightning flashes to ground" (2010). https://doi.org/10.1029/2010jd014330
 16. National Weather Service and NOAA JetStream pages on supercell types. https://www.weather.gov/ama/supercell and https://www.noaa.gov/jetstream/tstrmtypes
 17. Lee, Finley, Karstens (2012), "The Bowdle, South Dakota, Cyclic Tornadic Supercell of 22 May 2010: Surface Analysis of Rear-Flank Downdraft Evolution and Multiple Internal Surges", Monthly Weather Review. https://training.weather.gov/wdtd/courses/woc/severe/storm-structures-hazards/storm-modes/anticipating-tor-motion/story_content/external_files/Lee_etal_2012.pdf
+18. Jackson and others (2019), "An architectural understanding of natural sway frequencies in trees", Journal of the Royal Society Interface. https://doi.org/10.1098/rsif.2019.0116 (trees in leaf die down by 8.6% and bare ones by 3.9%; ours never come to rest while it blows, so that is not in use)
+19. Moore, Maguire (2004), "Natural sway frequencies and damping ratios of trees". https://doi.org/10.1007/s00468-003-0295-6
+20. Cullen (2005), "Trees and Wind: A Practical Consideration of the Drag Equation Velocity Exponent for Urban Tree Risk Management", Arboriculture & Urban Forestry 31(3), which quotes both. https://doi.org/10.48044/jauf.2005.013
+21. "Establishing the Fundamental Period of Light-Frame Wood Buildings on the Basis of Ambient Vibration Tests". https://www.researchgate.net/publication/324667995
+22. "Monitoring wood decay in poles by the vibro-acoustic response method", University of Strathclyde. https://strathprints.strath.ac.uk/5440/6/strathprints005440.pdf
+23. "Wind-Induced Vibration Monitoring of High-Mast Illumination Poles" (2024), Sensors 24(8). https://doi.org/10.3390/s24082506
+24. "Research Based Guidelines for Decision Making in Hurricane Conditions", US Fire Administration, which quotes Penwarden. https://apps.usfa.fema.gov/pdf/efop/tr_04ef.pdf
+25. Jordan and others (2008), quoted in "Evaluating and modelling the response of an individual to a sudden change in wind speed". https://www.researchgate.net/publication/223323571
+26. National Weather Service, "Tornado: During". https://www.weather.gov/safety/tornado-during

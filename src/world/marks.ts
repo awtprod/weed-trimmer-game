@@ -13,10 +13,10 @@ export function turbine(f: PartField, x: number, y: number, z: number, rot: numb
     b.add('cyl', 0, ((i + 0.5) / n) * H, 0, w, H / n + 0.05, w, Tex.Plain, WHITE, { hold: 84 - i * 2 });
   }
   b.box(0, H + 1.6, 0.8, 3.4, 3.5, 9.5, Tex.Plain, WHITE, { hold: 68 });
-  b.add('ball', 0, H + 1.6, 6.2, 3.2, 3.2, 3.6, Tex.Plain, '#cfd3d1', { hold: 66 });
+  b.add('ball', 0, H + 1.6, 6.2, 3.2, 3.2, 3.6, Tex.Plain, '#cfd3d1', { hold: 66, flap: 'whirl' });
   for (let k = 0; k < 3; k++) {
     const a = turn + (k * Math.PI * 2) / 3, s = Math.sin(a), c = Math.cos(a);
-    for (const [at, len, w, t] of [[6.5, 11, 2.5, 0.7], [18, 13, 2.1, 0.45], [31, 14, 1.3, 0.25]]) b.box(-s * at, H + 1.6 + c * at, 6.4, w * 0.45, len, t + 0.5, Tex.Plain, WHITE, { rz: a, hold: 58 });
+    for (const [at, len, w, t] of [[6.5, 11, 2.5, 0.7], [18, 13, 2.1, 0.45], [31, 14, 1.3, 0.25]]) b.box(-s * at, H + 1.6 + c * at, 6.4, w * 0.45, len, t + 0.5, Tex.Plain, WHITE, { rz: a, hold: 58, flap: 'whirl' });
   }
   b.box(0, 1.6, 2.2, 1, 2.2, 0.1, Tex.Door, '#8b9290', { hold: 90 });
   b.collide(0, 0, 2.2, 0, 12, 1e6);
@@ -83,7 +83,7 @@ export function pivotSpan(f: PartField, x: number, y: number, z: number, rot: nu
   b.box(0, H + mid + 0.25, len / 2, 0.18, 0.18, len, Tex.Plain, '#c9cdca', pipe);
   for (const s of [-1, 1]) b.box(s * 0.55, H + mid - 0.75, len / 2, 0.06, 0.06, len * 0.82, Tex.Plain, STEEL, pipe);
   for (let i = 1; i < 7; i++) for (const s of [-1, 1]) b.box(s * 0.28, H + (y1 - y) * (i / 7) - 0.25, (len * i) / 7, 0.05, 1.15, 0.05, Tex.Plain, STEEL, { rz: s * 0.5, hold: 42 });
-  for (let i = 1; i < 9; i++) b.box(0, H + (y1 - y) * (i / 9) - 1.1, (len * i) / 9, 0.03, 2.4, 0.03, Tex.Plain, '#2f3231', { hold: 38 });
+  for (let i = 1; i < 9; i++) b.box(0, H + (y1 - y) * (i / 9) - 1.1, (len * i) / 9, 0.03, 2.4, 0.03, Tex.Plain, '#2f3231', { hold: 38, shake: 0.14 });
   const tower = (zz: number, yy: number) => {
     for (const s of [-1, 1]) {
       b.box(s * 1.15, yy + H / 2, zz, 0.12, H + 0.4, 0.12, Tex.Plain, STEEL, { rz: s * 0.5, hold: 46 });

@@ -2,8 +2,9 @@ import * as THREE from 'three';
 import { U } from '../storm/shared';
 import { GLSL_SANE, GLSL_SPOT } from './guard';
 import { ATMOS_FRAG, GLSL_HAZE } from '../storm/atmos.glsl';
+import { DUST, GLSL_DUST } from '../storm/dust';
 import { Pass } from './pass';
-import { GLSL_HEAR, Steady } from './steady';
+import { GLSL_HEAR, Steady, WIRE } from './steady';
 
 const COMP = /* glsl */ `
 precision highp float;
@@ -14,6 +15,7 @@ ${GLSL_HAZE}
 ${GLSL_SANE}
 ${GLSL_SPOT}
 ${GLSL_HEAR}
+${GLSL_DUST}
 float lin(float d){ return uNear * uFar / (uFar - d * (uFar - uNear)); }
 float occ(float z){
   float s = 0.0, w = 0.0;
@@ -51,7 +53,7 @@ vec3 mirror(vec3 P, vec3 rd){
 void main(){
   float d = texture(uDepth, vUv).r;
   // Resolved MSAA alpha is coverage, so thin wires and leaf edges blend into the sky behind them.
-  vec4 sc = texture(uScene, vUv); float by = sc.a > 2.5 ? sc.a : 1.0; if (by != 1.0) sc.a = 1.0; float cov = clamp(sc.a, 0.0, 1.0); vec3 c = sc.rgb / max(cov, 0.02);
+  vec4 sc = texture(uScene, vUv); float by = abs(sc.a) > 2.5 ? sc.a : 1.0; if (by != 1.0) sc.a = by > 0.0 ? 1.0 : clamp(max(sc.r, max(sc.g, sc.b)) * ${(1 / WIRE).toFixed(1)}, 0.02, 1.0); float cov = clamp(sc.a, 0.0, 1.0); vec3 c = sc.rgb / max(cov, 0.02);
   vec2 px = 1.0 / uAtmosSize;
   float ld = 0.0;
   vec4 at = vec4(0.0);
@@ -105,6 +107,7 @@ void main(){
       float F = 0.03 + 0.97 * pow(1.0 - clamp(-dot(rd, nn), 0.0, 1.0), 5.0);
       c = mix(c, mirror(P + vec3(0.0, 0.04, 0.0), normalize(rr)), clamp(F * wet * 1.15, 0.0, 0.92));
     }
+    if (uDusty > 0.5 && t < 165.0){ vec4 q = dusted(uCam + v, rd, t); c = mix(c, q.rgb, q.a); }
     float fog = 1.0 - exp(-pow(t * uFog * (1.0 + uRain * 1.4), 1.25));
     c = mix(c, haze(vec3(rd.x, 0.02, rd.z)), clamp(fog, 0.0, 1.0));
     c = c * seen + at.rgb;
@@ -416,7 +419,7 @@ export class View {
       ...haze(), uScene: { value: null }, uDepth: { value: null }, uAtmos: { value: null }, uAtmosSize: { value: new THREE.Vector2() },
       uInvViewProj: { value: this.invJ }, uCam: { value: this.pos }, uFar: { value: 1 }, uNear: { value: 1 }, uSpot: { value: new THREE.Vector2() },
     });
-    Object.assign(this.pComp.u, { uAo: { value: null }, uAoOn: { value: 0 }, uAoPx: { value: new THREE.Vector2() }, uViewProj: { value: this.vpJ }, uTime: U.uTime, uBow: U.uBow, uNoise3: U.uNoise3, uSsr: { value: 0 } });
+    Object.assign(this.pComp.u, DUST, { uAo: { value: null }, uAoOn: { value: 0 }, uAoPx: { value: new THREE.Vector2() }, uViewProj: { value: this.vpJ }, uTime: U.uTime, uBow: U.uBow, uNoise3: U.uNoise3, uSsr: { value: 0 } });
     this.pAo = new Pass(AO, { uDepth: { value: null }, uInvProj: { value: new THREE.Matrix4() }, uPx: { value: new THREE.Vector2() }, uScale: { value: 1 }, uFar: { value: 1 }, uNear: { value: 1 }, uN: { value: 8 }, uTurn: { value: 0 } });
     this.pFinal = new Pass(FINAL, {
       uTex: { value: null }, uBloom: { value: null }, uBloomAmt: { value: 0.5 }, uTime2: { value: 0 }, uExposure: { value: 1 }, uLens: { value: 0 },

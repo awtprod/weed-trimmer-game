@@ -6,7 +6,8 @@ import { Pass } from './pass';
  * Leaves and grass sway by themselves, so each says how many pixels it has moved since the last picture. They are solid, so the last channel, which is there for
  * what can be seen through, is free to carry it, in numbers from 4 up: above the 0 to 2 that everything else uses. Each number is the next one a 16-bit float can
  * hold, which leaves room for 119 steps each way. Anything faster than 16 pixels a picture is not followed at all, and says so with the largest number there is.
- * A wire in front of them says 3, and moves with the ground. A lamp that has just gone on or off says so with 63488, and then all that was gathered on it and right beside it is dropped.
+ * A wire in front of them says 3, and moves with the ground. One that swings says how, but below zero: it hides only a part of each pixel, and since the last channel then no longer
+ * says how much, that is read from how dark it is (`WIRE`). A lamp that has just gone on or off says so with 63488, and then all that was gathered on it and right beside it is dropped.
  */
 export const TELL_VERTEX = /* glsl */ `
 uniform vec3 uStep; varying vec2 vGo;
@@ -24,8 +25,11 @@ float told(){ if (uStep.x <= 0.0) return 1.0; vec2 g = abs(vGo); if (max(g.x, g.
  */
 export const TELL_DOTS = /* glsl */ `
 float dots(float f){ return uStep.x <= 0.0 ? 1.0 : unpackHalf2x16(uint(0x7b70 + int(min(1.0, 5.0 * f * (1.0 - f)) * 31.0 + 0.5))).x; }`;
+/** How bright a wire is. */
+export const WIRE = 0.008;
 export const GLSL_HEAR = /* glsl */ `
 bool sways(float a){ return a > 3.5; }
+bool swings(float a){ return a < -2.5; }
 bool thin(float a){ return a > 2.5 && a < 3.5; }
 bool lost(float a){ return a > 62000.0; }
 bool blinked(float a){ return a > 62000.0 && a < 65000.0; }
@@ -91,7 +95,7 @@ void main(){
     if (z >= 1.0){ vec3 c1 = texture(uTex, e).rgb; outColor = vec4(sane(ok ? mix(c1, texture(uOld, u).rgb, 0.6) : c1, 32.0), shine(c1)); outZ = vec4(1.0 / uFar, ok ? 3.0 : 1.0, 0.0, 1.0); return; }
   }
   // A wire in front of leaves takes along only what it covers, and leaves no mark on what it has passed. Otherwise there would be a strip of smeared leaves all along it.
-  float by = texelFetch(uTex, clamp(at, ivec2(0), hi), 0).a; if (thin(by)){ at = c; z = z0; by = texelFetch(uTex, clamp(c, ivec2(0), hi), 0).a; }
+  float by = texelFetch(uTex, clamp(at, ivec2(0), hi), 0).a; if (thin(by) || (swings(by) && z0 < 1.0)){ at = c; z = z0; by = texelFetch(uTex, clamp(c, ivec2(0), hi), 0).a; } if (swings(by)) by = -by;
   vec2 now = (vec2(at) + 0.5) / uIn; vec4 w = uInvJ * vec4(vec3(now, z) * 2.0 - 1.0, 1.0); w /= w.w; vec4 p = uPrev * w;
   for (int i = 0; i < uMoveN; i++){ vec4 b = uMoveBox[i] * w; vec3 a = abs(b.xyz); if (max(a.x, max(a.y, a.z)) < 1.0){ p = uMovePrev[i] * b; break; } }
   vec2 go = now + (uJ + (sways(by) ? swayed(by) : vec2(0.0))) / uIn - (p.xy / p.w * 0.5 + 0.5), u = vUv - go; float far = length(go * uOut), slips = thin(by) ? smoothstep(0.5, 2.0, far) : 0.0;

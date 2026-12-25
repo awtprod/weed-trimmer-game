@@ -1,15 +1,15 @@
 import * as THREE from 'three';
-import { clamp, damp, hypot, Rng, sat, smooth } from '../core/math';
+import { clamp, damp, hypot, Rng, sat, smooth, spring } from '../core/math';
 import { followed, Gait, room } from '../render/fine';
 import { through } from '../render/steady';
 import { U, leanAt } from '../storm/shared';
 import { luck, stance } from '../storm/survey';
-import { Act, Extras } from '../chars/extras';
-import { FOLK, part } from '../core/assets';
+import { part } from '../core/assets';
 import { facing, reshade } from '../vehicle/wreck';
 import { buildCar, CarKind, carMaterial, CarModel, farmPaint } from '../vehicle/cars';
 import type { Truck } from '../vehicle/physics';
 import { windAt } from '../world/debris';
+import { gustAt } from '../world/sway';
 import { Field } from '../world/land';
 import { NIGHT } from '../world/parts';
 import type { Road } from '../world/roads';
@@ -19,7 +19,6 @@ const _w = new THREE.Vector3();
 const _v = new THREE.Vector3();
 const _up = new THREE.Vector3(0, 1, 0);
 const _q = new THREE.Quaternion();
-const _q2 = new THREE.Quaternion();
 const _m = new THREE.Matrix4();
 /** Wind ten metres up for a given wind at a car's height: the surveys count speed the first way. */
 const TEN = 1.09;
@@ -51,6 +50,9 @@ function tumble(o: { p: THREE.Vector3; v: THREE.Vector3; q: THREE.Quaternion; w:
 
 export interface Car {
   group: THREE.Group;
+  /** All of it that rides on the springs, and how far over it is on them: to the side and end on. */
+  sprung: THREE.Group;
+  rock: { side: { x: number; v: number }; end: { x: number; v: number } };
   /** Middle of the box it fills, in its own space, and half the size of it. */
   mid: THREE.Vector3; half: THREE.Vector3;
   shell: THREE.Mesh;
@@ -85,6 +87,9 @@ export interface Car {
   farm?: boolean;
   /** Thrown by the storm at a marked spot: start, end, clock and flight time. */
   fly: { x0: number; y0: number; z0: number; x: number; z: number; t: number; T: number } | null;
+  /** People it belongs to who are still outside, or below zero if nobody has looked who came in it. `off`: they are in it and want to be gone. */
+  men: number;
+  off: boolean;
   /** Picked up: angle and distance round the middle of the tornado, height above the ground there, how high it will go, and how long it has been up. */
   ride: { a: number; r: number; h: number; top: number; t: number } | null;
 }
@@ -137,7 +142,8 @@ export class Traffic {
   private make(kind: CarKind, paint: string, plain = false): Car {
     const model = buildCar(kind, paint, NIGHT);
     if (plain) model.extra = null;
-    const group = new THREE.Group();
+    const group = new THREE.Group(), sprung = new THREE.Group();
+    group.add(sprung);
     const casters: THREE.Mesh[] = [];
     const add = (g: THREE.BufferGeometry | null, m: THREE.Material, shadow: boolean) => {
       if (!g) return null;
@@ -145,7 +151,7 @@ export class Traffic {
       q.castShadow = shadow;
       q.receiveShadow = true;
       if (shadow) casters.push(q);
-      group.add(q);
+      sprung.add(q);
       return q;
     };
     const shell = add(model.body, model.mat, true)!;
@@ -171,8 +177,8 @@ export class Traffic {
     // Nearly down to the bottom of the tyres, but clear of the road, or its markings would be carried along by the car.
     box.min.y = 0.07;
     return {
-      mid: box.getCenter(new THREE.Vector3()), half: box.getSize(new THREE.Vector3()).multiplyScalar(0.5).addScalar(0.02), group, shell, panes, paint, wheels, casters, shadow: true, model, kind, on: false, state: 'drive', odds: luck(1500), skid: false, road: null, s: 0, lane: 1, dir: 1, speed: 0, cruise: 20, heading: 0,
-      p: new THREE.Vector3(), v: new THREE.Vector3(), q: new THREE.Quaternion(), w: new THREE.Vector3(), spin: 0, passed: false, hitT: 0, yaw: 0, fly: null, ride: null, spot: null,
+      mid: box.getCenter(new THREE.Vector3()), half: box.getSize(new THREE.Vector3()).multiplyScalar(0.5).addScalar(0.02), group, sprung, rock: { side: { x: 0, v: 0 }, end: { x: 0, v: 0 } }, shell, panes, paint, wheels, casters, shadow: true, model, kind, on: false, state: 'drive', odds: luck(1500), skid: false, road: null, s: 0, lane: 1, dir: 1, speed: 0, cruise: 20, heading: 0,
+      p: new THREE.Vector3(), v: new THREE.Vector3(), q: new THREE.Quaternion(), w: new THREE.Vector3(), spin: 0, passed: false, hitT: 0, yaw: 0, fly: null, ride: null, spot: null, men: -1, off: false,
     };
   }
 
@@ -226,14 +232,31 @@ export class Traffic {
     c.passed = false;
     c.hitT = 0;
     c.yaw = 0;
+    c.men = -1;
+    c.off = false;
     c.odds = luck(c.model.mass);
     c.skid = false;
     c.fly = c.ride = null;
     c.v.set(0, 0, 0);
     c.w.set(0, 0, 0);
+    c.rock.side.x = c.rock.side.v = c.rock.end.x = c.rock.end.v = 0;
     this.follow(c, 0);
     c.group.visible = true;
     return c;
+  }
+
+  /** Whether a parked car can pull out: not in front of the truck, which cannot see where it is going, nor into another car. */
+  private free(c: Car, truck: Truck) {
+    const fx = Math.sin(c.heading), fz = Math.cos(c.heading), al = (truck.p.x - c.p.x) * fx + (truck.p.z - c.p.z) * fz, aside = Math.abs((truck.p.x - c.p.x) * fz - (truck.p.z - c.p.z) * fx);
+    if (aside < 30 && al < 9 && al > -40 - 7 * Math.max(0, truck.v.x * fx + truck.v.z * fz)) return false;
+    return !this.cars.some((o) => o !== c && o.on && o.state === 'drive' && o.road === c.road && Math.abs(o.s - c.s + (o.dir * c.dir > 0 ? c.dir * 6 : 0)) < 15);
+  }
+  /** Off the shoulder and into its lane, the nose turned the way it goes. */
+  private merge(c: Car, dt: number) {
+    const to = (c.dir * c.road!.half) / 2, d = to - c.lane, v = clamp(d * 0.9, -0.24 * c.speed, 0.24 * c.speed);
+    c.lane += v * dt;
+    c.yaw = damp(c.yaw, -c.dir * Math.atan2(v, c.speed + 0.5), 6, dt);
+    if (Math.abs(d) < 0.05 && Math.abs(c.yaw) < 0.01) { c.lane = to; c.yaw = 0; c.off = false; }
   }
 
   /** Pushed along on its wheels: it skids once the wind beats its tyres, swings end on like a weathervane, where there is less than half as much of it to push, and rolls only if the wind gets to its limit. */
@@ -271,9 +294,28 @@ export class Traffic {
     c.p.y = L.ground(c.p.x, c.p.z);
     const nose = Math.atan2(L.ground(c.p.x + sn * 1.4, c.p.z + cs * 1.4) - L.ground(c.p.x - sn * 1.4, c.p.z - cs * 1.4), 2.8);
     const side = Math.atan2(L.ground(c.p.x + cs * 0.8, c.p.z - sn * 0.8) - L.ground(c.p.x - cs * 0.8, c.p.z + sn * 0.8), 1.6);
-    // It leans on its springs, five degrees at most, rocking with the gusts.
-    const lean = Math.sin(off) * Math.min(0.087, 0.05 * (push / grip)) * (1 + 0.3 * Math.sin(c.p.x + c.hitT * 11));
-    c.q.setFromAxisAngle(_up, c.heading).multiply(_q.setFromAxisAngle(_v.set(1, 0, 0), -nose)).multiply(_q.setFromAxisAngle(_v.set(0, 0, 1), side - lean));
+    c.q.setFromAxisAngle(_up, c.heading).multiply(_q.setFromAxisAngle(_v.set(1, 0, 0), -nose)).multiply(_q.setFromAxisAngle(_v.set(0, 0, 1), side));
+  }
+
+  /** The wind leans the body over on its springs, six degrees at most, and every gust rocks it. Seen from about 20 m/s. Wheels stay where they are. */
+  private rock(c: Car, dt: number, near: boolean) {
+    const { side, end } = c.rock, calm = !near || (c.state === 'loose' && !c.skid);
+    if (!calm) {
+      windAt(c.p.x, c.p.y + 1, c.p.z, _w);
+      const v = hypot(_w.x - c.v.x, _w.z - c.v.z) * TEN * gustAt(c.p.x, c.p.z, this.t), off = Math.atan2(_w.x - c.v.x, _w.z - c.v.z) - c.heading, q = 0.055 * Math.min(1.9, (v / c.odds.slide) ** 2), long = c.model.len > 8, w = (long ? 0.8 : 1.5) * 6.2832;
+      if (q > 0.004 || Math.abs(side.x) > 1e-4 || Math.abs(end.x) > 1e-4) {
+        // Wind is never steady: a third or so of the push comes and goes.
+        const kick = 0.45 * q * Math.sqrt(0.8 * w * w * w * dt), bell = () => (Math.random() + Math.random() + Math.random() - 1.5) * 2;
+        side.v += bell() * kick * (0.35 + 0.65 * Math.abs(Math.sin(off)));
+        end.v += bell() * kick * 0.4;
+        spring(side, clamp(-Math.sin(off) * q, -0.105, 0.105), w, 0.2, dt);
+        spring(end, clamp(Math.cos(off) * q * 0.35, -0.04, 0.04), w * 1.15, 0.24, dt);
+        c.sprung.rotation.set(end.x, 0, side.x);
+        return;
+      }
+    }
+    side.x = side.v = end.x = end.v = 0;
+    c.sprung.rotation.set(0, 0, 0);
   }
 
   /**
@@ -433,7 +475,9 @@ export class Traffic {
     c.spin += (c.speed * dt) / c.model.r;
   }
 
+  private t = 0;
   update(dt: number, truck: Truck) {
+    this.t += dt;
     const s = Math.sin(truck.heading);
     const co = Math.cos(truck.heading);
     this.kerb(dt, truck.p.x, truck.p.z);
@@ -451,6 +495,10 @@ export class Traffic {
         continue;
       }
       if (c.state !== 'loose') {
+        if (c.off && c.road) {
+          if (c.state === 'drive') this.merge(c, dt);
+          else if (this.free(c, truck)) { c.state = 'drive'; c.cruise = 23 + Math.random() * 5; }
+        }
         // Brake for the truck or for a car ahead in the same lane.
         let want = c.state === 'parked' ? 0 : c.cruise;
         const fx = Math.sin(c.heading);
@@ -462,7 +510,7 @@ export class Traffic {
         };
         gap(dx, dz, truck.v.x * fx + truck.v.z * fz);
         for (const o of this.cars) if (o !== c && o.on && o.road === c.road && Math.abs(o.p.x - c.p.x) < 50) gap(o.p.x - c.p.x, o.p.z - c.p.z, o.v.x * fx + o.v.z * fz);
-        c.speed = want < c.speed ? Math.max(want, c.speed - 9 * dt) : Math.min(want, c.speed + 3.5 * dt);
+        c.speed = want < c.speed ? Math.max(want, c.speed - 9 * dt) : Math.min(want, c.speed + (c.cruise > 21 ? 5.2 : 3.5) * dt);
         c.s += c.speed * c.dir * dt;
         if (!c.spot && !c.road!.closed && (c.s < 5 || c.s > c.road!.length - 5)) {
           c.on = false;
@@ -519,6 +567,7 @@ export class Traffic {
         c.passed = true;
         this.onNearMiss(c);
       }
+      this.rock(c, dt, d < 170);
       const sh = d < 95;
       if (sh !== c.shadow) {
         c.shadow = sh;
@@ -913,189 +962,4 @@ export class Cattle {
       this.herd.anim.needsUpdate = this.herd.go[0].needsUpdate = this.herd.go[1].needsUpdate = true;
     }
   }
-}
-
-type Watch = 'film' | 'photo' | 'call' | 'look' | 'nervous' | 'talk' | 'point' | 'wave' | 'cheer';
-interface Soul { who: number; batch: number; on: boolean; p: THREE.Vector3; h: number; mode: 'film' | 'run' | 'dive'; t: number; v: THREE.Vector3; roll: number; act: Act; secs: number; rate: number; size: number; role: Watch; roleT: number; lead: number; fade: number; from: number; f: THREE.Vector4; gait: Gait }
-const ROLES: [Watch, number][] = [['film', 0.36], ['nervous', 0.14], ['photo', 0.1], ['look', 0.12], ['talk', 0.1], ['point', 0.07], ['call', 0.07], ['cheer', 0.04]];
-/** The trooper and the firefighter: they wave people on instead of filming. */
-export const TROOPER = 12;
-const CREW = new Set([TROOPER, 13]);
-const PER = 6;
-
-/** Townspeople and chasers. They film, they run, and they always dive clear in time. */
-export class Crowd {
-  readonly group = new THREE.Group();
-  private cast: Extras[] = [];
-  private folk: Soul[] = [];
-  private busy = new Int32Array(FOLK);
-  onScream: (p: THREE.Vector3) => void = () => {};
-
-  constructor(private world: World, private low: boolean, private msaa = false) {
-    for (let i = 0; i < 52; i++) this.folk.push({ who: 0, batch: i < 26 ? 0 : 1, on: false, p: new THREE.Vector3(), h: 0, mode: 'film', t: 0, v: new THREE.Vector3(), roll: 0, act: 'film', secs: 0, rate: 1, size: 1, role: 'film', roleT: 0, lead: 0, fade: 1, from: 0, f: new THREE.Vector4(), gait: new Gait() });
-  }
-  init() {
-    if (this.cast.length) return;
-    this.cast = Array.from({ length: FOLK }, (_, i) => new Extras(i, PER, this.low, this.msaa));
-    for (const h of this.cast) this.group.add(h.group);
-  }
-  clear() {
-    for (const f of this.folk) f.on = false;
-    this.busy.fill(0);
-    for (const h of this.cast) { h.begin(); h.flush(false); }
-  }
-  private role(f: Soul) {
-    let x = Math.random();
-    f.role = CREW.has(f.who) ? (x < 0.6 ? 'wave' : x < 0.8 ? 'look' : 'nervous') : 'film';
-    if (!CREW.has(f.who)) for (const [r, w] of ROLES) if ((x -= w) < 0) { f.role = r; break; }
-    f.roleT = 7 + Math.random() * 9;
-  }
-  add(x: number, z: number, mode: 'film' | 'run', who = -1) {
-    if (!this.cast.length) return;
-    const f = this.folk.find((q) => !q.on && q.batch === (mode === 'film' ? 0 : 1));
-    if (!f) return;
-    // Whoever is seen least just now, so no two alike stand together.
-    if (who < 0) {
-      let best = 1e9;
-      for (let i = 0; i < FOLK; i++) { const s = this.busy[i] + Math.random() * 0.9 + (CREW.has(i) ? (mode === 'run' ? 1e3 : 1.1) : 0); if (s < best) { best = s; who = i; } }
-    }
-    if (this.busy[who] >= PER) return;
-    this.busy[who]++;
-    f.who = who;
-    f.on = true;
-    f.mode = mode;
-    f.p.set(x, this.world.land.ground(x, z), z);
-    f.t = f.roll = 0;
-    f.v.set(0, 0, 0);
-    f.secs = Math.random() * 12;
-    f.rate = 0.92 + Math.random() * 0.16;
-    f.size = 0.95 + Math.random() * 0.1;
-    f.lead = (Math.random() - 0.5) * 0.9;
-    f.fade = 1;
-    f.h = Math.random() * 6.28;
-    this.role(f);
-    f.act = mode === 'film' ? f.role : 'walk';
-  }
-  private drop(f: Soul) { f.on = false; this.busy[f.who]--; }
-  populate(at: THREE.Vector3, dx: number, dz: number, road: Road | null, s: number, town: boolean) {
-    let n = 0;
-    for (const f of this.folk) if (f.on) { if (hypot(f.p.x - at.x, f.p.z - at.z) > 330) this.drop(f); else n++; }
-    if (!road || n > (town ? 34 : 9)) return;
-    const l = hypot(dx, dz) || 1;
-    for (let k = 0; k < (town ? 3 : 1); k++) {
-      const ahead = 120 + Math.random() * 130;
-      const probe = this.world.land.roads.nearest(at.x + (dx / l) * ahead, at.z + (dz / l) * ahead, 40, road);
-      const a = this.world.land.roads.at(road, probe ? probe.s : s + ahead);
-      const side = Math.random() < 0.5 ? 1 : -1;
-      const off = side * (road.half + 1.6 + Math.random() * 2.5);
-      this.add(a.x - a.tz * off, a.z + a.tx * off, Math.random() < 0.6 ? 'film' : 'run');
-    }
-  }
-  private play(f: Soul, act: Act) {
-    if (f.act === act) return;
-    f.from = f.f.z < 0.5 ? f.f.x : f.f.y;
-    f.fade = 0;
-    // Runs and walks start on a random foot, gestures from their beginning.
-    f.secs = act === 'run' || act === 'walk' || act === 'sprint' ? Math.random() : 0;
-    f.act = act;
-  }
-  update(dt: number, truck: Truck) {
-    if (!this.cast.length) return;
-    const tp = U.uTPos.value;
-    for (const f of this.folk) {
-      if (!f.on) continue;
-      const cast = this.cast[f.who];
-      const dx = f.p.x - truck.p.x;
-      const dz = f.p.z - truck.p.z;
-      const d = hypot(dx, dz);
-      const tx = f.p.x - tp.x;
-      const tz = f.p.z - tp.z;
-      const td = U.uTR.value.w > 0.3 ? hypot(tx, tz) : 1e9;
-      f.t -= dt;
-      const closing = -(truck.v.x * -dx + truck.v.z * -dz) / (d || 1);
-      if (f.mode !== 'dive' && d < 5.5 + Math.max(0, closing) * 0.42 && truck.speed > 3) {
-        // Leap sideways, away from the truck's line of travel.
-        const vl = truck.speed || 1;
-        const side = Math.sign(dx * truck.v.z - dz * truck.v.x) || 1;
-        f.v.set((truck.v.z / vl) * side * 8.5, 4.2, (-truck.v.x / vl) * side * 8.5);
-        f.h = Math.atan2(f.v.x, f.v.z);
-        f.mode = 'dive';
-        f.t = 3;
-        this.play(f, 'dive');
-        f.fade = 0.5;
-        this.onScream(f.p);
-      }
-      let want = f.h;
-      if (f.mode === 'dive') {
-        f.v.y -= 11 * dt;
-        f.p.addScaledVector(f.v, dt);
-        const g = this.world.land.ground(f.p.x, f.p.z);
-        if (f.p.y < g) {
-          f.p.y = g;
-          f.v.multiplyScalar(Math.exp(-6 * dt));
-        }
-        // Flat out, then up through a crouch, then away.
-        f.roll = damp(f.roll, f.t > 1.5 ? 1.45 : 0, f.t > 1.5 ? 8 : 5, dt);
-        if (f.t < 1.5) this.play(f, 'crouch');
-        if (f.t < 0) {
-          f.mode = f.batch ? 'run' : 'film';
-          f.roll = 0;
-          f.roleT = 0;
-        }
-      } else if (f.batch === 1 || td < U.uTR.value.x * 1.5 + 190) {
-        // Now and then somebody has to stop and look back at it.
-        if (f.act !== 'look' && f.batch === 1 && f.t < 0 && td > 420 && td < 2500) { if (Math.random() < 0.4) { this.play(f, 'look'); f.t = 2.6; } else f.t = 5 + Math.random() * 6; }
-        if (f.act === 'look' && f.t > 0) want = Math.atan2(-tx, -tz);
-        else {
-          if (f.act === 'look') f.t = 6 + Math.random() * 8;
-          const act: Act = td < 260 ? 'sprint' : td < 600 ? 'run' : 'walk';
-          this.play(f, act);
-          if (td < 1200) want = Math.atan2(tx, tz) + f.lead;
-          const sp = cast.pace(act) * f.rate * f.size;
-          f.p.x += Math.sin(f.h) * sp * dt;
-          f.p.z += Math.cos(f.h) * sp * dt;
-          f.p.y = this.world.land.ground(f.p.x, f.p.z);
-        }
-      } else {
-        f.roleT -= dt;
-        if (f.roleT < 0) this.role(f);
-        // The truck coming by at speed, backwards, is a show of its own.
-        const show = d < 55 && truck.speed > 8 && (f.role === 'cheer' || f.role === 'wave' || f.role === 'talk');
-        this.play(f, f.role === 'cheer' && !show ? 'film' : f.role === 'talk' && show ? 'cheer' : f.role);
-        want = show || f.role === 'wave' || td > 2500 ? Math.atan2(-dx, -dz) : Math.atan2(-tx, -tz) + (f.role === 'call' || f.role === 'talk' ? f.lead * 2 : 0);
-        // Pointing goes out to the left of the body.
-        if (f.role === 'point') want -= 0.7;
-      }
-      const turn = Math.atan2(Math.sin(want - f.h), Math.cos(want - f.h));
-      f.h += turn * (1 - Math.exp(-5 * dt));
-      // They bolt for shelter before the core arrives.
-      if (td < U.uTR.value.x * 1.5 + 34) {
-        this.drop(f);
-        continue;
-      }
-      f.gait.look(f.p, null, dt);
-      f.secs += dt * f.rate;
-      f.fade = Math.min(1, f.fade + dt * 4);
-      cast.frame(f.act, f.secs, f.f);
-      // While one act turns into the next, mix the pose it left with the one it is going to.
-      if (f.fade < 1) f.f.set(f.from, f.f.x, f.fade * f.fade * (3 - 2 * f.fade), f.f.w);
-    }
-  }
-  /** Hands everyone to the renderer, in detail for those the lens is close to. */
-  place(cam: THREE.PerspectiveCamera) {
-    if (!this.cast.length) return;
-    const zoom = Math.tan((cam.fov * Math.PI) / 360) / 0.55;
-    for (const h of this.cast) h.begin();
-    this.shade.fill(0);
-    for (const f of this.folk) {
-      if (!f.on) continue;
-      const d = f.p.distanceTo(cam.position) * zoom;
-      if (d < 60) this.shade[f.who] = 1;
-      _q.setFromAxisAngle(_up, f.h);
-      if (f.roll > 0.01) _q.multiply(_q2.setFromAxisAngle(_v.set(1, 0, 0), f.roll));
-      this.cast[f.who].put(_m.compose(f.p, _q, _v.setScalar(f.size)), f.f, d < 24, f.gait.go);
-    }
-    this.cast.forEach((h, i) => h.flush(this.shade[i] === 1));
-  }
-  private shade = new Uint8Array(FOLK);
 }

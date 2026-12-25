@@ -2,7 +2,7 @@
 // "flicker" is how much more it changes from one frame to the next than it should, "error" how far off it is, both in 1/255ths and by part of the picture; "pops" is the share of
 // pixels that jump when they should not. Soft detail that moves counts as error, not as flicker.
 // node tools/flicker.mjs [tag] [scene,scene…]   SIZE=1400x700  Q=high@0.85 (quality @ picture size)   LIMIT=frames measured
-// Scenes: title creep drive look still cab glass road rain night dust trailer, and fell bits hail pellets folk herd probe cars whip cut for what might leave a trail.
+// Scenes: title creep drive look still cab glass road rain night dust trailer, gale and lines with the storm right beside the road, and fell bits hail pellets folk herd probe cars whip cut for what might leave a trail.
 // A third number in SIZE is how many pixels the screen has to a point. "moves by itself" is how much the fine drawing changes. --at=600 measures as if the game had been running that many seconds.
 // --out=1.25 shows the picture at another size (pixels to a point), --lod=0 pins how sharp textures are read. --dry saves no pictures. --try="this=>that" changes a line of the shader that gathers the picture (render/steady.ts) before measuring.
 // --heat=40 brings out the last faint flicker in the heat map (5 is usual). --js="…" runs something in the game first. --strip=1230,790,140,80 also saves the last six pictures of one place (left, top, width, height on a 2800x1400 screen) in a row, above the fine drawings of them.
@@ -72,6 +72,13 @@ await p.evaluate(({ W, H, scale }) => {
       const tick = (dt = 1 / 60) => { g.truck.health = 100; g.drops?.splice?.(0); if (rain !== undefined) { bu.wx.rainAmount = rain; } bu.U.uFlash.value = 0; g.update(dt); bu.U.uTime.value += dt; if (rain !== undefined) bu.wx.rainAmount = rain; };
       for (let t = 0; t < secs * 60; t++) { tick(); bu.world.storm?.(1 / 60); bu.world.debris.update(1 / 60); } return tick;
     },
+    /** Standing on a road of Mulch with the edge of the core `gap` metres off, so that all there is moves in its wind. */
+    beside({ road, s, at, gap = 80 }) {
+      const tick = fl.go({ mission: 'backup', place: 'mulch', speed: 0, secs: 0.2 }), t = g.tornado, L = bu.world.land, q = road ? L.roads.at(L.roads.roads.find((r) => r.id === road), s) : { x: at[0], z: at[1], tx: 1, tz: 0 }, x = q.x - q.tz * 1.8, z = q.z + q.tx * 1.8;
+      t.live(null); t.chase = null; t.wander = false; t.want = t.strength = 1; t.split = () => {}; g.surprises.update = () => {}; g.skies.update = () => {}; t.morph('stovepipe'); for (const k of Object.keys(t.shape)) if (typeof t.shape[k] === 'number') t.shape[k] = t.target[k];
+      g.truck.reset(x, z, Math.atan2(-q.tx, -q.tz)); if (road) g.s = s; const d = gap + t.core, X = x - q.tx * d - q.tz * d * 0.3, Z = z - q.tz * d + q.tx * d * 0.3;
+      return () => { t.x = X; t.z = Z; t.aim = { x: X, z: Z, v: 0 }; t.speed = 0; g.phase = 'play'; g.caughtT = 0; tick(); };
+    },
   };
 }, { W: width * 2, H: height * 2, scale: +scale || 1 });
 const SCENES = {
@@ -91,7 +98,7 @@ const SCENES = {
   fell: () => { const t = fl.go({ mission: 'backup', place: 'pines', speed: 0, secs: 3 }), w = bu.world, g = bu.game, c = g.cam.position, d = new bu.THREE.Vector3(); g.cam.getWorldDirection(d); for (const [k, far, side] of [[0, 26, -7], [3, 34, 8], [9, 20, 6], [10, 44, -12]]) { const x = c.x + d.x * far - d.z * side, z = c.z + d.z * far + d.x * side; w.timber.fell({ x, y: w.land.ground(x, z), z, s: 1.1, rot: k, kind: 0, model: k, alive: true }, new bu.THREE.Vector3(-side * 1.6, 0, 7), side > 0 ? 1 : -1); } return [t, 34]; },
   hail: () => { const t = fl.go({ mission: 'backup', place: 'flint', secs: 5, speed: 9 }); bu.game.skies.force('golf', 99, true); return [t, 120]; },
   pellets: () => { const t = fl.go({ mission: 'backup', place: 'flint', secs: 5, speed: 9 }); bu.game.skies.force('cover', 99, true); return [t, 200]; },
-  folk: () => { const t = fl.go({ mission: 'backup', place: 'mulch', speed: 0, secs: 3 }), g = bu.game, c = g.cam.position, d = new bu.THREE.Vector3(); g.cam.getWorldDirection(d); g.crowd.clear(); for (let i = 0; i < 14; i++) { const far = 9 + (i % 5) * 4, side = (i - 6.5) * 1.5; g.crowd.add(c.x + d.x * far - d.z * side, c.z + d.z * far + d.x * side, i % 3 ? 'run' : 'film'); } const A = Math.atan2(-d.z, d.x); return [() => { g.crowd.folk.forEach((f, i) => { if (f.on && f.batch) { f.act = 'sprint'; f.t = 9; f.lead = 0; f.h = A + (i % 2) * Math.PI; } }); t(); }, 20]; },
+  folk: () => { const t = fl.go({ mission: 'backup', place: 'mulch', speed: 0, secs: 3 }), g = bu.game, c = g.cam.position, d = new bu.THREE.Vector3(); g.cam.getWorldDirection(d); g.crowd.clear(); for (let i = 0; i < 14; i++) { const far = 9 + (i % 5) * 4, side = (i - 6.5) * 1.5; g.crowd.add(c.x + d.x * far - d.z * side, c.z + d.z * far + d.x * side); } const A = Math.atan2(-d.z, d.x); return [() => { g.crowd.folk.forEach((f, i) => { if (f.on && i % 3 && f.mode !== 'down') { const h = A + (i % 2) * Math.PI; Object.assign(f, { mode: 'down', at: 0, h, tight: [0, 0], from: { x: f.p.x, z: f.p.z, up: 0 }, path: [{ x: f.p.x + Math.sin(h) * 300, z: f.p.z + Math.cos(h) * 300, up: 0 }] }); } }); t(); }, 20]; },
   herd: () => { const t = fl.go({ mission: 'backup', place: 'flint', speed: 0, secs: 3 }), g = bu.game, c = g.cam.position, d = new bu.THREE.Vector3(); g.cam.getWorldDirection(d); g.cattle.clear(); for (let i = 0; i < 9; i++) { const far = 10 + (i % 3) * 7, side = (i - 4) * 2.4, w = g.cattle.spawn(c.x + d.x * far - d.z * side, c.z + d.z * far + d.x * side); if (i % 2) { w.state = 'air'; w.p.y += 3; w.v.set(-d.z * 6, 9, d.x * 6); w.w.set(1.5, 2, -1); } else { w.state = 'run'; w.t = 9; w.speed = 7; w.heading = Math.atan2(-d.z, d.x); w.q.setFromAxisAngle(new bu.THREE.Vector3(0, 1, 0), w.heading); } } return [t, 14]; },
   // Broken bits hanging in the air close by, turning over slowly and drifting.
   bits: () => { const t = fl.go({ mission: 'backup', place: 'flint', speed: 0, secs: 3 }), T = bu.THREE, W = bu.world.debris, c = bu.game.cam, V = T.Vector3; W.clear(); const f = c.getWorldDirection(new V()), r = new V(-f.z, 0, f.x).normalize(), up = r.clone().cross(f), mine = [];
@@ -101,6 +108,9 @@ const SCENES = {
     return [() => { t(); mine.forEach(([q, w], i) => { q.v.set(i % 2 ? 0.7 : -0.7, 9.8 / 60, 0); q.w.copy(w); q.rest = 0; }); }, 24]; },
   probe: () => { const t = fl.go({ mission: 'probes', place: 'pines', secs: 5, speed: 9 }); bu.game.dropProbe(); return [t, 16]; },
   cars: () => { const t = fl.go({ mission: 'backup', place: 'mulch', speed: 0, secs: 3 }), g = bu.game, c = g.cam.position, d = new bu.THREE.Vector3(); g.cam.getWorldDirection(d); const cs = g.traffic.cars.filter((q) => q.on).slice(0, 5); cs.forEach((q) => { q.state = 'parked'; }); let a = 0; return [() => { t(); a += 1 / 60; cs.forEach((q, i) => { const far = 12 + i * 16, side = -14 - i * 5 + a * (16 + i * 3); q.p.set(c.x + d.x * far - d.z * side, 0, c.z + d.z * far + d.x * side); q.p.y = bu.world.land.ground(q.p.x, q.p.z); q.group.position.copy(q.p); q.group.rotation.set(0, Math.atan2(-d.z, d.x), 0); q.group.visible = true; }); }, 10]; },
+  // The storm right beside the road: the shopping street, and the power line out of town.
+  gale: () => [fl.beside({ at: [-30, 0] }), 100],
+  lines: () => [fl.beside({ road: 'hwy9', s: 900 }), 100],
   whip: () => { const t = fl.go({ mission: 'shot', place: 'pines', speed: 0, secs: 3 }), c = bu.game.cam, q = new bu.THREE.Quaternion(), Y = new bu.THREE.Vector3(0, 1, 0); let a = 0; return [() => { t(); a += 0.05; const o = bu.game.truck.p.clone().setY(c.position.y); c.position.sub(o).applyAxisAngle(Y, a).add(o); c.quaternion.premultiply(q.setFromAxisAngle(Y, a)); }, 24]; },
   cut: () => { const t = fl.go({ mission: 'backup', place: 'pines', secs: 6 }), c = bu.game.cam; let n = 0; return [() => { t(); if ((n++ >> 2) & 1) { const o = bu.game.truck.p; c.position.set(o.x + 9, o.y + 3, o.z + 9); c.lookAt(o.x, o.y + 1, o.z); } }, 24]; },
 };

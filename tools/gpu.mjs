@@ -1,5 +1,5 @@
 // GPU time of every pass in a frame, from the card's own clock, plus which shaders turn up late and what makes garbage.
-// node tools/gpu.mjs [mission] [quality]   SIZE=1400x700x2 (page, and pixels to a point)   Q=0.85 (picture size)
+// node tools/gpu.mjs [mission] [quality]   SIZE=1400x700x2 (page, and pixels to a point)   Q=0.85 (picture size)   Q=0.4,2 (as small as it gets, with everything left out that can be)
 import { chromium } from 'playwright-core';
 const [mission = 'town', quality = 'high'] = process.argv.slice(2);
 const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox', '--ignore-gpu-blocklist', '--use-angle=vulkan', '--enable-features=Vulkan', '--enable-webgl-developer-extensions', '--enable-privileged-webgl-extension'] });
@@ -16,7 +16,7 @@ await p.evaluate(async (mission) => {
   bu.menu.h.play(m); await new Promise((r) => setTimeout(r, 1500)); bu.input.back = 1; bu.input.poll = () => {};
 }, mission);
 await cdp.send('HeapProfiler.enable'); await cdp.send('HeapProfiler.startSampling', { samplingInterval: 4096, includeObjectsCollectedByMajorGC: true, includeObjectsCollectedByMinorGC: true });
-if (process.env.Q) await p.evaluate((s) => (bu.scale = s), +process.env.Q);
+if (process.env.Q) await p.evaluate(([s, trim]) => { bu.scale = s; if (trim) { bu.pace.trim = trim; bu.world.lush = [1, 0.65, 0.4][trim]; } }, process.env.Q.split(',').map(Number));
 const res = await p.evaluate(async () => {
   const g = bu.game, r = bu.r, gl = r.getContext(), ext = gl.getExtension('EXT_disjoint_timer_query_webgl2');
   if (!ext) return { err: 'no timer' };

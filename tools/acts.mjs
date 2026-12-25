@@ -1,5 +1,5 @@
 // Contact sheets of the bystanders: every act at six moments, then the two in the truck from outside and inside. Dev server must be up.
-// Usage: node tools/acts.mjs [acts|crew]
+// Usage: node tools/acts.mjs [acts|crew] [act…]
 import { chromium } from 'playwright-core';
 const what = process.argv[2] ?? 'acts';
 const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox', '--ignore-gpu-blocklist', '--use-angle=vulkan', '--enable-features=Vulkan'] });
@@ -15,15 +15,15 @@ await p.evaluate(() => {
   g.traffic.clear(); g.cattle.clear();
 });
 if (what === 'acts') {
-  const acts = ['walk', 'run', 'sprint', 'nervous', 'look', 'wave', 'cheer', 'talk', 'call', 'photo', 'film', 'point', 'crouch', 'dive'];
+  const acts = process.argv[3] ? process.argv.slice(3) : ['walk', 'run', 'sprint', 'nervous', 'look', 'wave', 'cheer', 'talk', 'call', 'photo', 'film', 'point', 'crouch', 'dive', 'stroll', 'stagger', 'listen', 'wait', 'text', 'sit', 'turnL', 'turnR', 'brace', 'cover'];
   console.log(await p.evaluate(() => Object.entries(bu.game.crowd.cast[0].moves.span).map(([k, s]) => `${k} ${s.n}f ${s.secs}s pace ${s.pace.toFixed(2)}`).join('\n')));
   for (const [n, act] of acts.entries()) {
     await p.evaluate(([act, n]) => {
       const g = bu.game, t = g.truck.p, h = g.truck.heading, L = bu.world.land; g.crowd.clear();
       const P = (a, s) => [t.x + Math.sin(h) * a + Math.cos(h) * s, t.z + Math.cos(h) * a - Math.sin(h) * s];
       for (let i = 0; i < 7; i++) {
-        const [x, z] = P(11 + i * 1.35, 9); g.crowd.add(x, z, 'film', (n * 3 + (i % 2 ? 1 : 0) * 5 + 1) % 16); const f = g.crowd.folk.filter((q) => q.on)[i];
-        f.act = act; f.h = h - (act === 'walk' || act === 'run' || act === 'sprint' ? Math.PI : Math.PI / 2 - 0.4); const c = g.crowd.cast[f.who]; c.frame(act, (i / 7) * c.secs(act), f.f); if (act === 'dive') { f.roll = i * 0.24; }
+        const [x, z] = P(11 + i * 1.35, 9); g.crowd.add(x, z, (n * 3 + (i % 2 ? 1 : 0) * 5 + 1) % 16); const f = g.crowd.folk.filter((q) => q.on)[i];
+        f.act = act; f.h = h - (['walk', 'run', 'sprint', 'stroll', 'stagger', 'brace', 'cover'].includes(act) ? Math.PI : Math.PI / 2 - 0.4); const c = g.crowd.cast[f.who]; c.frame(act, (i / 7) * c.secs(act), f.f); f.roll = act === 'dive' ? i * 0.24 : act === 'cover' ? 1.55 : 0; if (act === 'cover') f.p.y += 0.12;
       }
       const [ex, ez] = P(15, 3.6), [ax, az] = P(15, 9); g.cam.position.set(ex, L.ground(ex, ez) + 1.5, ez); g.cam.up.set(0, 1, 0); g.cam.lookAt(ax, L.ground(ax, az) + 0.95, az); g.cam.fov = 28; g.trauma = 0; for (let i = 0; i < 3; i++) bu.draw(1 / 60);
     }, [act, n]);

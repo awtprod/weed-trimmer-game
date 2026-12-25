@@ -32,9 +32,12 @@ Needs WebGL 2. If it runs slowly it lowers its own resolution; Settings has four
 | `src/game/game.ts` | Rules, scoring, camera, what Weed reacts to |
 | `src/game/missions.ts` | The eight missions, endless and open chase: goals, storm, traffic, medal scores |
 | `src/render/` | How a frame is put together; `steady.ts` gathers it over several, so wires, aerials and leaves hold still |
-| `src/storm/` | Tornado movement, cloud and funnel ray-marcher, rain, hail, lightning, light moods |
+| `src/storm/` | Tornado movement, cloud and funnel ray-marcher, rain, hail, lightning, dust and leaves on the wind, light moods |
 | `src/world/` | Terrain, roads, buildings, crops, trees, wires, and how they break |
 | `src/world/country.ts` | Gates, tractors, pylons, ponds, old barns and the rest of the countryside |
+| `src/world/sway.ts` | How poles, signs, roofs and houses give in the wind before they break |
+| `src/world/posts.ts` | Every spot where somebody has a reason to be, and the way from there to a door |
+| `src/game/crowd.ts` | The people: what they do, when they have seen enough, and where they run |
 | `src/game/skies.ts` | What the weather does during a run |
 | `src/world/places.ts` | The eight locations: ground, roads, crops, trees, colours, landmarks |
 | `src/storm/forms.ts` | The kinds of parent storm |
@@ -77,6 +80,8 @@ These drive the real game in Chrome with a GPU. Start the dev server first.
     node tools/forward.mjs                      # the forward gear in every mission, and that it is still a bad way to escape
     node tools/mirror.mjs out.png               # flicker in the mirror over a long drive
     node tools/flicker.mjs now title,drive      # how much the picture shimmers, against a very fine drawing of the same moments
+    node tools/folk.mjs count                   # is anybody in the road, in a wall, on top of somebody else, or here or gone all at once in plain sight? films them too
+    node tools/still.mjs name mulch/shop@60     # paints what moves and what stands still beside the tornado
     node tools/sky.mjs sky backup:300:low       # stills of the storm at a set distance
     node tools/film.mjs storm backup 8          # films the storm and measures how much it moves; --every 6 for a time lapse of its life
     node tools/road.mjs road backup cone,multi  # each tornado shape from the driver's view

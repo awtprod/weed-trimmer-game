@@ -23,7 +23,8 @@ import type { World } from '../world/world';
 import type { FaceCam } from './facecam';
 import { chatLine, Mission, MISSIONS } from './missions';
 import { deal, Deal, SKY, plain, Side, Want } from './deal';
-import { Cattle, Cow, Crowd, Traffic } from './population';
+import { Crowd } from './crowd';
+import { Cattle, Cow, Traffic } from './population';
 import { Scene, Surprises } from './surprises';
 import { Skies } from './skies';
 import { Windshield } from '../vehicle/windshield';
@@ -182,7 +183,7 @@ export class Game {
     this.tornado = new Tornado(world);
     this.traffic = new Traffic(world);
     this.cattle = new Cattle(world);
-    this.crowd = new Crowd(world, save.quality === 'low', msaa);
+    this.crowd = new Crowd(world, this.traffic, save.quality === 'low', msaa);
     this.trailer = new Trailer(world);
     this.finish = this.buildFinish();
     this.zone = new THREE.Mesh(new THREE.RingGeometry(7, 8.4, 48).rotateX(-Math.PI / 2), through(new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 1.9, 0.2), opacity: 0.85 })));
@@ -501,6 +502,7 @@ export class Game {
     this.hero.load(0);
     if (this.rocket) this.world.scene.remove(this.rocket.mesh);
     this.world.restore();
+    this.wx.blown.clear();
     this.traffic.clear();
     this.cattle.clear();
     this.crowd.clear();
@@ -1476,8 +1478,17 @@ export class Game {
   }
   private spawnCar(road: Road, s: number, dir: 1 | -1, parked: boolean) {
     for (const c of this.traffic.cars) if (c.on && c.road === road && Math.abs(c.s - s) < 15) return;
-    const side = Math.random() < 0.5 ? 1 : -1;
-    if (parked) this.traffic.place(road, s, dir, 'parked', 0, this.dealt.cars ?? ['suv', 'tour', 'pickup', 'news', 'police', 'sedan'], side * (road.half + 0.6));
+    if (parked) {
+      // On the right shoulder, off the road, nose the way they will want to leave.
+      const L = this.world.land.roads, way = this.mission.kind === 'free' ? dir : this.mission.dir, lane = way * (road.half + 1.25);
+      for (let i = 0; i < 4; i++, s += way * 13) {
+        const a = L.at(road, s);
+        // Farther along there may be the end of the road, or the last one that found no room.
+        if (!road.closed && (s < 20 || s > road.length - 20)) return;
+        if (this.traffic.cars.some((c) => c.on && c.road === road && c.state === 'parked' && Math.abs(c.s - s) < 11) || a.bridge || (Math.abs(a.x) < 262 && Math.abs(a.z) < 165) || [-2.2, 0, 2.2].some((q) => !this.world.clear(a.x - a.tz * lane + a.tx * q, a.z + a.tx * lane + a.tz * q, 1.15))) continue;
+        return void this.traffic.place(road, s, way, 'parked', 0, this.dealt.cars ?? ['suv', 'tour', 'pickup', 'news', 'police', 'sedan'], lane);
+      }
+    }
     else this.traffic.place(road, s, dir, 'drive', this.mission.kind === 'convoy' ? 5 + Math.random() * 7 : 8 + Math.random() * 7, road.kind === 'dirt' ? ['pickup', 'tractor', 'suv'] : this.dealt.cars);
   }
 
@@ -1533,7 +1544,7 @@ export class Game {
     const b = this.truck.forward(_v).multiplyScalar(-1);
     if (this.mission.kind !== 'cows') this.cattle.populate(this.truck.p, b.x, b.z, 9);
     const town = Math.max(Math.abs(this.truck.p.x), Math.abs(this.truck.p.z)) < 380;
-    this.crowd.populate(this.truck.p, b.x, b.z, this.road, this.s, town || this.mission.kind === 'convoy');
+    this.crowd.populate(this.truck.p, b.x, b.z, this.cam, town || this.mission.kind === 'convoy');
   }
 
   private tyres(dt: number) {

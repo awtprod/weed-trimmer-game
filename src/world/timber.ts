@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { clamp, hypot } from '../core/math';
 import { U } from '../storm/shared';
 import { windAt } from './debris';
-import type { Forest, Tree } from './flora';
+import { leanOfTree, type Forest, type Tree } from './flora';
 import type { Land } from './land';
 import type { Surfaces } from './textures';
 import { followed } from '../render/fine';
@@ -21,7 +21,9 @@ const G = 9.81;
 
 /** A tree that is down, or on its way. `p` is its balance point; the trunk runs along its own y. */
 interface Log {
-  on: boolean; model: number; slot: number; age: number; still: number; rests: boolean; asleep: boolean;
+  on: boolean; model: number; slot: number; age: number; still: number; hang: number; rests: boolean; asleep: boolean;
+  /** Where it was and which way it lay when it last got anywhere, and how long ago that is. */
+  from: THREE.Vector3; way: THREE.Vector3; stay: number;
   p: THREE.Vector3; v: THREE.Vector3; q: THREE.Quaternion; w: THREE.Vector3;
   s: number;
   /** Height, balance point, resistance to toppling and to rolling (both per kilogram). */
@@ -129,12 +131,12 @@ export class Timber {
   private take(k: number, x: number, y: number, z: number, s: number, rot: number, cut: number, plate = 0): Log {
     const K = this.kinds[k], slot = K.next;
     K.next = (slot + 1) % EACH;
-    const L = (K.logs[slot] ??= { on: false, model: k, slot, age: 0, still: 0, rests: false, asleep: false, p: new THREE.Vector3(), v: new THREE.Vector3(), q: new THREE.Quaternion(), w: new THREE.Vector3(), s: 1, H: 1, c: 1, It: 1, Ia: 1, mass: 1, met: -9, paid: 0, base: 0, plate: 0, end: this.endNext++ % ENDS, plateAt: -1, cut: new THREE.Vector4(), spin: 0, cracked: false, limb: K.limb, hard: [], soft: [], posts: [], blocks: [], logs: [], on1: [], tall: [], on2: [], on3: [], old: [], free: 99, turn: 0 });
+    const L = (K.logs[slot] ??= { on: false, model: k, slot, age: 0, still: 0, hang: 0, rests: false, asleep: false, from: new THREE.Vector3(), way: new THREE.Vector3(), stay: 0, p: new THREE.Vector3(), v: new THREE.Vector3(), q: new THREE.Quaternion(), w: new THREE.Vector3(), s: 1, H: 1, c: 1, It: 1, Ia: 1, mass: 1, met: -9, paid: 0, base: 0, plate: 0, end: this.endNext++ % ENDS, plateAt: -1, cut: new THREE.Vector4(), spin: 0, cracked: false, limb: K.limb, hard: [], soft: [], posts: [], blocks: [], logs: [], on1: [], tall: [], on2: [], on3: [], old: [], free: 99, turn: 0 });
     if (L.plateAt >= 0) this.plateOf[L.plateAt] = null;
     const whole = cut <= 0, H = K.h * s, base = whole ? 0 : cut * s, len = H - base, c = base + len * (plate ? 0.32 : 0.42), r = K.r * s, tr = K.limb ? { x: 0, z: 0, r: K.trunk } : ringAt(this.trunks[k], Math.max(0, cut));
     // The crown is widest a little above its middle. Its big limbs hold the trunk up off the ground; the twigs outside them only cushion it.
     const share = AT.map((f) => (base + f * len) / H), crown = share.map((f) => (f < K.low ? 0 : r * Math.sin(Math.PI * clamp((f - K.low) / (1.06 - K.low), 0, 1)) ** 0.7));
-    Object.assign(L, { on: true, age: 0, still: 0, rests: false, asleep: false, met: -9, paid: 0, mass: 2.2 * len * (K.trunk * s) ** 2 + plate ** 3 * 0.5, s, H, c, base, plate, plateAt: -1, spin: Math.random() * 6.283, cracked: K.limb, free: 99, It: (len * len) / 14 + 0.05, Ia: Math.max(0.12 * r * r, (len * len) / 240) });
+    Object.assign(L, { on: true, age: 0, still: 0, hang: 0, stay: 0, rests: false, asleep: false, met: -9, paid: 0, mass: 2.2 * len * (K.trunk * s) ** 2 + plate ** 3 * 0.5, s, H, c, base, plate, plateAt: -1, spin: Math.random() * 6.283, cracked: K.limb, free: 99, It: (len * len) / 14 + 0.05, Ia: Math.max(0.12 * r * r, (len * len) / 240) });
     L.hard = share.map((f, i) => Math.max(K.trunk * s * (1 - 0.75 * f), crown[i] * 0.24));
     L.soft = crown.map((v) => v * 0.8);
     L.cut.set(tr.x, tr.z, tr.r, whole ? WHOLE : cut);
@@ -193,6 +195,7 @@ export class Timber {
     // It goes where the bumper meets it. Brush is too limber to break and is torn out whole.
     const cut = bush ? 0 : Math.min((0.4 + Math.random() * 0.3) / t.s, T.limb * 0.85);
     const L = this.take(t.model, t.x, t.y, t.z, t.s, t.rot, cut), sp = hypot(vel.x, vel.z) || 1, dx = vel.x / sp, dz = vel.z / sp;
+    this.tip(L, t);
     const ox = -dz * side, oz = dx * side, fx = dx * 0.55 + ox, fz = dz * 0.55 + oz, l = hypot(fx, fz), turn = Math.min(1.5, 0.55 + sp * 0.03);
     L.v.set(dx * sp * 0.22 + ox * 1.6, 0.4, dz * sp * 0.22 + oz * 1.6);
     L.w.set((fz / l) * turn, (Math.random() - 0.5) * 0.8, (-fx / l) * turn);
@@ -206,6 +209,7 @@ export class Timber {
     windAt(t.x, t.y + 6, t.z, _w);
     const wx = _w.x, wz = _w.z, l = hypot(wx, wz) || 1, cut = snap ? Math.min(K.h * (0.1 + Math.random() * 0.24), T.limb * 0.92) : 0, plate = snap || bush ? 0 : clamp(K.trunk * t.s * 4.6, 0.55, 1.9);
     const L = this.take(t.model, t.x, t.y, t.z, t.s, t.rot, cut, plate);
+    this.tip(L, t);
     L.v.set(wx, 0, wz).multiplyScalar(snap ? 0.16 : 0.08).setY(snap ? 1 : 0.6);
     L.w.set((wz / l) * 0.8, (Math.random() - 0.5) * (plate ? 0.3 : 1.2), (-wx / l) * 0.8);
     if (snap) this.stand(t, cut, wx, wz);
@@ -216,6 +220,15 @@ export class Timber {
       this.show(this.pits, L.plateAt, _m.compose(_p.set(t.x, g(t.x, t.z), t.z), _q, _s.set(plate * 1.02, Math.min(1.3, plate), plate * 1.02)));
     }
     if (!bush) this.falling.push({ L, k: 1.4, n: 2 });
+  }
+
+  /** It sets out from as far over as the wind had it, or it would spring upright first. Its foot, or the place it broke, stays where it is. */
+  private tip(L: Log, t: Tree) {
+    const { x, z } = leanOfTree(t, L.H, _f), l = hypot(x, z);
+    if (l < 0.05) return;
+    L.q.premultiply(_q.setFromAxisAngle(_a.set(z / l, 0, -x / l), Math.atan((0.8 * l) / L.H)));
+    L.p.set(t.x, t.y + L.base, t.z).addScaledVector(_u.set(0, 1, 0).applyQuaternion(_q), L.c - L.base);
+    this.write(L);
   }
 
   /** Limbs that crack off a tree as it goes or as it lands. */
@@ -263,7 +276,7 @@ export class Timber {
           else if (this.adrift(L)) L.asleep = false;
           else if (U.uTR.value.w > 0.3 && hypot(L.p.x - tp.x, L.p.z - tp.z) < reach && windAt(L.p.x, L.p.y + 1, L.p.z, _w).lengthSq() > 45 * 45) L.asleep = false;
           else continue;
-          L.still = 0;
+          L.still = L.stay = 0;
         }
         L.turn = this.moving.push(L);
       }
@@ -273,7 +286,13 @@ export class Timber {
     for (const L of M) { L.age += dt; this.look(L, dt); }
     // All of them a little at a time, so two that meet agree on where they are.
     for (let i = 0; i < n; i++) for (const L of M) this.step(L, h, this.close(L, b) ? b : null);
-    for (const L of M) this.write(L);
+    for (const L of M) {
+      this.write(L);
+      // Pushed to and fro between two sides of a thin wall it has speed and yet gets nowhere. What holds on to something and stays where it is lies still.
+      _u.set(0, 1, 0).applyQuaternion(L.q);
+      if (L.p.distanceToSquared(L.from) > 0.001 || _u.distanceToSquared(L.way) > 0.001) { L.from.copy(L.p); L.way.copy(_u); L.stay = 0; }
+      else if ((L.free < 8 || L.rests) && (L.stay += dt) > 2) L.asleep = true;
+    }
     // Two a frame at most, so a line of trees coming down together does not stall it.
     for (let i = 0; i < 2 && this.falling.length; i++) this.shed(this.falling.shift()!);
   }
@@ -513,8 +532,11 @@ export class Timber {
     L.rests = touch > 1 || (touch > 0 && lean > 0) || (lean > 1 && L.v.lengthSq() < 1.5);
     // Hung up on something, it creaks to a stop.
     const hung = L.free < 8, on = L.on1.length + L.on2.length + L.on3.length, calm = L.v.lengthSq() < 0.01 && L.w.lengthSq() < 0.01;
-    const held = L.rests || (hung && (touch > 0 || lean > 0 || on > 1)) || (calm && touch + lean + on > 0);
-    const damp = Math.exp(-(L.rests ? 2.2 : hung ? 0.9 : 0.12) * dt);
+    // Its twigs catch in the other tree's, tighter the longer it hangs there. A limb on a single branch would twitch for a minute and a half without that.
+    L.hang = hung && !L.rests ? L.hang + dt : 0;
+    const caught = L.limb ? clamp(L.hang - 1, 0, 6) : 0;
+    const held = L.rests || (hung && (touch > 0 || lean > 0 || on > 1)) || (calm && touch + lean + on > 0) || caught > 3;
+    const damp = Math.exp(-(L.rests ? 2.2 : hung ? 0.9 + caught * 1.5 : 0.12) * dt);
     L.w.multiplyScalar(damp);
     if (L.rests) {
       // Broken branches dig in, so once it is down it hardly rolls or slides unless something strong moves it.

@@ -466,8 +466,13 @@ export function buildRiver(land: Land) {
     s.uniforms.uNoise3 = U.uNoise3;
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vW;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvW = position;');
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', '#include <common>\nprecision highp sampler3D; uniform sampler3D uNoise3; uniform float uTime; varying vec3 vW;')
-      .replace('#include <normal_fragment_maps>', `{ vec2 q = vW.xz; vec3 wn = vec3(texture(uNoise3, vec3(q * 0.09, uTime * 0.06)).r + 0.5 * texture(uNoise3, vec3(q * 0.33, uTime * 0.13)).r - 0.78, 0.0, texture(uNoise3, vec3(q * 0.09 + 0.5, uTime * 0.05)).r + 0.5 * texture(uNoise3, vec3(q * 0.33 + 0.5, uTime * 0.12)).r - 0.78) * 0.5 / (1.0 + length(vViewPosition) * 0.035); normal = normalize((viewMatrix * vec4(normalize(vec3(0.0, 1.0, 0.0) + wn), 0.0)).xyz); }`);
+      .replace('#include <common>', `#include <common>\nprecision highp sampler3D; uniform sampler3D uNoise3; ${GLSL_STORM} varying vec3 vW;`)
+      // The nearer the storm, the darker and choppier the water, until the tops of the waves are torn off it.
+      .replace('#include <color_fragment>', `#include <color_fragment>
+float gust = length(stormWind(vW.xz)), chop = smoothstep(7.0, 36.0, gust), foam = smoothstep(0.58, 0.68, texture(uNoise3, vec3(vW.xz * 0.11, uTime * 0.19)).r * 0.55 + texture(uNoise3, vec3(vW.xz * 0.47 + 0.3, uTime * 0.44)).r * 0.45) * smoothstep(15.0, 42.0, gust);
+diffuseColor.rgb = mix(diffuseColor.rgb * (1.0 - 0.3 * chop), vec3(0.78, 0.77, 0.73), 0.8 * foam);`)
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = min(1.0, roughness + 0.22 * chop + 0.6 * foam);')
+      .replace('#include <normal_fragment_maps>', `{ vec2 q = vW.xz; vec3 wn = (vec3(texture(uNoise3, vec3(q * 0.09, uTime * 0.06)).r + 0.5 * texture(uNoise3, vec3(q * 0.33, uTime * 0.13)).r - 0.78, 0.0, texture(uNoise3, vec3(q * 0.09 + 0.5, uTime * 0.05)).r + 0.5 * texture(uNoise3, vec3(q * 0.33 + 0.5, uTime * 0.12)).r - 0.78) * (0.5 + 0.7 * chop) + chop * 1.1 * vec3(texture(uNoise3, vec3(q * 0.61, uTime * 0.62)).r - 0.52, 0.0, texture(uNoise3, vec3(q * 0.61 + 0.5, uTime * 0.58)).r - 0.52)) / (1.0 + length(vViewPosition) * 0.035); normal = normalize((viewMatrix * vec4(normalize(vec3(0.0, 1.0, 0.0) + wn), 0.0)).xyz); }`);
   };
   const mesh = new THREE.Mesh(g, m);
   mesh.receiveShadow = true;

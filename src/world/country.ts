@@ -10,7 +10,7 @@ export function wire(f: PartField, x: number, y: number, z: number, rot: number,
   const b = new Builder(f, 'fence', x, y, z, rot, len * 0.55), rx = -Math.atan2(rise, len);
   b.box(0, 0.55 + rise / 2, len / 2, 0.1, 1.3, 0.1, Tex.Bark, old ? '#6f675b' : '#8c7c69', { hold: 38, rz: old ? 0.13 : 0 });
   b.box(0, 0.55, 0, 0.05, 1.2, 0.05, Tex.Rust, '#5b6a58', { hold: 38 });
-  for (const h of [0.42, 0.74, 1.04]) b.box(0, h, 0, 0.016, 0.016, hypot(len, rise), Tex.Rust, '#8f8a83', { rx, hold: 34 });
+  for (const h of [0.42, 0.74, 1.04]) b.box(0, h, 0, 0.016, 0.016, hypot(len, rise), Tex.Rust, '#8f8a83', { rx, hold: 34, shake: 0.03 });
   b.collide(0, 0, 0.1, len / 2, 1.1, 30);
   return b.st;
 }
@@ -155,7 +155,7 @@ export function trailer(f: PartField, r: Rng, x: number, ground: (x: number, z: 
     const c = r.pick(['#c9cdca', '#8f2f27', '#3b4a5a', '#d9dad5']);
     for (const s of [-1, 1]) { b.box(s * 1.08, 1.25, 0, 0.06, 0.95, L, Tex.Corrugated, c, { hold: 48 }); for (const h of [1.95, 2.3]) b.box(s * 1.08, h, 0, 0.06, 0.16, L, Tex.Plain, c, { hold: 48 }); for (const q of [-1, -0.33, 0.33, 1]) b.box(s * 1.08, 1.75, (q * L) / 2 * 0.98, 0.07, 1.9, 0.07, Tex.Plain, c, { hold: 48 }); }
     for (const q of [-1, 1]) b.box(0, 1.5, (q * L) / 2, 2.2, 1.5, 0.06, Tex.Corrugated, c, { hold: 48 });
-    b.box(0, 2.62, 0, 2.25, 0.07, L + 0.1, Tex.Corrugated, c, { hold: 42 });
+    b.box(0, 2.62, 0, 2.25, 0.07, L + 0.1, Tex.Corrugated, c, { hold: 42, shake: 0.03 });
   } else if (kind === 'hay') {
     for (let i = 0; i < 4; i++) for (const s of [-1, 1]) if (r.chance(0.88)) b.add('cyl', s * 0.72, 1.55, -L / 2 + 0.9 + i * 1.72, 1.42, 1.6, 1.42, Tex.Hay, '#d0ad62', { rx: Math.PI / 2, hold: 33 });
     if (r.chance(0.5)) for (let i = 0; i < 3; i++) b.add('cyl', 0, 2.72, -L / 2 + 1.7 + i * 1.72, 1.42, 1.6, 1.42, Tex.Hay, '#c9a65c', { rx: Math.PI / 2, hold: 30 });
@@ -192,7 +192,7 @@ export function blind(f: PartField, x: number, y: number, z: number, rot: number
   for (const s of [-1, 1]) for (const q of [-1, 1]) b.box(s * 0.85, 1.7, q * 0.85, 0.12, 3.7, 0.12, Tex.BarnWood, '#75685a', { rz: s * 0.08, rx: -q * 0.08, hold: 44 });
   b.box(0, 3.5, 0, 1.7, 0.1, 1.7, Tex.BarnWood, '#75685a', { hold: 42 });
   for (const s of [-1, 1]) { b.box(s * 0.8, 3.95, 0, 0.06, 0.85, 1.6, Tex.BarnWood, '#5d6147', { hold: 38 }); b.box(0, 3.95, s * 0.8, 1.6, 0.85, 0.06, Tex.BarnWood, '#5d6147', { hold: 38 }); for (const q of [-1, 1]) b.box(s * 0.78, 4.6, q * 0.78, 0.08, 0.6, 0.08, Tex.BarnWood, '#75685a', { hold: 38 }); }
-  b.box(0, 4.95, 0, 2.05, 0.07, 2.05, Tex.Corrugated, '#6b6f63', { rz: 0.09, hold: 34 });
+  b.box(0, 4.95, 0, 2.05, 0.07, 2.05, Tex.Corrugated, '#6b6f63', { rz: 0.09, hold: 34, flap: { free: '+x', to: '+y', far: 0.16 } });
   for (const s of [-1, 1]) b.box(s * 0.24, 1.7, 1.25, 0.06, 3.8, 0.09, Tex.BarnWood, '#75685a', { rx: -0.16, hold: 42 });
   for (let i = -4; i <= 4; i++) b.box(0, 1.7 + i * 0.4 * Math.cos(0.16), 1.25 - i * 0.4 * Math.sin(0.16), 0.46, 0.05, 0.05, Tex.BarnWood, '#857767', { hold: 40 });
   b.collide(0, 0, 1, 0, 3.4, 260);
@@ -250,7 +250,7 @@ export function ruin(f: PartField, r: Rng, x: number, y: number, z: number, rot:
   for (const q of [-1, 1]) for (let k = 0; k < 13; k++) { const w = k < 9 ? W : W * (1 - (k - 8) / 5.2); if (r.chance(0.72)) b.box(at(0.2 + k * 0.37), 0.2 + k * 0.37, (q * D) / 2, w * (r.chance(0.3) ? 0.6 : 1), 0.32, 0.04, Tex.BarnWood, grey(), { rz: r.range(-0.03, 0.03), hold: 34 }); }
   const pitch = 0.52, S = (W / 2 + 0.4) / Math.cos(pitch);
   for (let i = 0; i <= 5; i++) for (const s of [-1, 1]) if (r.chance(0.85)) b.box((s * W) / 4 + at(H + 1), H + 1, -D / 2 + i * 2, S, 0.12, 0.1, Tex.BarnWood, grey(), { rz: -s * pitch, hold: 38 });
-  for (let i = 0; i < 5; i++) for (const s of [-1, 1]) for (let k = 0; k < 4; k++) if (r.chance(s > 0 ? 0.42 : 0.86)) b.box(s * (0.55 + k * 0.96) + at(H + 1.9), H + 1.98 - k * 0.55, -D / 2 + 1 + i * 2, 1.02, 0.04, 2.02, Tex.Corrugated, r.pick(['#8a6a52', '#9a7257', '#8f8a80']), { rz: -s * pitch + r.range(-0.03, 0.03), hold: 31 });
+  for (let i = 0; i < 5; i++) for (const s of [-1, 1]) for (let k = 0; k < 4; k++) if (r.chance(s > 0 ? 0.42 : 0.86)) b.box(s * (0.55 + k * 0.96) + at(H + 1.9), H + 1.98 - k * 0.55, -D / 2 + 1 + i * 2, 1.02, 0.04, 2.02, Tex.Corrugated, r.pick(['#8a6a52', '#9a7257', '#8f8a80']), { rz: -s * pitch + r.range(-0.03, 0.03), hold: 31, flap: { free: s > 0 ? '+x' : '-x', to: '+y', far: 0.4 } });
   for (let i = 0; i < 9; i++) b.box(r.range(-6, 6), 0.1, r.range(-7, 7), 0.25, 0.05, r.range(1, 3), Tex.BarnWood, grey(), { ry: r.range(0, 3), hold: 32 });
   b.box(-W / 2 - 0.5, 2.7, 1, 0.9, 5.5, 1.2, Tex.Brick, '#a2705a', { hold: 58 });
   b.collide(0, 0, W / 2 + 0.3, D / 2, 4, 5000);

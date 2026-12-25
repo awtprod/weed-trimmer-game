@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import { hypot, Rng, SpatialHash } from '../core/math';
-import { GLSL_STORM, linkStorm } from '../storm/shared';
+import { clamp, hypot, Rng, smooth, SpatialHash } from '../core/math';
+import { GLSL_STORM, linkStorm, U } from '../storm/shared';
+import { windAt } from './debris';
 import { Land } from './land';
 import { GLSL_LAND } from './terrain';
 import { shadeByCorner, SUN_R, THIN_SHADOW } from './textures';
@@ -246,6 +247,36 @@ const PRESSED = `
 { vec3 at = (instanceMatrix * vec4(transformed, 1.0)).xyz; vec2 gh = heightAt(at.xz); float lie = at.y - gh.x - 0.15 * smoothstep(1.4, 0.2, gh.y), c = 0.42;
   if (lie < c) { vec3 up = vec3(instanceMatrix[0].y, instanceMatrix[1].y, instanceMatrix[2].y); transformed += up * ((c * exp(max(lie / c - 1.0, -7.0)) - lie) / dot(up, up)); } }
 #endif`;
+/** How readily each model gives to the wind: broad crowns and brush most, a stiff cedar less, a dead tree with nothing on it to catch the wind least. */
+const LIMP = [1, 0.95, 1.05, 1.1, 1.1, 0.7, 0.4, 1.1, 1.1, 0.95, 0.95];
+/**
+ * A tree in the wind. Pushed over it stays over, and swings about that at a rate that goes by how tall it is. The trunk keeps its length, so the top comes down as it goes
+ * over. The side of the crown that faces the wind is pressed in, the rest streams out behind, and every limb thrashes out of step with the others. The full model, the thin
+ * one, its shadow and the picture that stands for it far away all go by these lines, or a tree would jump each time one took over from another. `leanOfTree` is the first part of it again.
+ */
+const GLSL_BLOWN = /* glsl */ `
+// How much of what the wind can do to it, it has done.
+float overOf(float sp, float limp){ return limp * (1.0 - exp(-sp * sp * 0.0011)); }
+// p: a point from the foot of the tree when there is no wind, metres; tall: how tall the tree is; on: see above; seed: a number of its own. Comes back with how far that has gone, and in go how fast it goes, m/s.
+vec3 leant(vec3 p, float tall, float on, float sp, vec2 d, float seed, out vec3 go){
+  float q = 6.2832 * clamp(4.5 / tall, 0.27, 1.5), y = clamp(p.y / tall, 0.0, 1.1), k = pow(y, 1.8); vec2 a = shake(q * 0.55, q, seed, sp), b = shake(q * 1.3, q * 2.2, seed * 1.7 + 2.0, sp), e = vec2(-d.y, d.x);
+  float s = on * (0.8 + 0.13 * a.x + 0.07 * b.x), v = on * (0.13 * a.y + 0.07 * b.y), side = 0.03 * tall * on * k, down = 0.081 * tall * pow(y, 2.6); vec2 x = d * 0.36 * tall * k;
+  go = vec3(x.x * v + e.x * side * b.y, -2.0 * down * s * v, x.y * v + e.y * side * b.y); return vec3(x.x * s + e.x * side * b.x, -down * s * s, x.y * s + e.y * side * b.x);
+}
+// r: the way from the trunk to a point of the crown.
+vec3 streamed(vec3 r, vec3 p, float on, float sp, vec2 d, float seed, out vec3 go){
+  vec3 D = vec3(d.x, 0.0, d.y), E = vec3(-d.y, 0.0, d.x); float u = dot(r, D), R = length(r), at = dot(p, vec3(0.8, 0.5, 1.1)) + seed * 3.0, am = on * min(R, 5.0) * 0.085;
+  vec2 a = shake(3.2, 7.4, at, sp), b = shake(4.1, 9.3, at * 1.3 + 1.0, sp); vec3 A = vec3(d.x, 0.7, d.y) * am, B = E * am * 0.55;
+  go = A * a.y + B * b.y; return D * on * (u < 0.0 ? 0.2 * R - 0.36 * u : 0.2 * R + 0.08 * u) - E * dot(r, E) * 0.26 * on + A * a.x + B * b.x;
+}`;
+const _wind = new THREE.Vector3();
+/** How far the top of a standing tree is over at the moment, metres. */
+export function leanOfTree(t: Tree, tall: number, out: THREE.Vector3) {
+  windAt(t.x, t.y + 5, t.z, _wind);
+  const w = _wind, sp = hypot(w.x, w.z), q = 6.2832 * clamp(4.5 / tall, 0.27, 1.5), k = smooth(8, 45, sp), sway = (slow: number, fast: number, at: number) => { const a = Math.sin(U.uTime.value * slow + at), b = Math.sin(U.uTime.value * fast + at * 1.7); return a + (b - a) * k; }, seed = t.x * 0.7 + t.z * 0.31;
+  const over = (LIMP[t.model] * (1 - Math.exp(-sp * sp * 0.0011)) * (0.8 + 0.13 * sway(q * 0.55, q, seed) + 0.07 * sway(q * 1.3, q * 2.2, seed * 1.7 + 2)) * 0.36 * tall) / (sp + 0.01);
+  return out.set(w.x * over, 0, w.z * over);
+}
 /** `stub` is how much of a broken one still stands, metres. */
 export interface Tree { x: number; y: number; z: number; s: number; rot: number; kind: number; model: number; alive: boolean; stub?: number }
 /** `near` is a picture that can bend, `far` a plain one. */
@@ -373,7 +404,7 @@ export class Forest {
     const uBand = { value: new THREE.Vector2(b0, b1) };
     // The lists of trees may be three metres out of date.
     const uSwap = { value: new THREE.Vector2(swap * 0.5, swap - 3) };
-    const uHInv = { value: 0.9 / md.h };
+    const uTall = { value: new THREE.Vector2(md.h, LIMP[k]) };
     const uTint = { value: new THREE.Vector3(...TINT[md.leaf < 0 ? 6 : md.leaf]) };
     const uBarkCol = { value: new THREE.Vector3(...BARK(md.leaf)) };
     const uBarkScale = { value: md.leaf === 5 ? 3.0 : 2.0 };
@@ -384,12 +415,12 @@ export class Forest {
       s.uniforms.uBark = { value: bark };
       s.uniforms.uBand = uBand;
       s.uniforms.uSwap = uSwap;
-      s.uniforms.uHInv = uHInv;
+      s.uniforms.uTall = uTall;
       s.uniforms.uTint = uTint;
       s.uniforms.uBarkCol = uBarkCol;
       s.uniforms.uBarkScale = uBarkScale;
       s.vertexShader = s.vertexShader
-        .replace('#include <common>', `#include <common>\n${GLSL_STORM}\n${TELL_VERTEX}\n${down ? TELL_PIECE + GLSL_LAND : ''}\n${torn ? 'attribute vec4 aCut; flat varying vec4 vCut;' : ''}\n${turns ? 'attribute vec4 aTo; attribute vec4 aTurn; uniform vec2 uSwap;' : ''}\nuniform vec2 uBand; uniform float uHInv; attribute vec2 aLeaf; centroid varying vec3 vLeaf; varying vec3 vTp; flat varying float vFade;`)
+        .replace('#include <common>', `#include <common>\n${GLSL_STORM}\n${state === 'stub' ? '' : GLSL_BLOWN}\n${TELL_VERTEX}\n${down ? TELL_PIECE + GLSL_LAND : ''}\n${torn ? 'attribute vec4 aCut; flat varying vec4 vCut;' : ''}\n${turns ? 'attribute vec4 aTo; attribute vec4 aTurn; uniform vec2 uSwap;' : ''}\nuniform vec2 uBand; uniform vec2 uTall; attribute vec2 aLeaf; centroid varying vec3 vLeaf; varying vec3 vTp; flat varying float vFade;`)
         .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
 vec3 own = position; float shaded = aLeaf.y;
 #if defined(USE_INSTANCING) && ${turns ? 1 : 0}
@@ -405,25 +436,18 @@ vec3 own = position; float shaded = aLeaf.y;
  vFade = 0.0; ip = modelMatrix[3].xz;
 #endif
  ${torn ? 'vCut = aCut;' : ''} vLeaf = vec3(aLeaf.x, shaded, fract(ip.x * 0.137 + ip.y * 0.071)); vTp = position;
- vec2 w = stormWind(ip); float sp = length(w); float hh = own.y * own.y * uHInv * 0.12;
- float hs = 1.0;
-#ifdef USE_INSTANCING
- hs = length(instanceMatrix[1].xyz);
-#endif
- vec2 ts = shake(2.0, 4.0, ip.x * 0.7 + own.y * hs * 0.35, sp); float g = 0.55 + 0.45 * ts.x;
- vec2 dw = normalize(w + 0.001) * (1.0 - exp(-sp * 0.022)) * hh * g * 1.4;
-#ifdef USE_INSTANCING
- vec2 ax = normalize(instanceMatrix[0].xz); dw = vec2(dot(dw, ax), dot(dw, vec2(-ax.y, ax.x)));
-#endif
- ${down ? 'dw *= 0.12;' : state === 'stub' ? 'dw *= 0.0;' : ''} transformed.xz += dw; vec3 go = vec3(dw.x, 0.0, dw.y) * 0.45 * ts.y / g * uStep.x;
- // Each spray of leaves flutters about its stem, harder at the tip.
- { vec3 amp = max(0.0, aLeaf.x * 2.5 - 1.5) * min(0.025 + sp * 0.0022, 0.17) * vec3(1.0, 0.6, 1.0), r1 = vec3(7.0, 9.2, 6.1), r2 = vec3(12.0, 15.7, 10.4), at = (own.x * 3.1 + own.z * 2.7 + own.y * 1.3) * vec3(1.0, 1.31, 0.87) + vec3(0.0, 1.0, 1.57), h1 = uTime * r1 + at, h2 = uTime * r2 + at; float k = smoothstep(8.0, 45.0, sp);
- transformed += amp * mix(sin(h1), sin(h2), k); go += amp * uStep.x * mix(cos(h1) * r1, cos(h2) * r2, k); }
  mat4 on = modelMatrix;
 #ifdef USE_INSTANCING
  on = modelMatrix * instanceMatrix;
 #endif
- vec3 at = (on * vec4(transformed, 1.0)).xyz; tell(at, mat3(on) * go${down ? ' + went(at)' : ''}); }${down ? PRESSED : ''}`);
+ mat3 M = mat3(on); vec3 go = vec3(0.0);
+${state === 'stub' ? '' : ` vec2 w = stormWind(ip); float sp = length(w), hs = length(M[1]), over = overOf(sp, uTall.y), seed = ip.x * 0.7 + ip.y * 0.31; vec2 wd = w / (sp + 0.01); vec3 g1, g2;
+ { vec3 p = M * own, gone = streamed(M * vec3(own.x, 0.0, own.z), ${down ? 'own * hs' : 'p'}, over, sp, wd, seed, g1); go = g1;
+  ${down ? '' : 'gone += leant(p, uTall.x * hs, over, sp, wd, seed, g2); go += g2;'} transformed += (gone * M) / (hs * hs); }
+ // Each spray of leaves flutters about its stem, harder at the tip.
+ { vec3 amp = max(0.0, aLeaf.x * 2.5 - 1.5) * min(0.02 + sp * 0.0034, 0.2) * vec3(1.0, 0.6, 1.0), r1 = vec3(7.0, 9.2, 6.1), r2 = vec3(16.0, 21.0, 14.0), at = (own.x * 3.1 + own.z * 2.7 + own.y * 1.3) * vec3(1.0, 1.31, 0.87) + vec3(0.0, 1.0, 1.57), h1 = uTime * r1 + at, h2 = uTime * r2 + at; float k = smoothstep(8.0, 45.0, sp);
+ transformed += amp * mix(sin(h1), sin(h2), k); go += M * (amp * mix(cos(h1) * r1, cos(h2) * r2, k)); }`}
+ vec3 at = (on * vec4(transformed, 1.0)).xyz; tell(at, go * uStep.x${down ? ' + went(at)' : ''}); }${down ? PRESSED : ''}`);
       if (down) { s.uniforms.uHeight = { value: this.ground }; s.uniforms.uLand = { value: null }; }
       s.fragmentShader = s.fragmentShader
         .replace('#include <shadowmap_pars_fragment>', THIN_SHADOW)
@@ -554,12 +578,17 @@ vec3 nonPerturbedNormal = normal; float faceDirection = 1.0;`)
     return (pictures = { col: col.texture, nrm: nrm.texture });
   }
 
-  private depth(state: State) {
+  private depth(state: State, k = 0) {
     const down = state === 'down', torn = state !== 'whole';
     const d = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide, map: leaves });
     d.onBeforeCompile = (s) => {
       if (down) { s.uniforms.uHeight = { value: this.ground }; s.uniforms.uLand = { value: null }; }
-      s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\n${down ? GLSL_LAND : ''}\nattribute vec2 aLeaf; varying float vLeaf;${torn ? 'attribute vec4 aCut; flat varying vec4 vCut; varying vec3 vTp;' : ''}`).replace('#include <begin_vertex>', `#include <begin_vertex>\nvLeaf = aLeaf.x;${torn ? 'vCut = aCut; vTp = position;' : ''}${down ? PRESSED : ''}`);
+      if (!torn) { linkStorm(s); s.uniforms.uTall = { value: new THREE.Vector2(this.models[k].h, LIMP[k]) }; }
+      s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\n${down ? GLSL_LAND : ''}\n${torn ? '' : `${GLSL_STORM}\n${GLSL_BLOWN}\nuniform vec2 uTall;`}\nattribute vec2 aLeaf; varying float vLeaf;${torn ? 'attribute vec4 aCut; flat varying vec4 vCut; varying vec3 vTp;' : ''}`).replace('#include <begin_vertex>', `#include <begin_vertex>\nvLeaf = aLeaf.x;${torn ? 'vCut = aCut; vTp = position;' : `
+#ifdef USE_INSTANCING
+{ mat3 M = mat3(instanceMatrix); vec2 ip = instanceMatrix[3].xz, w = stormWind(ip); float sp = length(w), hs = length(M[1]), on = overOf(sp, uTall.y), seed = ip.x * 0.7 + ip.y * 0.31; vec2 d = w / (sp + 0.01); vec3 p = M * transformed, g;
+ transformed += ((leant(p, uTall.x * hs, on, sp, d, seed, g) + streamed(vec3(p.x, 0.0, p.z), p, on, sp, d, seed, g)) * M) / (hs * hs); }
+#endif`}${down ? PRESSED : ''}`);
       s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying float vLeaf;${torn ? `flat varying vec4 vCut; varying vec3 vTp;\n${GLSL_BREAK}` : ''}`).replace('#include <map_fragment>', `if (vLeaf > 0.5 && texture2D(map, vMapUv).a < 0.4) discard;${torn ? ` if (vLeaf < 0.5 && barkLeft(vTp, vCut, ${down ? '-1.0' : '1.0'}) < 0.0) discard;` : ''}`);
     };
     d.customProgramCacheKey = () => `treeD-${state}`;
@@ -577,11 +606,10 @@ vec3 nonPerturbedNormal = normal; float faceDirection = 1.0;`)
       this.group.add(q);
       return q;
     };
-    const d = this.depth('whole');
     this.models.forEach((_, i) => {
       this.near.push(inst(this.full[i], this.mats[i], Math.min(count[i], 140)));
       this.mid.push(inst(this.farGeo[i], this.mats[i], count[i]));
-      const q = forSun(this.farGeo[i], Math.max(1, count[i]), () => this.ns[i], leaves, d);
+      const q = forSun(this.farGeo[i], Math.max(1, count[i]), () => this.ns[i], leaves, this.depth('whole', i));
       q.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       this.group.add(q);
       this.shade.push(q);
@@ -594,7 +622,7 @@ vec3 nonPerturbedNormal = normal; float faceDirection = 1.0;`)
       s.uniforms.uNrm = { value: tex.nrm };
       s.uniforms.uFar = this.uFar;
       s.vertexShader = s.vertexShader
-        .replace('#include <common>', `#include <common>\n${GLSL_STORM}\n${TELL_VERTEX}\nattribute vec4 aCard; uniform float uFar; flat varying float vM; varying vec2 vU; flat varying vec3 vSide; flat varying float vRot; flat varying float vTv; flat varying float vFade;`)
+        .replace('#include <common>', `#include <common>\n${GLSL_STORM}\n${GLSL_BLOWN}\n${TELL_VERTEX}\nconst float LIMP[${LIMP.length}] = float[](${LIMP.map((v) => v.toFixed(2)).join(', ')}); attribute vec4 aCard; uniform float uFar; flat varying float vM; varying vec2 vU; flat varying vec3 vSide; flat varying float vRot; flat varying float vTv; flat varying float vFade;`)
         .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = vec3(0.0, 1.0, 0.0);')
         .replace('#include <begin_vertex>', `
 vec3 ip = instanceMatrix[3].xyz; vec2 to = normalize(cameraPosition.xz - ip.xz);
@@ -607,8 +635,8 @@ if (vFade <= 0.0 || aCard.w <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); re
 vM = aCard.x; vRot = aCard.y; vTv = fract(ip.x * 0.137 + ip.z * 0.071);
 vec3 transformed = vec3(to.y * position.x * aCard.z, position.y * aCard.w, -to.x * position.x * aCard.z);
 // It leans and sways in step with the model it takes over from.
-{ vec2 w = stormWind(ip.xz); float sp = length(w), y = transformed.y; vec2 ts = shake(2.0, 4.0, ip.x * 0.7 + y * 0.35, sp), lean = normalize(w + 0.001) * (1.0 - exp(-sp * 0.022)) * y * y * 0.154 / aCard.w;
-  transformed.xz += lean * (0.55 + 0.45 * ts.x); tell(ip + transformed, vec3(lean.x, 0.0, lean.y) * 0.45 * ts.y * uStep.x); }`);
+{ vec2 w = stormWind(ip.xz); float sp = length(w), on = overOf(sp, LIMP[int(aCard.x + 0.5)]), seed = ip.x * 0.7 + ip.z * 0.31; vec2 d = w / (sp + 0.01); vec3 p = transformed, g1, g2;
+  transformed += leant(p, aCard.w / 1.02, on, sp, d, seed, g1) + streamed(vec3(p.x, 0.0, p.z), p, on, sp, d, seed, g2); tell(ip + transformed, (g1 + g2) * uStep.x); }`);
       s.fragmentShader = s.fragmentShader
         .replace('#include <common>', '#include <common>\nprecision highp sampler2DArray; uniform sampler2DArray uCol; uniform sampler2DArray uNrm; flat varying float vM; varying vec2 vU; flat varying vec3 vSide; flat varying float vRot; flat varying float vTv; flat varying float vFade;\n' + DITHER + TELL_FRAGMENT + TELL_DOTS)
         .replace('#include <map_fragment>', `if (spk() >= vFade) discard;
@@ -635,8 +663,9 @@ vec3 normal = normalize((viewMatrix * vec4(cr * on.x + sr * on.z, on.y, -sr * on
         mesh.setMatrixAt(i, _fm.makeTranslation(t.x, t.y, t.z));
         card.setXYZW(i, t.model, t.rot, r * 2.12, h * 1.02);
         this.slot.set(t, [q, i]);
-        // It can lean out of its place by a fifth of its height.
-        box.expandByPoint(_fp.set(t.x - r - h * 0.2, t.y, t.z - r - h * 0.2)).expandByPoint(_fp.set(t.x + r + h * 0.2, t.y + h * 1.1, t.z + r + h * 0.2));
+        // It can lean out of its place by two fifths of its height, and its crown a little farther.
+        const o = r * 1.3 + h * 0.4;
+        box.expandByPoint(_fp.set(t.x - o, t.y, t.z - o)).expandByPoint(_fp.set(t.x + o, t.y + h * 1.1, t.z + o));
       });
       mesh.receiveShadow = false;
       mesh.instanceMatrix.setUsage(THREE.StaticDrawUsage);
@@ -649,6 +678,10 @@ vec3 normal = normalize((viewMatrix * vec4(cr * on.x + sr * on.z, on.y, -sr * on
     }
   }
 
+  /** Every tree within `r` metres of a spot, and a few beyond. */
+  around(x: number, z: number, r: number, f: (t: Tree) => void) {
+    this.hash.query(x, z, r, f);
+  }
   set(t: Tree, alive: boolean) {
     t.alive = alive;
     this.dirty = true;

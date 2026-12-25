@@ -342,7 +342,7 @@ async function main() {
       near.length = 0;
       for (const q of game.traffic.cars) if (q.on && q.p.distanceToSquared(c) < 4900) near.push(q);
       near.sort((a, b) => a.p.distanceToSquared(c) - b.p.distanceToSquared(c));
-      for (let i = 0; i < Math.min(6, near.length); i++) st.follow(near[i].group, near[i].mid, near[i].half);
+      for (let i = 0; i < Math.min(6, near.length); i++) st.follow(near[i].sprung, near[i].mid, near[i].half);
     }
     view.step = dt;
     view.care = whole ? 1 : [1, 0.86, 0.72][pace.trim];

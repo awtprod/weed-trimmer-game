@@ -7,6 +7,12 @@ export const smooth = (a: number, b: number, v: number) => {
 };
 /** Frame-rate independent approach. */
 export const damp = (a: number, b: number, rate: number, dt: number) => lerp(a, b, 1 - Math.exp(-rate * dt));
+/** One step of something held by a spring, worked out exactly so no step is too long: `s` is where it is and how fast it goes, `w` its rate in radians a second, `ease` how soon it settles, 0..1. */
+export function spring(s: { x: number; v: number }, to: number, w: number, ease: number, dt: number) {
+  const c = ease * w, d = w * Math.sqrt(1 - ease * ease), e = Math.exp(-c * dt), cs = e * Math.cos(d * dt), sn = (e * Math.sin(d * dt)) / d, x = s.x - to, v = s.v;
+  s.x = to + x * (cs + c * sn) + v * sn;
+  s.v = v * (cs - c * sn) - w * w * sn * x;
+}
 /** Length of a 2-D or 3-D vector. Math.hypot guards against overflow nobody here can reach, takes ten times as long and makes garbage. */
 export const hypot = (x: number, y: number, z = 0) => Math.sqrt(x * x + y * y + z * z);
 export const TAU = Math.PI * 2;

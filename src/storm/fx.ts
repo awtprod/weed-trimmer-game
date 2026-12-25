@@ -3,6 +3,7 @@ import { clamp, hypot, Rng } from '../core/math';
 import { FX } from '../render/pipeline';
 import { windAt } from '../world/debris';
 import type { World } from '../world/world';
+import { Blown } from './blown';
 import { GLSL_STORM, U } from './shared';
 
 const DEPTH = /* glsl */ `
@@ -30,12 +31,12 @@ export type Puff = 'smoke' | 'soot' | 'dust' | 'mud' | 'spark' | 'splash' | 'chi
 const MAXP = 700;
 const _air = new THREE.Vector3();
 
-/** Rain, hail, blown straw, orbiting debris, soft particles and lightning. Drawn after the volumetrics. */
+/** Rain, hail, what the wind blows along (blown.ts), orbiting debris, soft particles and lightning. Drawn after the volumetrics. */
 export class Weather {
   readonly scene = new THREE.Scene();
   private rain: THREE.Mesh;
   private hail: THREE.Mesh;
-  private straw: THREE.Mesh;
+  readonly blown: Blown;
   private orbit: THREE.Mesh;
   private scud: THREE.Mesh;
   private inflow: THREE.Mesh;
@@ -179,34 +180,7 @@ void main(){ if (vA < 0.02 || vZ < sceneZ() - 0.02) discard; vec3 l = uCloudLigh
   float w = mix(0.35, 0.95, vAge), y = vQ.y * 0.5 + 0.5, h = (1.0 - vAge * vAge) * (0.55 + 0.45 * abs(sin(vQ.x * 9.0))); float ring = smoothstep(0.22, 0.02, abs(abs(vQ.x) - w * (0.65 + 0.35 * y))) * step(y, h) + 0.6 * smoothstep(0.16, 0.0, abs(length(vec2(vQ.x, (y - 0.08) * 5.0)) - w)); 
   gl_FragColor = vec4(l, mix(clamp(ring, 0.0, 1.0), 1.25 * max(1.0 - dot(vQ, vQ), 0.0), vDot) * (1.0 - vAge) * vA * 0.3); }`, { uNow: this.uNow, uHailCm: this.uHailCm, uVel: this.uVel });
 
-    // Straw and leaves racing along the ground toward the inflow.
-    this.straw = mk(quads(Math.round(1300 * density), 3), `
-uniform vec3 uVel; uniform vec2 uRes; uniform vec2 uDrift[4]; varying float vZ; varying vec2 vQ; varying float vA; varying vec2 vPx;
-void main(){
-  vec2 w = stormWind(cameraPosition.xz); float sp = length(w);
-  float sOn = smoothstep(9.0, 30.0, sp) * step(aRnd.w, smoothstep(6.0, 40.0, sp));
-  if (sOn < 0.02) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
-  vec3 S = vec3(60.0, 7.0, 60.0);
-  vec3 p = aRnd.xyz * S + vec3(uDrift[1].x, 0.0, uDrift[1].y) * (0.55 + 0.6 * aRnd.w); p.y += sin(uTime * (3.0 + aRnd.w * 5.0) + aRnd.x * 40.0) * 0.6;
-  p = cameraPosition + mod(p - cameraPosition + S * 0.5, S) - S * 0.5;
-  float dp = length(p - cameraPosition);
-  if (dp > 30.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
-  float a = uTime * (8.0 + aRnd.y * 14.0) + aRnd.z * 50.0;
-  vec3 ax = normalize(vec3(cos(a), sin(a * 0.7), sin(a))); vec3 ay = normalize(cross(ax, vec3(0.3, 1.0, 0.2)));
-  float leaf = step(0.7, aRnd.x);
-  // Never thinner than a pixel can show, only fainter, and soft along the edges.
-  float px = dp * 2.0 / (projectionMatrix[1][1] * uRes.y), size = mix(0.09, 0.05, leaf), thin = mix(0.007, 0.035, leaf), wide = max(thin, 1.2 * px);
-  // Nor when it turns its edge this way. A straw is round, so it is as wide from any side.
-  vec3 across = normalize(cross(ax, cameraPosition - p) + 1e-5); float seen = dot(ay, across); wide = leaf > 0.5 ? max(wide * abs(seen), 1.2 * px) : wide; vPx = vec2(size, wide) / px;
-  vec3 q = p + ax * position.x * size + across * (seen < 0.0 ? -position.y : position.y) * wide;
-  vec4 mv = viewMatrix * vec4(q, 1.0); vZ = mv.z; vQ = position.xy;
-  vA = sOn * smoothstep(30.0, 20.0, dp) * smoothstep(0.5, 1.5, -mv.z) * (leaf > 0.5 ? 1.55 : 0.55 * min(1.0, 1.7 * thin / wide));
-  if (vA < 0.02) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
-  gl_Position = projectionMatrix * mv;
-}`, `varying vec2 vPx; void main(){ if (vA < 0.02 || vZ < sceneZ()) discard; vec3 c = vec3(0.42, 0.33, 0.16); vec2 e = (1.0 - abs(vQ)) * vPx; float k = min(e.x, e.y); if (vA > 0.9){
-  // A leaf: pointed at both ends, a pale rib down the middle, one half in shade.
-  float w = (1.0 - vQ.x * vQ.x) * (0.75 + 0.25 * vQ.x), y = abs(vQ.y); if (y > w) discard; k = (w - y) * vPx.y; c = mix(vec3(0.10, 0.125, 0.045), vec3(0.24, 0.15, 0.06), fract(vA * 37.0)) * (vQ.y > 0.0 ? 1.0 : 0.68) * (0.85 + 0.3 * sin(vQ.x * 22.0 + y * 9.0)); c = mix(c, vec3(0.3, 0.3, 0.15), 1.0 - smoothstep(0.04, 0.12, y));
- } gl_FragColor = vec4(c * (0.06 + uCloudLight * 2.4), min(vA, 1.0) * 0.9 * min(k, 1.0)); }`, { uVel: this.uVel, uDrift: this.uDrift });
+    this.blown = new Blown(mk, quads, world, density, this.uDrift, this.uVel);
 
     // The small stuff: thousands of scraps too far off or too little to have a shape. The big things are real objects, see world/orbit.ts.
     this.orbit = mk(quads(Math.round(1500 * density), 4), `
@@ -457,6 +431,7 @@ void main(){ if (vZ < sceneZ()) discard; float d = length(vec2(vP.x, vP.y - clam
     take(D[2], W.x + G.x * 1.5, W.y + G.y * 1.5);
     take(D[3], W.x * 1.2, W.y * 1.2);
     this.uFell.value += 8.39 * this.hailCm ** 0.67 * dt;
+    this.blown.update(dt, cam);
     this.sheets.visible = this.uRainAmt.value > 0.36;
     this.land(dt, cam, vel, this.pf);
     this.rain.visible = this.uRainAmt.value > 0.01;
@@ -464,7 +439,6 @@ void main(){ if (vZ < sceneZ()) discard; float d = length(vec2(vP.x, vP.y - clam
     this.orbit.visible = U.uTR.value.w > 0.05;
     // Inside the finale's eye there is only clear air.
     this.inflow.visible = this.scud.visible = this.orbit.visible && U.uEye.value < 0.05;
-    this.straw.visible = true;
     this.uVel.value.copy(vel);
     if (this.boltEvery > 0) {
       this.nextBolt -= dt;

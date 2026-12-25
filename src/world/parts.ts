@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { clamp, noise2 } from '../core/math';
 import { TELL_FRAGMENT, TELL_PIECE, TELL_VERTEX } from '../render/steady';
 import { linkStorm, U } from '../storm/shared';
+import { Flap, flapCode, GIVE, GIVE_NOW, GLSL_GIVE, SWAY } from './sway';
 import { GLSL_SURF, Surfaces, TEX_METAL, TEX_ROUGH, TEX_SCALE, Tex } from './textures';
 import { HALF } from './roads';
 import { rimGeo, tyreGeo } from './shapes';
@@ -67,9 +68,10 @@ export function partMaterial(tex: Surfaces) {
     s.uniforms.uRoughL = { value: TEX_ROUGH };
     s.uniforms.uMetalL = { value: TEX_METAL };
     s.uniforms.uNightLights = NIGHT;
+    Object.assign(s.uniforms, SWAY);
     s.vertexShader = s.vertexShader
       .replace('#include <common>', `#include <common>
-attribute vec2 iSurf; attribute vec3 aFace; flat varying float vLayer; flat varying float vEmis; varying vec2 vSuv; flat varying vec3 vPane; varying vec3 vWp; varying float vUpN; uniform float uScaleL[16]; uniform vec2 uView;${TELL_VERTEX}${TELL_PIECE}`)
+attribute vec2 iSurf; attribute vec3 aFace; flat varying float vLayer; flat varying float vEmis; varying vec2 vSuv; flat varying vec3 vPane; varying vec3 vWp; varying float vUpN; uniform float uScaleL[16]; uniform vec2 uView; uniform float uTime;${TELL_VERTEX}${TELL_PIECE}${GLSL_GIVE}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
 vec3 psc = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
 // Far off, a strut thinner than a pixel would break into dashes: it is drawn about a pixel wide instead.
@@ -84,7 +86,8 @@ if (aFace.x > 5.0 && li < 12) {
   vec2 w = vec2((aFace.x - (aFace.x > 15.0 ? 20.0 : 10.0)) * n, pm.y / uScaleL[li]); vSuv = (li == 4 && aFace.x < 15.0 ? w.yx : w) + fract(vec2(instanceMatrix[3].x, instanceMatrix[3].z) * 0.37);
 } else if (li >= 12) vSuv = an.z > 0.5 ? position.xy * vec2(sign(fn.z), 1.0) + 0.5 : an.x > 0.5 ? vec2(-position.z * sign(fn.x), position.y) + 0.5 : vec2(0.02);
 else { vec2 q = an.y > 0.72 ? pm.xz : an.x > an.z ? pm.zy : pm.xy; vSuv = q / uScaleL[li] + fract(vec2(instanceMatrix[3].x, instanceMatrix[3].z) * 0.37); }
-tellPiece((instanceMatrix * vec4(transformed, 1.0)).xyz);`);
+vec3 at = vec3(0.0), gone = vec3(0.0);${GIVE_NOW(true)}
+if (gone != vec3(0.0)) tell(at, gone); else tellPiece((instanceMatrix * vec4(transformed, 1.0)).xyz);`);
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>
 precision highp sampler3D; ${TELL_FRAGMENT} uniform sampler3D uNoise3; uniform float uWet; uniform vec3 uHorizon; uniform vec3 uCloudDark; uniform vec3 uCloudLight;
@@ -177,6 +180,16 @@ else if (vEmis > 0.0 && li != 12 && li != 14) totalEmissiveRadiance += diffuseCo
   };
   return m;
 }
+/** For their shadows, which give with them. */
+export function partDepth() {
+  const d = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+  d.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, SWAY, { uTime: U.uTime });
+    s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\nuniform float uTime;${GLSL_GIVE}`).replace('#include <begin_vertex>', `#include <begin_vertex>\nvec3 psc = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));${GIVE_NOW(false)}`);
+  };
+  d.customProgramCacheKey = () => 'partD';
+  return d;
+}
 export const NIGHT = { value: 0 };
 
 export interface Part {
@@ -189,6 +202,11 @@ export interface Part {
   emis: number;
   /** Wind speed (m/s) it takes to tear this piece off. */
   hold: number;
+  /** How it is fixed: along one edge, or not at all but to a hub. Anything else only rattles, this far, metres. */
+  flap?: Flap | 'whirl';
+  shake?: number;
+  /** What it is a part of. */
+  of?: Structure;
   mesh?: THREE.InstancedMesh;
   index: number;
   live: boolean;
@@ -196,6 +214,7 @@ export interface Part {
 
 const REGION = 384;
 const _m = new THREE.Matrix4();
+const _q = new THREE.Quaternion(), _t = new THREE.Quaternion(), _v = new THREE.Vector3(), _w = new THREE.Vector3();
 const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
 
 /** Collects parts, then builds one instanced mesh per primitive per map region so off-screen regions are culled. */
@@ -203,6 +222,9 @@ export class PartField {
   readonly group = new THREE.Group();
   private pending = new Map<string, Part[]>();
   count = 0;
+  /** How many things have been started on. */
+  made = 0;
+  private readonly depth = partDepth();
   /** Every batch. Only those near enough to draw are hung in the scene, because just walking past the rest costs time in every pass. */
   readonly meshes: THREE.InstancedMesh[] = [];
   /** Middle, radius and reach of each batch. */
@@ -224,7 +246,8 @@ export class PartField {
     for (const [k, parts] of this.pending) {
       const [prim, , , reach, round] = k.split('|') as [Prim, ...string[]];
       const geo = (+round ? ROUND[prim]! : GEO[prim]).clone();
-      const surf = new Float32Array(parts.length * 2);
+      const surf = new Float32Array(parts.length * 2), sway = new Float32Array(parts.length * 4);
+      let gives = false;
       const mesh = new THREE.InstancedMesh(geo, this.mat, parts.length);
       const box = new THREE.Box3();
       parts.forEach((p, i) => {
@@ -234,8 +257,14 @@ export class PartField {
         mesh.setColorAt(i, p.color);
         surf[i * 2] = p.tex;
         surf[i * 2 + 1] = p.emis;
+        if (p.of && GIVE[p.of.gives]) {
+          gives = true;
+          sway.set([p.of.id + 1, flapCode(p.flap), p.hold, typeof p.flap === 'object' ? p.flap.far : (p.shake ?? 0)], i * 4);
+        }
         box.expandByPoint(p.pos);
       });
+      geo.setAttribute('iSway', new THREE.InstancedBufferAttribute(sway, 4));
+      if (gives) mesh.customDepthMaterial = this.depth;
       geo.setAttribute('iSurf', new THREE.InstancedBufferAttribute(surf, 2));
       mesh.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
       mesh.boundingSphere.radius += 14;
@@ -249,17 +278,28 @@ export class PartField {
     this.pending.clear();
   }
 
+  /** Only what has changed is sent to the card: a batch can be thousands of pieces, and in a storm several change every frame. */
+  private put(p: Part, m: THREE.Matrix4) {
+    if (!p.mesh) return;
+    const a = p.mesh.instanceMatrix;
+    p.mesh.setMatrixAt(p.index, m);
+    a.addUpdateRange(p.index * 16, 16);
+    a.needsUpdate = true;
+  }
   hide(p: Part) {
     p.live = false;
-    if (!p.mesh) return;
-    p.mesh.setMatrixAt(p.index, ZERO);
-    p.mesh.instanceMatrix.needsUpdate = true;
+    this.put(p, ZERO);
   }
   show(p: Part) {
     p.live = true;
-    if (!p.mesh) return;
-    p.mesh.setMatrixAt(p.index, _m.compose(p.pos, p.quat, p.size));
-    p.mesh.instanceMatrix.needsUpdate = true;
+    this.put(p, _m.compose(p.pos, p.quat, p.size));
+  }
+  /** Turns a door about its hinge, `k` of the way open. */
+  swing({ part: p, edge, axis, far }: Leaf, k: number) {
+    if (!p.live) return;
+    _q.copy(p.quat).multiply(_t.setFromAxisAngle(axis, far * k));
+    _v.copy(edge).applyQuaternion(p.quat).add(p.pos).sub(_w.copy(edge).applyQuaternion(_q));
+    this.put(p, _m.compose(_v, _q, p.size));
   }
   cull(cam: THREE.Vector3, max: number) {
     const near = this.group.children, S = this.spots, { x, z } = cam;
@@ -283,27 +323,40 @@ export interface Collider {
   owner: Structure;
   on: boolean;
 }
+/** One wing of a door: where its hinge is and which way that points, in the piece's own directions, and how far it opens, radians. */
+export interface Leaf { part: Part; edge: THREE.Vector3; axis: THREE.Vector3; far: number }
+/** A way in for people. `way` goes from outside to inside, with `y` the height of the floor there. */
+export interface Door { s: Structure; leaves: Leaf[]; way: THREE.Vector3[]; open: number; busy: number }
 export interface Structure {
   kind: string;
+  /** Its number in this place, which way it faces, and which kind of thing in sway.ts it gives to the wind like. */
+  id: number;
+  rot: number;
+  gives: string;
   x: number; z: number; y: number; r: number;
   parts: Part[];
   colliders: Collider[];
   alive: number;
   touched: boolean;
+  door?: Door;
+  /** The wind that takes its weakest piece, m/s. Looked up again when something has gone. */
+  weak?: number;
   /** Built the first time something heavy gets near. */
   panels?: import('./panels').Panel[];
   /** Hook run once when the storm or the truck takes it apart. */
   onBreak?: () => void;
 }
 
+/** How a part is turned, lit and held on. */
+export interface Fixed { rx?: number; ry?: number; rz?: number; emis?: number; hold?: number; flap?: Flap | 'whirl'; shake?: number }
 /** Places parts in a building's own local frame. */
 export class Builder {
   readonly st: Structure;
   private q = new THREE.Quaternion();
   private up = new THREE.Vector3(0, 1, 0);
-  constructor(readonly field: PartField, kind: string, readonly x: number, public y: number, readonly z: number, readonly rot: number, r: number) {
+  constructor(readonly field: PartField, kind: string, readonly x: number, public y: number, readonly z: number, readonly rot: number, r: number, gives = kind) {
     this.q.setFromAxisAngle(this.up, rot);
-    this.st = { kind, x, z, y, r, parts: [], colliders: [], alive: 0, touched: false };
+    this.st = { kind, id: field.made++, rot, gives, x, z, y, r, parts: [], colliders: [], alive: 0, touched: false };
   }
   /** Stands on the ground the way it slopes there, on wheels `side` to the left and right at `z0` and at `z1`. Comes before the parts. */
   lie(ground: (x: number, z: number) => number, side: number, z0: number, z1: number) {
@@ -314,21 +367,29 @@ export class Builder {
     this.q.setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, Y, Z.crossVectors(X, Y)));
     return this;
   }
-  add(prim: Prim, x: number, y: number, z: number, w: number, h: number, d: number, tex: Tex, color: THREE.ColorRepresentation, o: { rx?: number; ry?: number; rz?: number; emis?: number; hold?: number } = {}) {
+  add(prim: Prim, x: number, y: number, z: number, w: number, h: number, d: number, tex: Tex, color: THREE.ColorRepresentation, o: Fixed = {}) {
     const pos = new THREE.Vector3(x, y, z).applyQuaternion(this.q);
     pos.x += this.x;
     pos.y += this.y;
     pos.z += this.z;
     const quat = new THREE.Quaternion().setFromEuler(new THREE.Euler(o.rx ?? 0, o.ry ?? 0, o.rz ?? 0, 'YXZ')).premultiply(this.q);
     const p = this.field.add({
-      prim, pos, quat, size: new THREE.Vector3(w, h, d), color: new THREE.Color(color), tex, emis: o.emis ?? 0, hold: o.hold ?? clamp(62 - y * 2.2, 30, 62), index: 0, live: true,
+      prim, pos, quat, size: new THREE.Vector3(w, h, d), color: new THREE.Color(color), tex, emis: o.emis ?? 0, hold: o.hold ?? clamp(62 - y * 2.2, 30, 62), flap: o.flap, shake: o.shake ?? (tex === Tex.Brick || tex === Tex.Concrete ? 0.004 : 0.012), of: this.st, index: 0, live: true,
     });
     this.st.parts.push(p);
     this.st.alive++;
     return p;
   }
-  box(x: number, y: number, z: number, w: number, h: number, d: number, tex: Tex, color: THREE.ColorRepresentation, o = {}) {
+  box(x: number, y: number, z: number, w: number, h: number, d: number, tex: Tex, color: THREE.ColorRepresentation, o: Fixed = {}) {
     return this.add('box', x, y, z, w, h, d, tex, color, o);
+  }
+  /** Makes a door of one piece or two, hung on its outer edge `side` (-1 left, 1 right), with the way in from outside: across, up and out from the middle. Behind it is dark. */
+  door(leaves: [part: Part, side: number, far: number, flat?: boolean][], way: [x: number, y: number, z: number][]) {
+    this.st.door = {
+      s: this.st, open: 0, busy: 0,
+      leaves: leaves.map(([part, side, far, flat]) => ({ part, far: far * (flat ? -side : side), edge: new THREE.Vector3((side * part.size.x) / 2, 0, 0), axis: flat ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(0, 1, 0) })),
+      way: way.map(([x, y, z]) => new THREE.Vector3(x, 0, z).applyQuaternion(this.q).add(new THREE.Vector3(this.x, this.y + y, this.z))),
+    };
   }
   collide(x: number, z: number, hx: number, hz: number, y1: number, mass: number) {
     const v = new THREE.Vector3(x, 0, z).applyQuaternion(this.q);
