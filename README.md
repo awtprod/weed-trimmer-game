@@ -35,7 +35,7 @@ Needs WebGL 2. If it runs slowly it lowers its own resolution; Settings has four
 |---|---|
 | `src/game/game.ts` | Rules, scoring, camera, what Weed reacts to |
 | `src/game/missions.ts` | The eight missions, endless and open chase: goals, storm, traffic, medal scores |
-| `src/render/` | How a frame is put together; `steady.ts` gathers it over several, so wires, aerials and leaves hold still |
+| `src/render/` | How a frame is put together; `steady.ts` gathers it over several, so wires, aerials and leaves hold still, and `limbs.ts` keeps heads, hands and the steering wheel sharp in that |
 | `src/storm/` | Tornado movement, cloud and funnel ray-marcher, rain, hail, lightning, dust and leaves on the wind, light moods |
 | `src/world/` | Terrain, roads, buildings, crops, trees, wires, and how they break |
 | `src/world/country.ts` | Gates, tractors, pylons, ponds, old barns and the rest of the countryside |

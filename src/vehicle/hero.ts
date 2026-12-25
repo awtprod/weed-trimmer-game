@@ -5,6 +5,7 @@ import { part } from '../core/assets';
 import { U } from '../storm/shared';
 import { drum } from '../game/probe';
 import { blinks, crisp, neverThin } from '../render/fine';
+import { limber, Limbs } from '../render/limbs';
 import { through } from '../render/steady';
 import { CAB } from './cab';
 import { Mesher } from './mesher';
@@ -165,6 +166,7 @@ export class Hero {
   private rack: THREE.Mesh[] = [];
   readonly cabin = new THREE.Group();
   private readonly helm = new THREE.Group();
+  private readonly turning = new Limbs([this.helm]);
   /** The lid of the laptop, from its hinge up. */
   private readonly lid = new THREE.Group();
   /** Armour steel. Vertex red is body paint, green is trim, the rest is literal; alpha is baked occlusion. */
@@ -228,7 +230,7 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`));
     const gear = new THREE.MeshStandardMaterial({ map: gs.map, roughnessMap: gs.roughnessMap, metalnessMap: gs.metalnessMap, metalness: 1, roughness: 1 });
     const chassis = put(framePart, gear);
     // The steering wheel comes in one mesh with the seats and the dash, and it has to turn.
-    const w0 = CAB.helm, [helm, inside] = takeOut(part('hero', 'cabin')!.geo, _a.copy(w0.made).setX(w0.made.x + w0.r)), rim = new THREE.Mesh(soften(helm, 0.75), gear);
+    const w0 = CAB.helm, [helm, inside] = takeOut(part('hero', 'cabin')!.geo, _a.copy(w0.made).setX(w0.made.x + w0.r)), rim = new THREE.Mesh(soften(helm, 0.75), limber(gear.clone(), this.turning, 0));
     rim.position.copy(w0.made).negate();
     this.helm.position.copy(w0.at);
     this.helm.add(rim);
@@ -537,6 +539,14 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`));
   /** Shows this many probes on the roof. */
   load(n: number) {
     this.rack.forEach((q, i) => (q.visible = i >= this.rack.length - n));
+  }
+
+  /** For each picture: whoever sits in the cab, and the steering wheel, say how they move in it. `along` is how the truck has moved, and `turn` counts the pictures. */
+  stir(along: THREE.Matrix4 | null, turn: number) {
+    this.turning.look(along, turn);
+    // From outside they are drawn in a plainer way, which has no use for this.
+    if (this.weed.detail !== 'far') this.weed.limbs.look(along, turn);
+    if (this.driver.detail !== 'far') this.driver.limbs.look(along, turn);
   }
 
   repair() {

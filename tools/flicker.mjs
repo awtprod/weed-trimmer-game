@@ -2,7 +2,7 @@
 // "flicker" is how much more it changes from one frame to the next than it should, "error" how far off it is, both in 1/255ths and by part of the picture; "pops" is the share of
 // pixels that jump when they should not. Soft detail that moves counts as error, not as flicker.
 // node tools/flicker.mjs [tag] [scene,scene…]   SIZE=1400x700  Q=high@0.85 (quality @ picture size)   LIMIT=frames measured
-// Scenes: title creep drive look still cab glass road rain night dust trailer, gale and lines with the storm right beside the road, and fell bits hail pellets folk herd probe cars whip cut for what might leave a trail.
+// Scenes: title creep drive look still cab weed hands glass road rain night dust trailer, gale and lines with the storm right beside the road, and fell bits hail pellets folk herd probe cars whip cut for what might leave a trail.
 // A third number in SIZE is how many pixels the screen has to a point. "moves by itself" is how much the fine drawing changes. --at=600 measures as if the game had been running that many seconds.
 // --out=1.25 shows the picture at another size (pixels to a point), --lod=0 pins how sharp textures are read. --dry saves no pictures. --try="this=>that" changes a line of the shader that gathers the picture (render/steady.ts) before measuring.
 // --heat=40 brings out the last faint flicker in the heat map (5 is usual). --js="…" runs something in the game first. --strip=1230,790,140,80 also saves the last six pictures of one place (left, top, width, height on a 2800x1400 screen) in a row, above the fine drawings of them.
@@ -15,7 +15,8 @@ const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args
 const c = await b.newContext({ viewport: { width, height }, deviceScaleFactor: dpr }), p = await c.newPage(); let n = 0;
 p.on('pageerror', (e) => console.log('ERR', e.stack?.slice(0, 700)));
 p.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !m.text().includes('ReadPixels') && n++ < 4) console.log(`[${m.type()}]`, (m.text().match(/ERROR:.*/g)?.slice(0, 6).join(' | ') ?? m.text()).slice(0, 900)); });
-await p.addInitScript((q) => localStorage.setItem('back-up-save', JSON.stringify({ v: 1, seenHelp: true, quality: q, place: 'pines' })), quality);
+// Chance is the same every time, so that two versions of the game are measured on the same scene.
+await p.addInitScript((q) => { let s = 7; Math.random = () => ((s = (s * 16807) % 2147483647) - 1) / 2147483646; window.again = () => (s = 7); localStorage.setItem('back-up-save', JSON.stringify({ v: 1, seenHelp: true, quality: q, place: 'pines' })); }, quality);
 await p.goto((process.env.URL || 'http://127.0.0.1:5199/') + '?manual'); await p.waitForFunction(() => window.bu, null, { timeout: 90000 });
 await p.addScriptTag({ content: readFileSync('tools/driver.js', 'utf8') });
 await p.evaluate(({ W, H, scale }) => {
@@ -72,6 +73,12 @@ await p.evaluate(({ W, H, scale }) => {
       const tick = (dt = 1 / 60) => { g.truck.health = 100; g.drops?.splice?.(0); if (rain !== undefined) { bu.wx.rainAmount = rain; } bu.U.uFlash.value = 0; g.update(dt); bu.U.uTime.value += dt; if (rain !== undefined) bu.wx.rainAmount = rain; };
       for (let t = 0; t < secs * 60; t++) { tick(); bu.world.storm?.(1 / 60); bu.world.debris.update(1 / 60); } return tick;
     },
+    /** From the driver's seat, looking to the right and up by so much, with Weed talking and the wheel going to and fro. */
+    seat(x, y) {
+      const t = fl.go({ mission: 'backup', place: 'mulch', mode: 'cab', secs: 5, speed: 9 }), was = bu.input.poll; bu.input.poll = () => { was(); bu.input.steer = Math.sin(bu.U.uTime.value * 1.6) * 0.3; };
+      Object.defineProperty(bu.voice, 'level', { get: () => 0.5 + 0.5 * Math.sin(bu.U.uTime.value * 9), set() {}, configurable: true });
+      return () => { Object.assign(bu.input.look, { x, y }); t(); };
+    },
     /** Standing on a road of Mulch with the edge of the core `gap` metres off, so that all there is moves in its wind. */
     beside({ road, s, at, gap = 80 }) {
       const tick = fl.go({ mission: 'backup', place: 'mulch', speed: 0, secs: 0.2 }), t = g.tornado, L = bu.world.land, q = road ? L.roads.at(L.roads.roads.find((r) => r.id === road), s) : { x: at[0], z: at[1], tx: 1, tz: 0 }, x = q.x - q.tz * 1.8, z = q.z + q.tx * 1.8;
@@ -88,6 +95,8 @@ const SCENES = {
   look: () => { const t = fl.go({ mission: 'shot', place: 'flint', speed: 0, secs: 3 }); let a = 0; const c = bu.game.cam, q = new bu.THREE.Quaternion(), Y = new bu.THREE.Vector3(0, 1, 0); return [() => { t(); a += 0.004; const o = bu.game.truck.p.clone().setY(c.position.y); c.position.sub(o).applyAxisAngle(Y, a).add(o); c.quaternion.premultiply(q.setFromAxisAngle(Y, a)); }, 24]; },
   still: () => [fl.go({ mission: 'convoy', place: 'corn', speed: 0, secs: 3 }), 30],
   cab: () => [fl.go({ mission: 'backup', place: 'mulch', mode: 'cab', secs: 6, speed: 9 }), 24],
+  weed: () => [fl.seat(1, -0.12), 40],
+  hands: () => [fl.seat(0.2, -0.6), 40],
   glass: () => { const t = fl.go({ mission: 'backup', place: 'pines', mode: 'cab', secs: 6, speed: 12, rain: 0.8 }), w = bu.game.shield; w.star(0.3, 0.55, 9); w.star(0.72, 0.4, 22); bu.game.skies.force('pour', 99, true); return [t, 90]; },
   road: () => [fl.go({ mission: 'convoy', place: 'corn', mode: 'road', secs: 6 }), 24],
   rain: () => [fl.go({ mission: 'finale', place: 'mulch', rain: 0.9, secs: 6, speed: 8 }), 24],
@@ -126,7 +135,7 @@ const place = flags.find((f) => f.startsWith('--strip='))?.slice(8).split(',').m
 await p.evaluate((k) => { if (k) window.HEAT = k; }, flag('heat'));
 const total = {};
 for (const s of which.split(',')) {
-  const t0 = Date.now(), r = await p.evaluate(`(() => { const [step, warm] = (${SCENES[s]})(); return fl.measure(step, ${N}, warm); })()`);
+  const t0 = Date.now(), r = await p.evaluate(`(() => { again(); const [step, warm] = (${SCENES[s]})(); return fl.measure(step, ${N}, warm); })()`);
   if (r.strip) save(`${s}-strip`, r.strip);
   if (!flags.includes('--dry')) { save(`${s}-heat`, r.heat); save(`${s}-err`, r.err); save(`${s}-img`, r.img); save(`${s}-fine`, r.fine); }
   const f = (o) => (o ? `${String(o.flicker).padStart(5)} ${String(o.error).padStart(5)} ${String(o.pops).padStart(5)}%` : '                   ');

@@ -342,7 +342,7 @@ async function main() {
       lit = now;
       if (last3.distanceToSquared(c) >= 12) st.cut();
       for (const [o, mid, half] of game.hero.loose) st.follow(o, mid, half);
-      st.follow(game.hero.root, TRUCK_MID, TRUCK_HALF);
+      game.hero.stir(st.follow(game.hero.root, TRUCK_MID, TRUCK_HALF), st.count);
       if (game.trailer.on) st.follow(game.trailer.dish, DISH_MID, DISH_HALF), st.follow(game.trailer.group, TOW_MID, TOW_HALF);
       for (const q of game.probes) if (q.loose) st.follow(q.drum, DRUM_MID, DRUM_HALF);
       near.length = 0;
@@ -414,14 +414,20 @@ async function main() {
   const ready = new Set<string>(), shade = () => (light.mood.look.night > 0.01 ? 'night' : 'day');
   const prime = () => {
     ready.add(shade());
-    const cine = game.cine, near = game.hero.weed.detail;
+    const cine = game.cine, crew = [game.hero.weed, game.hero.driver], near = crew.map((p) => p.detail);
     game.cine = false;
     $('hud').hidden = false;
     layout();
-    game.hero.weed.setDetail('full');
+    for (const p of crew) p.setDetail('full');
     frame = 0;
-    warm(r, [{ scene: world.scene, cam: game.cam, target: view.scene }, { scene: wx.scene, cam: game.cam, target: view.front }, { scene: world.scene, cam: game.pipCam, target: pip.scene }], [world.debris.group, game.traffic.group, game.cattle.group, game.crowd.group, game.trailer.group], () => draw(1 / 60));
-    game.hero.weed.setDetail(near);
+    warm(r, [{ scene: world.scene, cam: game.cam, target: view.scene }, { scene: wx.scene, cam: game.cam, target: view.front }, { scene: world.scene, cam: game.pipCam, target: pip.scene }], [world.debris.group, game.traffic.group, game.cattle.group, game.crowd.group, game.trailer.group], () => {
+      draw(1 / 60);
+      // From the driver's seat, the driver has no head.
+      game.hero.driver.headless(true);
+      draw(1 / 60);
+    });
+    game.hero.driver.headless(game.inCab);
+    crew.forEach((p, i) => p.setDetail(near[i]));
     game.cine = cine;
   };
   // Behind the title there is no traffic yet, so only what the title shows is drawn here.

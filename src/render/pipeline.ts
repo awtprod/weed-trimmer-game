@@ -590,7 +590,7 @@ export class View {
     c.uNear.value = cam.near;
     if (st) (c.uSpot.value as THREE.Vector2).set(st.spot.x / this.w, st.spot.y / this.h);
     this.pComp.draw(r, this.comp);
-    if (st) st.draw(r, this.comp, this.scene.depthTexture!, this.invJ, this.before, cam.near, cam.far);
+    if (st) st.draw(r, this.comp, this.scene.depthTexture!, this.invJ, this.before, this.pos, cam.near, cam.far);
     const pic = st ? st.color : this.comp.texture;
     // The steady picture is big, and slow to read here and there. So it is read once into a small copy, and both the glass and the glow go by that.
     const small = !!st && this.mips.length > 0;

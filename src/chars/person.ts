@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { clamp, damp, lerp, sat, smooth, spring } from '../core/math';
 import { CAB, keepIn, SOLID } from '../vehicle/cab';
 import { ghostly } from '../render/fine';
+import { limber, Limbs } from '../render/limbs';
 import { Mesher } from '../vehicle/mesher';
 import { Rig, shape, type Side } from './rig';
 
@@ -143,9 +144,12 @@ export class Person {
   private gaze = 0;
   private gazeT = 0;
   private seed = Math.random() * 100;
+  /** How every bone moves from one picture to the next. All of the meshes hang on the same ones. */
+  readonly limbs: Limbs;
 
   constructor(readonly kind: 'weed' | 'driver') {
     this.rig = new Rig(kind);
+    this.limbs = new Limbs(this.rig.meshes[0].skeleton.bones);
     const hip = this.rig.at.get('thigh_l')!.clone().add(this.rig.at.get('thigh_r')!).multiplyScalar(0.5);
     this.rig.root.position.sub(hip);
     this.hip = hip;
@@ -204,6 +208,7 @@ export class Person {
         m.morphTargetInfluences = nearInf;
       }
       if (nearDic && nearInf) this.faces.push({ inf: nearInf, dic: nearDic });
+      limber(mat, this.limbs, -1, nearInf && this.limbs.face(nearInf));
       const farMat = new THREE.MeshLambertMaterial({
         map: mat.map,
         color: mat.color,
@@ -278,7 +283,7 @@ export class Person {
       x.cyl(s * 0.081, y, z, 0.034, 0.02, '#1c1d1f', [0, 0, Math.PI / 2], 0.036, 28).cyl(s * 0.0945, y, z, 0.031, 0.01, K, [0, 0, Math.PI / 2], 0.033, 28).cyl(s * 0.1, y, z, 0.022, 0.004, '#2e3134', [0, 0, Math.PI / 2], 0.026, 24).cyl(s * 0.1025, y, z, 0.009, 0.002, '#a02a1e', [0, 0, Math.PI / 2], 0.009, 16);
     }
     x.tube([[0.094, y - 0.018, z + 0.01], [0.089, y - 0.05, z + 0.052], [0.066, y - 0.073, z + 0.09], [0.043, y - 0.078, z + 0.109]], 0.0021, K, 6).ball(0.038, y - 0.078, z + 0.112, 0.0095, 0.008, 0.0095, '#0b0c0c', 12);
-    this.headsetStd = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45 });
+    this.headsetStd = limber(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45 }), this.limbs, this.rig.meshes[0].skeleton.bones.indexOf(this.rig.bones.get('head')!));
     this.headsetFar = new THREE.MeshLambertMaterial({ vertexColors: true });
     this.headsetMesh = new THREE.Mesh(x.build(), this.headsetStd);
     g.add(this.headsetMesh);

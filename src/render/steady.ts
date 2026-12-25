@@ -16,9 +16,10 @@ void tell(vec3 at, vec3 moved){
   vec3 a = (viewMatrix * vec4(at, 1.0)).xyz, d = (viewMatrix * vec4(moved, 0.0)).xyz; float z = max(-a.z, 0.2);
   vGo = vec2(projectionMatrix[0][0], projectionMatrix[1][1]) * (d.xy + a.xy * d.z / z) / z * uStep.yz * 0.5;
 }`;
-export const TELL_FRAGMENT = /* glsl */ `
-uniform vec3 uStep; varying vec2 vGo;
+export const TELL_BACK = /* glsl */ `
+varying vec2 vGo;
 float told(){ if (uStep.x <= 0.0) return 1.0; vec2 g = abs(vGo); if (max(g.x, g.y) > 16.0) return 65504.0; ivec2 i = ivec2(sign(vGo) * sqrt(g / 16.0) * 59.0 + 59.5); return unpackHalf2x16(uint(0x4400 + i.x * 119 + i.y)).x; }`;
+export const TELL_FRAGMENT = `\nuniform vec3 uStep;${TELL_BACK}`;
 /**
  * Trees go over from model to picture by dots, more and more of one and fewer of the other. A dot says how far that has got, so that it is blended with those beside it
  * instead of being followed as if it were a leaf. That takes 32 numbers more, above all of those.
@@ -127,6 +128,7 @@ void main(){
 const CARRY = /* glsl */ `precision highp float; in vec2 vUv; layout(location = 0) out vec4 outColor; layout(location = 1) out vec4 outZ; uniform sampler2D uTex; uniform sampler2D uZ; void main(){ outColor = texture(uTex, vUv); outZ = texture(uZ, vUv); }`;
 
 const _m = new THREE.Matrix4();
+const _w = new THREE.Matrix4();
 const van = (n: number, b: number) => { let f = 1, v = 0; for (; n; n = Math.floor(n / b)) v += (f /= b) * (n % b); return v - 0.5; };
 
 /**
@@ -145,7 +147,7 @@ export class Steady {
     const m = () => Array.from({ length: MOST }, () => new THREE.Matrix4());
     this.pass = new Pass(RESOLVE, {
       uTex: { value: null }, uDepth: { value: null }, uOld: { value: null }, uOldZ: { value: null }, uIn: { value: new THREE.Vector2() }, uOut: { value: new THREE.Vector2() }, uJ: { value: this.spot },
-      uInvJ: { value: null }, uPrev: { value: null }, uNear: { value: 1 }, uFar: { value: 1 }, uKeep: { value: 0 }, uCalm: { value: 1 }, uMoveN: { value: 0 }, uMoveBox: { value: m() }, uMovePrev: { value: m() },
+      uInvJ: { value: new THREE.Matrix4() }, uPrev: { value: new THREE.Matrix4() }, uNear: { value: 1 }, uFar: { value: 1 }, uKeep: { value: 0 }, uCalm: { value: 1 }, uMoveN: { value: 0 }, uMoveBox: { value: m() }, uMovePrev: { value: m() },
     });
   }
   /** The picture, and in its last channel how much of the light there glows. */
@@ -181,15 +183,22 @@ export class Steady {
     this.moving.length = 0;
     this.at++;
   }
-  /** Follows something that moves by itself: all that is within `half` of the point `mid`, in its own space. A part that turns on something else comes before it. */
-  follow(o: THREE.Object3D, mid: THREE.Vector3, half: THREE.Vector3) {
+  /** How many pictures have been drawn. */
+  get count() { return this.at; }
+  /**
+   * Follows something that moves by itself: all that is within `half` of the point `mid`, in its own space. A part that turns on something else comes before it. Hands back how it has
+   * moved since the last picture, for as long as nothing else is asked for, or null if it was not in that one.
+   */
+  follow(o: THREE.Object3D, mid: THREE.Vector3, half: THREE.Vector3): THREE.Matrix4 | null {
     let k = this.known.get(o);
     if (!k) this.known.set(o, (k = { now: new THREE.Matrix4(), was: new THREE.Matrix4(), half, at: -9 }));
     k.was.copy(k.now);
     k.now.copy(o.matrixWorld).multiply(_m.makeTranslation(mid.x, mid.y, mid.z));
-    if (k.at !== this.at - 1) k.was.copy(k.now);
+    const seen = k.at === this.at - 1;
+    if (!seen) k.was.copy(k.now);
     k.at = this.at;
     this.moving.push(k);
+    return seen ? _w.copy(k.was).invert().premultiply(k.now) : null;
   }
   /**
    * From 1, for light that holds still, to 0 when it has just jumped, as it does under lightning. Then open sky forgets the last picture. All that stands before it takes to the new light at once,
@@ -206,16 +215,21 @@ export class Steady {
     this.spot.set(van(this.turn, 2), van(this.turn, 3));
   }
 
-  draw(r: THREE.WebGLRenderer, from: THREE.WebGLRenderTarget, depth: THREE.Texture, inv: THREE.Matrix4, prev: THREE.Matrix4, near: number, far: number) {
+  /**
+   * `inv` leads from this picture to the world, `prev` from there to the last one, and `eye` is where the camera is. The graphics card works out where things are only to a part in ten
+   * million, which a mile from the middle of the map is a fraction of a millimetre. That shows on a hand half a metre away, so on the card everything is measured from the eye.
+   */
+  draw(r: THREE.WebGLRenderer, from: THREE.WebGLRenderTarget, depth: THREE.Texture, inv: THREE.Matrix4, prev: THREE.Matrix4, eye: THREE.Vector3, near: number, far: number) {
     const u = this.pass.u, [a, b] = this.sets;
+    _w.makeTranslation(eye.x, eye.y, eye.z);
     u.uTex.value = from.texture;
     u.uDepth.value = depth;
     u.uOld.value = a.textures[0];
     u.uOldZ.value = a.textures[1];
     u.uIn.value.set(from.width, from.height);
     u.uOut.value.set(b.width, b.height);
-    u.uInvJ.value = inv;
-    u.uPrev.value = prev;
+    (u.uInvJ.value as THREE.Matrix4).makeTranslation(-eye.x, -eye.y, -eye.z).multiply(inv);
+    (u.uPrev.value as THREE.Matrix4).multiplyMatrices(prev, _w);
     u.uNear.value = near;
     u.uFar.value = far;
     u.uKeep.value = this.past ? 1 : 0;
@@ -225,7 +239,7 @@ export class Steady {
     for (let i = 0; i < n; i++) {
       const { now, was, half } = this.moving[i];
       // Scaled so that inside the box is anything from -1 to 1.
-      (u.uMoveBox.value[i] as THREE.Matrix4).copy(now).scale(half).invert();
+      (u.uMoveBox.value[i] as THREE.Matrix4).copy(now).scale(half).invert().multiply(_w);
       (u.uMovePrev.value[i] as THREE.Matrix4).multiplyMatrices(prev, was).scale(half);
     }
     this.pass.draw(r, b);
