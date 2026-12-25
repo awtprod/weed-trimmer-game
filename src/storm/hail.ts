@@ -1,18 +1,25 @@
 import * as THREE from 'three';
 import { hypot } from '../core/math';
 import { followed } from '../render/fine';
+import { BIG } from './fx';
 import { U } from './shared';
 
-const MAX = 420, REACH = 26;
-interface Stone { on: boolean; still: boolean; r: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; ax: number; az: number; spin: number; age: number; sx: number; sy: number }
+/** How many can lie on the ground, how far round the camera they come down, and from what speed on, in m/s, one is only a streak to the eye. */
+const LIE = 640, REACH = 26, FAST = 9;
+interface Stone { on: boolean; r: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; ax: number; az: number; spin: number; turn: number; age: number; sx: number; sy: number; /** Seconds since it found no room to lie down. */ end: number }
 export interface Target { inv: THREE.Matrix4; world: THREE.Matrix4; vx: number; vz: number }
 
 /** How fast a stone of this size falls, m/s. */
 export const fallSpeed = (cm: number) => 8.39 * cm ** 0.67;
+/**
+ * How much of its speed a stone keeps when it hits something hard. Ice is a poor ball: stones up to 2 cm came back at a quarter of the speed they fell at, one of 5 cm at a few hundredths off steel,
+ * because the bigger it is the more of it is crushed. Off a road it does a little better than off a plate, so the way down between the two is gentle.
+ */
+const keeps = (cm: number) => 0.25 * (2 / Math.max(2, cm)) ** 0.7 * (0.55 + 0.9 * Math.random());
 
 /** One frozen lump: a round core with the knobs that grow on big stones, milky in places and clear in others. */
-function lump() {
-  const g = new THREE.IcosahedronGeometry(1, 2), p = g.getAttribute('position'), col = new Float32Array(p.count * 3), v = new THREE.Vector3();
+function lump(fine: number) {
+  const g = new THREE.IcosahedronGeometry(1, fine), p = g.getAttribute('position'), col = new Float32Array(p.count * 3), v = new THREE.Vector3();
   const knobs = Array.from({ length: 15 }, (_, i) => { const y = 1 - (2 * (i + 0.5)) / 15, a = i * 2.39996 + 0.7 * Math.sin(i * 5.1), r = Math.sqrt(1 - y * y); return new THREE.Vector4(r * Math.cos(a), y, r * Math.sin(a), 0.12 + 0.2 * Math.abs(Math.sin(i * 12.99))); });
   for (let i = 0; i < p.count; i++) {
     v.fromBufferAttribute(p, i).normalize();
@@ -33,11 +40,17 @@ function lump() {
   return g;
 }
 
-/** Big hail as real stones: they fall as fast as stones that size do, bounce, roll, burst on the road, and lie there melting. */
+/** What is drawn of the stones that are falling, see fx.ts. */
+export interface Falling { at: THREE.InstancedBufferAttribute; go: THREE.InstancedBufferAttribute; mesh: THREE.Mesh }
+
+/**
+ * Big hail as real stones: they fall as fast as stones that size do, hop once or twice, roll, burst on the road, and lie there melting. As long as one falls it is drawn as a streak, see fx.ts,
+ * and from the moment it hits as a lump.
+ */
 export class Hailstones {
   readonly mesh: THREE.InstancedMesh;
-  private readonly go = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 3), 3);
-  private readonly list: Stone[] = Array.from({ length: MAX }, () => ({ on: false, still: false, r: 0.02, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, ax: 1, az: 0, spin: 0, age: 0, sx: 1, sy: 1 }));
+  private readonly go = new THREE.InstancedBufferAttribute(new Float32Array(BIG * 3), 3);
+  private readonly list: Stone[] = Array.from({ length: BIG }, () => ({ on: false, r: 0.02, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, ax: 1, az: 0, spin: 0, turn: 0, age: 0, sx: 1, sy: 1, end: 0 }));
   private next = 0;
   private due = 0;
   private aim = 0;
@@ -46,36 +59,107 @@ export class Hailstones {
   private readonly v = new THREE.Vector3();
   private readonly u = new THREE.Vector3();
   private readonly s = new THREE.Vector3();
+  /** Those that have come to rest. They stay put, so each is written down once, and after that only looked at now and then. */
+  private readonly flat: THREE.InstancedMesh;
+  private readonly lying = Array.from({ length: LIE }, () => ({ x: 0, z: 0, t: 0, m: new THREE.Matrix4() }));
+  private full = 0;
+  private look = 0;
+  private time = 0;
   /** Stones a second falling around the camera, and their size. */
   rate = 0;
   cm = 4;
   onHit: (at: THREE.Vector3, cm: number, where: 'truck' | 'road' | 'ground', dist: number, local: THREE.Vector3) => void = () => {};
 
-  constructor(scene: THREE.Scene, private ground: (x: number, z: number) => number, private onRoad: (x: number, z: number) => boolean) {
-    this.mesh = new THREE.InstancedMesh(lump(), followed(new THREE.MeshPhysicalMaterial({ vertexColors: true, color: '#f4fafc', emissive: '#8fa3aa', emissiveIntensity: 0.1, roughness: 0.32, metalness: 0, clearcoat: 0.5, clearcoatRoughness: 0.2, envMapIntensity: 1.5 })), MAX);
+  constructor(scene: THREE.Scene, private ground: (x: number, z: number) => number, private onRoad: (x: number, z: number) => boolean, private falling: Falling) {
+    const ice = followed(new THREE.MeshPhysicalMaterial({ vertexColors: true, color: '#f4fafc', emissive: '#8fa3aa', emissiveIntensity: 0.1, roughness: 0.32, metalness: 0, clearcoat: 0.5, clearcoatRoughness: 0.2, envMapIntensity: 1.5 }));
+    this.mesh = new THREE.InstancedMesh(lump(2), ice, BIG);
     this.go.setUsage(THREE.DynamicDrawUsage);
     this.mesh.geometry.setAttribute('aGo', this.go);
-    this.mesh.frustumCulled = false;
-    this.mesh.count = 0;
-    this.mesh.receiveShadow = true;
-    scene.add(this.mesh);
+    this.flat = new THREE.InstancedMesh(lump(1), ice, LIE);
+    this.flat.instanceMatrix.onUpload(() => (this.whole = false));
+    for (const m of [this.mesh, this.flat]) {
+      m.frustumCulled = m.visible = false;
+      m.count = 0;
+      m.receiveShadow = true;
+      scene.add(m);
+    }
   }
 
   clear() {
     for (const s of this.list) s.on = false;
-    this.rate = 0;
-    this.mesh.count = 0;
+    this.rate = this.due = this.aim = this.full = 0;
+    this.mesh.count = this.flat.count = 0;
+    this.mesh.visible = this.flat.visible = this.falling.mesh.visible = false;
   }
 
+  /** How many are falling, how many hop about, and how many lie there. */
+  get counts() { return [(this.falling.mesh.geometry as THREE.InstancedBufferGeometry).instanceCount * +this.falling.mesh.visible, this.mesh.count, this.full]; }
+
   private drop(x: number, z: number, up: number) {
-    const s = this.list[this.next];
-    this.next = (this.next + 1) % MAX;
+    // The next one that is not in use. If all of them are in the air, this one does not come.
+    let s: Stone | null = null;
+    for (let k = 0; k < BIG && !s; k++) {
+      const c = this.list[(this.next = (this.next + 1) % BIG)];
+      if (!c.on) s = c;
+    }
+    if (!s) return;
     const cm = this.cm * (0.55 + 0.6 * Math.random() ** 0.8), a = Math.random() * 6.283, w = U.uWind.value;
     const vy = -fallSpeed(cm), t = up / -vy, vx = w.x * 0.7, vz = w.y * 0.7;
-    Object.assign(s, { on: true, still: false, r: cm / 200, x: x - vx * t, y: this.ground(x, z) + up, z: z - vz * t, vx, vy, vz, ax: Math.cos(a), az: Math.sin(a), spin: 4 + Math.random() * 16, age: 0, sx: 0.85 + Math.random() * 0.3, sy: 0.75 + Math.random() * 0.35 });
+    Object.assign(s, { on: true, r: cm / 200, x: x - vx * t, y: this.ground(x, z) + up, z: z - vz * t, vx, vy, vz, ax: Math.cos(a), az: Math.sin(a), spin: 4 + Math.random() * 16, turn: Math.random() * 6.283, age: 0, sx: 0.85 + Math.random() * 0.3, sy: 0.75 + Math.random() * 0.35, end: 0 });
+  }
+
+  /** How one that hops or rolls is turned and how big it is. */
+  private pose(s: Stone) {
+    this.q.setFromAxisAngle(this.u.set(s.ax, 0, s.az), s.turn);
+    const r = s.end ? s.r * Math.max(0, 1 - s.end / 0.7) : s.r;
+    return this.m.compose(this.v.set(s.x, s.y, s.z), this.q, this.s.set(r * s.sx, r * s.sy, r));
+  }
+
+  /** A stone has come to rest. The one farthest off of a few makes room for it. If those are close by too, the ground is as full as it gets, and this one melts. */
+  private lie(s: Stone, cam: THREE.Vector3) {
+    let i = this.full, far = 1e9;
+    if (i >= LIE) {
+      far = -1;
+      for (let k = 0; k < 9; k++) {
+        const j = Math.floor(Math.random() * LIE), o = this.lying[j], d = hypot(o.x - cam.x, o.z - cam.z);
+        if (d > far) { far = d; i = j; }
+      }
+      if (far < 15 || hypot(s.x - cam.x, s.z - cam.z) > far) return false;
+    } else this.full++;
+    const o = this.lying[i];
+    Object.assign(o, { x: s.x, z: s.z, t: this.time });
+    o.m.copy(this.pose(s));
+    this.note(i, o.m);
+    return true;
+  }
+  private note(i: number, m: THREE.Matrix4) {
+    const a = this.flat.instanceMatrix;
+    this.flat.setMatrixAt(i, m);
+    a.needsUpdate = true;
+    // Nothing has been drawn for a while: what is waiting for the card is better sent in one piece, and that is what no list at all means.
+    if (a.updateRanges.length > 900) { a.clearUpdateRanges(); this.whole = true; }
+    if (!this.whole) a.addUpdateRange(i * 16, 16);
+  }
+  private whole = false;
+
+  /** Over a minute or two they melt. A few are looked after in every picture, so that each has its turn about once a second. */
+  private melt(cam: THREE.Vector3) {
+    for (let k = Math.min(12, this.full); k > 0 && this.full; k--) {
+      const i = (this.look = (this.look + 1) % this.full), o = this.lying[i], left = 1 - (this.time - o.t - 45) / 80;
+      if (left < 0.12 || Math.abs(o.x - cam.x) > 90 || Math.abs(o.z - cam.z) > 90) {
+        // The last one takes its place.
+        const e = this.lying[--this.full];
+        this.lying[i] = e;
+        this.lying[this.full] = o;
+        this.note(i, e.m);
+      } else if (left < 1) this.note(i, this.m.copy(o.m).scale(this.s.setScalar(left)));
+    }
+    this.flat.count = this.full;
+    this.flat.visible = this.full > 0;
   }
 
   update(dt: number, cam: THREE.Vector3, look: THREE.Vector3, truck: Target) {
+    this.time += dt;
     // The ones you will see: around the camera, mostly in front of it, and further along if it is moving.
     this.due = Math.min(12, this.due + this.rate * dt);
     while (this.due > 1) {
@@ -91,85 +175,92 @@ export class Hailstones {
       const t = 15 / fallSpeed(this.cm);
       this.drop(this.v.x + truck.vx * t, this.v.z + truck.vz * t, 15);
     }
-    let n = 0;
-    const near = REACH * 2.4;
+    let n = 0, f = 0;
+    const near = REACH * 2.4, { at, go, mesh } = this.falling;
     for (const s of this.list) {
       if (!s.on) continue;
       s.age += dt;
-      if (Math.abs(s.x - cam.x) > near || Math.abs(s.z - cam.z) > near || s.age > 45) {
+      if (Math.abs(s.x - cam.x) > near || Math.abs(s.z - cam.z) > near || (s.end && (s.end += dt) > 0.7)) {
         s.on = false;
         continue;
       }
-      let stretch = 0;
-      if (!s.still) {
-        s.vy -= s.vy < -fallSpeed(s.r * 200) ? 0 : 9.81 * dt;
+      if (!s.end) {
+        if (s.vy > -fallSpeed(s.r * 200)) s.vy -= 9.81 * dt;
         const y0 = s.y;
+        s.turn += s.spin * dt;
         s.x += s.vx * dt;
         s.y += s.vy * dt;
         s.z += s.vz * dt;
         this.hitTruck(s, y0, truck);
         const g = this.ground(s.x, s.z) + s.r * 0.7;
         if (s.y < g) {
-          const v = -s.vy;
+          const v = -s.vy, road = this.onRoad(s.x, s.z);
           s.y = g;
           if (v > 6) {
-            const road = this.onRoad(s.x, s.z), d = hypot(s.x - cam.x, s.z - cam.z);
+            const d = hypot(s.x - cam.x, s.z - cam.z), k = keeps(s.r * 200) * (road ? 1 : 0.33), a = Math.random() * 6.283, o = v * (road ? 0.1 : 0.04) * Math.random();
             this.onHit(this.v.set(s.x, g, s.z), s.r * 200, road ? 'road' : 'ground', d, this.u);
             // Ice that size often bursts on pavement. The biggest piece is what is left.
             if (road && s.r > 0.018 && Math.random() < 0.3) { s.r *= 0.55; s.sy = 0.55; }
-            const k = road ? 0.3 + Math.random() * 0.14 : 0.1 + Math.random() * 0.13, a = Math.random() * 6.283, o = v * (road ? 0.13 : 0.06) * Math.random();
             s.vy = v * k;
             s.vx = s.vx * 0.5 + Math.cos(a) * o;
             s.vz = s.vz * 0.5 + Math.sin(a) * o;
           } else if (v > 0.7) {
-            s.vy = v * 0.3;
+            s.vy = v * (road ? 0.3 : 0.15);
             s.vx *= 0.6;
             s.vz *= 0.6;
           } else {
-            const f = Math.exp(-3.5 * dt);
+            const f = Math.exp((road ? -3.5 : -9) * dt);
             s.vy = 0;
             s.vx *= f;
             s.vz *= f;
-            s.spin = hypot(s.vx, s.vz) / s.r;
-            if (s.vx * s.vx + s.vz * s.vz < 0.02) s.still = true;
+            const w = hypot(s.vx, s.vz);
+            if (s.spin !== w / s.r && w > 0.1) { s.ax = s.vz / w; s.az = -s.vx / w; }
+            s.spin = w / s.r;
+            if (s.vx * s.vx + s.vz * s.vz < 0.02) {
+              s.vx = s.vz = 0;
+              if (this.lie(s, cam)) { s.on = false; continue; }
+              s.end = 1e-3;
+            }
           }
-        } else if (s.vy < -9) stretch = Math.min(1.7, (-s.vy / 95) * 0.5 / s.r * 0.35);
+        }
       }
-      const melt = s.age > 25 ? 1 - (s.age - 25) / 22 : 1, r = s.r * melt;
-      this.q.setFromAxisAngle(this.u.set(s.ax, 0, s.az), s.spin * (s.still ? 1 : s.age) + s.sx * 9);
-      // A falling stone is a short streak to the eye and to a camera.
-      if (stretch > 0.05) this.q.setFromAxisAngle(this.u.set(0, 1, 0), s.spin * s.age);
-      this.m.compose(this.v.set(s.x, s.y, s.z), this.q, this.s.set(r * s.sx, r * (s.sy + stretch), r));
-      if (s.still) this.go.setXYZ(n, 0, 0, 0);
-      else this.go.setXYZ(n, s.vx, s.vy, s.vz);
-      this.mesh.setMatrixAt(n++, this.m);
+      if (s.vy < -FAST) {
+        at.setXYZW(f, s.x, s.y, s.z, s.r);
+        go.setXYZ(f++, s.vx, s.vy, s.vz);
+        continue;
+      }
+      this.go.setXYZ(n, s.vx, s.vy, s.vz);
+      this.mesh.setMatrixAt(n++, this.pose(s));
     }
+    this.melt(cam);
     this.mesh.count = n;
     this.mesh.visible = n > 0;
-    if (n) {
-      for (const [a, size] of [[this.mesh.instanceMatrix, 16], [this.go, 3]] as const) {
-        a.clearUpdateRanges();
-        a.addUpdateRange(0, n * size);
-        a.needsUpdate = true;
-      }
+    mesh.visible = f > 0;
+    (mesh.geometry as THREE.InstancedBufferGeometry).instanceCount = f;
+    for (const [a, size, m] of [[this.mesh.instanceMatrix, 16, n], [this.go, 3, n], [at, 4, f], [go, 3, f]] as const) {
+      if (!m) continue;
+      a.clearUpdateRanges();
+      a.addUpdateRange(0, m * size);
+      a.needsUpdate = true;
     }
   }
 
   /** The truck's top: hood, windshield slope, roof and bed, in its own space. */
   private hitTruck(s: Stone, y0: number, t: Target) {
-    if (s.vy > -5) return;
+    if (s.vy >= 0) return;
     const p = this.u.set(s.x, s.y, s.z).applyMatrix4(t.inv);
     if (Math.abs(p.x) > 1.08 || p.z < -2.7 || p.z > 2.6) return;
     const top = truckTop(p.z), before = this.s.set(s.x - s.vx / 60, y0, s.z - s.vz / 60).applyMatrix4(t.inv).y;
     if (p.y > top || before < top - 0.1) return;
     p.y = top;
-    const at = this.v.copy(p).applyMatrix4(t.world), v = -s.vy, slope = p.z > 0.75 && p.z < 1.2;
-    this.onHit(at, s.r * 200, 'truck', 0, p);
+    const at = this.v.copy(p).applyMatrix4(t.world), v = -s.vy, e = t.world.elements, hard = v > 5;
+    if (hard) this.onHit(at, s.r * 200, 'truck', 0, p);
     s.y = at.y + s.r;
-    s.vy = v * (0.22 + Math.random() * 0.14);
-    const a = Math.random() * 6.283;
-    s.vx = t.vx * 0.8 + Math.cos(a) * v * 0.12 + (slope ? t.world.elements[8] * v * 0.25 : 0);
-    s.vz = t.vz * 0.8 + Math.sin(a) * v * 0.12 + (slope ? t.world.elements[10] * v * 0.25 : 0);
+    // Sheet metal gives, and throws it back a little harder than a road does. What only drops back onto it skips off to the side.
+    s.vy = hard ? v * 1.3 * keeps(s.r * 200) : 0.5 + v * 0.25;
+    const o = hard ? v * 0.12 : 0.7, across = hard ? (Math.random() * 2 - 1) * o : Math.sign(p.x || 1) * o, along = p.z > 0.75 ? Math.random() * o + (p.z < 1.2 ? v * 0.25 : 0) : (Math.random() * 2 - 1) * o; // off the glass and the hood it goes forward, not into the cab
+    s.vx = t.vx * 0.8 + e[0] * across + e[8] * along;
+    s.vz = t.vz * 0.8 + e[2] * across + e[10] * along;
   }
 }
 /** Height of the truck's upper side at this distance along it, metres in its own space. */

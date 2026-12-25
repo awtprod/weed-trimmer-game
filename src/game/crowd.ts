@@ -150,6 +150,10 @@ export class Crowd {
   add(x: number, z: number, who = -1) {
     return this.put({ x, z, up: this.world.kerb(x, z), h: Math.random() * 6.28, folk: CREW.has(who) ? 'crew' : 'chaser', s: null, doors: [], walk: 0, seat: false, mate: null, taken: false }, who);
   }
+  /** How many people are out of doors within reach of a spot. */
+  near(x: number, z: number, r: number, but: (p: THREE.Vector3) => boolean = () => true) {
+    return this.folk.reduce((n, f) => n + (f.on && !f.inside && hypot(f.p.x - x, f.p.z - z) < r && but(f.p) ? 1 : 0), 0);
+  }
   private leave(f: Soul) {
     if (f.post) f.post.taken = false;
     f.post = null;

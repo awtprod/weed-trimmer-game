@@ -22,6 +22,8 @@ export class Pass {
     this.scene.matrixWorldAutoUpdate = false;
     this.scene.add(this.mesh);
   }
+  /** Has its program built, without waiting for it. */
+  ask(r: THREE.WebGLRenderer) { r.compile(this.scene, this.cam); }
   draw(r: THREE.WebGLRenderer, t: THREE.WebGLRenderTarget | null) {
     r.setRenderTarget(t);
     r.render(this.scene, this.cam);

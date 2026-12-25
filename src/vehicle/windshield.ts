@@ -6,6 +6,8 @@ import type { Hero } from './hero';
 
 /** Foot and head of the glass in the truck's own space, and its height along the slope. */
 const Y0 = 0.712, Z0 = 1.17, RISE = 0.467, RUN = 0.387, TALL = hypot(RISE, RUN), HALF = 0.98;
+/** The same for whoever wants to know what can be seen through it. */
+export const GLASS = { y: Y0, z: Z0, rise: RISE, run: RUN, half: HALF };
 const MAX = 24;
 /** Where the wipers turn, how long they are, and how far they swing. */
 const PIV = [0.55, -0.38], ARM = 0.57, REST = 0.07, SWING = 1.95;
@@ -155,6 +157,18 @@ void main(){
   }
   get broken() {
     return this.list.length;
+  }
+  /** Reach of the longest crack, and of all of them together, metres. */
+  get worst() {
+    return this.list.reduce((m, q) => Math.max(m, q.R), 0);
+  }
+  get all() {
+    return this.list.reduce((n, q) => n + q.R, 0);
+  }
+  /** Where in the world the worst of it is. */
+  middle(out: THREE.Vector3) {
+    const q = this.list.reduce((a, b) => (b.R > a.R ? b : a), { x: 0, y: TALL / 2, r: 0, R: 0 });
+    return this.hero.body.localToWorld(out.set(q.x, Y0 + (q.y * RISE) / TALL, Z0 - (q.y * RUN) / TALL));
   }
   repair() {
     this.list = [];

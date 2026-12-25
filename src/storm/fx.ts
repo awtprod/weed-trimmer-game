@@ -7,6 +7,11 @@ import { Arcs, GLSL_ARC } from './arcs';
 import { Blown } from './blown';
 import { GLSL_STORM, U } from './shared';
 
+/** How fast something at p that flies at v crosses the view, which moves and turns itself. Whatever is drawn out along its way goes by this, or it would seem to hang there while the camera swings past. */
+const PASSES = /* glsl */ `
+uniform vec3 uVel; uniform vec3 uTurn;
+vec3 passes(vec3 v, vec3 p){ vec3 r = v - uVel - cross(uTurn, p - cameraPosition); return r * min(1.0, 45.0 / (length(r) + 0.01)); }
+`;
 const DEPTH = /* glsl */ `
 uniform sampler2D uDepthTex; uniform vec2 uRes; uniform float uFlat;
 float sceneZ(){ float d = texture2D(uDepthTex, gl_FragCoord.xy / uRes).r; return uFlat > 0.5 ? -1.0 / max(d, 1e-5) : projZ(d); }
@@ -32,9 +37,13 @@ function quads(n: number, seed: number, sorted = false) {
 
 export type Puff = 'smoke' | 'soot' | 'dust' | 'mud' | 'spark' | 'splash' | 'chip' | 'blue' | 'spray' | 'drops' | 'ice' | 'leaf' | 'drip';
 const MAXP = 700;
+/** Big stones that can be in the air at once. */
+export const BIG = 420;
 /** Pieces one strike of lightning may be made of. */
 const BOLT = 5000;
 const _air = new THREE.Vector3();
+const _go = new THREE.Vector3();
+const _turn = new THREE.Quaternion();
 
 /** Rain, hail, what the wind blows along (blown.ts), orbiting debris, soft particles and lightning. Drawn after the volumetrics. */
 export class Weather {
@@ -57,7 +66,11 @@ export class Weather {
   private uFell = { value: 0 };
   private uRainAmt = { value: 0 };
   private uHailAmt = { value: 0 };
+  /** How the view itself moves, m/s, and turns, radians a second about each axis of the world. */
   private uVel = { value: new THREE.Vector3() };
+  private uTurn = { value: new THREE.Vector3() };
+  private readonly eye = new THREE.Vector3();
+  private readonly gaze = new THREE.Quaternion();
   /** The wind the rain rides on, m/s. */
   private uBlow = { value: new THREE.Vector2() };
   private pGeo: THREE.InstancedBufferGeometry;
@@ -86,6 +99,8 @@ export class Weather {
   private uNow = { value: 0 };
   private uTruckI = { value: new THREE.Matrix4() };
   private body = new THREE.Matrix4();
+  /** The big stones that are falling: where each is and its radius, and how fast it goes. hail.ts fills it in. */
+  readonly big = { at: new THREE.InstancedBufferAttribute(new Float32Array(BIG * 4), 4), go: new THREE.InstancedBufferAttribute(new Float32Array(BIG * 3), 3), mesh: null as unknown as THREE.Mesh };
   private sheets: THREE.Mesh;
   private patter: THREE.Mesh;
   private patGeo: THREE.InstancedBufferGeometry;
@@ -94,18 +109,18 @@ export class Weather {
   private patEnd!: Float32Array;
 
   constructor(private world: World, density: number) {
-    const common = `${GLSL_STORM}\nattribute vec4 aRnd;\n`;
+    const common = `${GLSL_STORM}${PASSES}\nattribute vec4 aRnd;\n`;
     const fragHead = `precision highp float;\n${PROJ}\n${DEPTH}\nuniform vec3 uHorizon; uniform vec3 uCloudLight; uniform float uFlash; uniform vec3 uDust; varying float vZ; varying vec2 vQ; varying float vA;\n`;
     const mk = (geo: THREE.BufferGeometry, vs: string, fs: string, extra: Record<string, THREE.IUniform>) => {
       const m = new THREE.Mesh(geo, new THREE.ShaderMaterial({
-        uniforms: { ...stormU(), ...litU(), ...FX, ...extra }, vertexShader: common + vs, fragmentShader: fragHead + fs, transparent: true, depthTest: false, depthWrite: false,
+        uniforms: { ...stormU(), ...litU(), ...FX, uVel: this.uVel, uTurn: this.uTurn, ...extra }, vertexShader: common + vs, fragmentShader: fragHead + fs, transparent: true, depthTest: false, depthWrite: false,
       }));
       m.frustumCulled = false;
       this.scene.add(m);
       return m;
     };
     this.rain = mk(quads(Math.round(10500 * density), 1, true), `
-uniform float uRainAmt; uniform vec3 uVel; uniform vec2 uBlow; uniform mat4 uTruckI; uniform vec2 uRes; uniform vec2 uDrift[4]; varying float vZ; varying vec2 vQ; varying float vA; varying vec3 vL; ${GLSL_ARC}
+uniform float uRainAmt; uniform vec2 uBlow; uniform mat4 uTruckI; uniform vec2 uRes; uniform vec2 uDrift[4]; varying float vZ; varying vec2 vQ; varying float vA; varying vec3 vL; ${GLSL_ARC}
 void main(){
   if (aRnd.w * 0.999 > uRainAmt) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   vec3 S = vec3(34.0, 22.0, 34.0); float sp = 7.6 + aRnd.w * 1.6; // drops of 3 to 6 mm
@@ -116,37 +131,37 @@ void main(){
   if (dp > 17.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   // None of it falls inside the cab.
   { vec3 b = (uTruckI * vec4(p, 1.0)).xyz; if (abs(b.x) < 1.06 && b.y > -0.5 && b.y < 1.25 && b.z > -2.5 && b.z < 1.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; } }
-  vec3 rel = fall - uVel; vec3 dir = normalize(rel);
+  vec3 rel = passes(fall, p), dir = normalize(rel);
   vec3 toC = normalize(cameraPosition - p); vec3 side = cross(dir, toC); float slant = length(side); side /= slant + 1e-5;
   float len = 0.026 * length(rel);
   // Drawn thinner than a pixel a streak breaks into dots. So it is never thinner, and fainter instead.
   float thin = max(0.0052 * clamp(dp / 6.0, 0.3, 1.0), dp * 0.00062), wide = max(thin, dp * 2.0 / (projectionMatrix[1][1] * uRes.y));
   vec3 q = p + side * position.x * wide + dir * position.y * (len * 0.5 + wide);
   vec4 mv = viewMatrix * vec4(q, 1.0); vZ = mv.z; vQ = position.xy;
-  vA = smoothstep(17.0, 9.0, dp) * smoothstep(0.6, 2.0, -mv.z) * pow(thin / wide, 0.8) * (0.3 + 0.7 * smoothstep(0.05, 0.7, slant));
+  vA = smoothstep(17.0, 9.0, dp) * smoothstep(0.6, 2.0, -mv.z) * pow(thin / wide, 0.8) * min(1.0, 0.62 / len) * (0.3 + 0.7 * smoothstep(0.05, 0.7, slant));
   if (vA < 0.01) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   vL = arcs() ? min(arcLight(p, vec3(0.0), 1.0) * 1.5, vec3(3.0)) : vec3(0.0); gl_Position = projectionMatrix * mv;
-}`, `varying vec3 vL; void main(){ if (vA < 0.01 || vZ < sceneZ()) discard; float a = (1.0 - abs(vQ.x)) * (1.0 - vQ.y * vQ.y); gl_FragColor = vec4(uCloudLight * 1.2 + uHorizon * 0.5 + uFlash * 0.4 + vL, a * vA * 0.62); }`, { uRainAmt: this.uRainAmt, uTruckI: this.uTruckI, uVel: this.uVel, uBlow: this.uBlow, uDrift: this.uDrift, ...arcU });
+}`, `varying vec3 vL; void main(){ if (vA < 0.01 || vZ < sceneZ()) discard; float a = (1.0 - abs(vQ.x)) * (1.0 - vQ.y * vQ.y); gl_FragColor = vec4(uCloudLight * 1.2 + uHorizon * 0.5 + uFlash * 0.4 + vL, a * vA * 0.62); }`, { uRainAmt: this.uRainAmt, uTruckI: this.uTruckI, uBlow: this.uBlow, uDrift: this.uDrift, ...arcU });
     // Past the drops you can pick out, two dozen fall together on one small sheet. That is what makes a downpour look solid. Where they are on it goes by vS, which has to be flat:
     // blended across the sheet it is off by a hair from pixel to pixel, and to a random number that is all the difference, so each streak would be a scatter of dots.
     this.rainFar = mk(quads(Math.round(1900 * density), 10), `
-uniform vec3 uVel; uniform vec2 uBlow; uniform vec2 uRes; uniform vec2 uDrift[4]; flat varying vec4 vS; varying float vZ; varying vec2 vQ; varying float vA; varying vec3 vL; ${GLSL_ARC}
+uniform vec2 uBlow; uniform vec2 uRes; uniform vec2 uDrift[4]; flat varying vec4 vS; varying float vZ; varying vec2 vQ; varying float vA; varying vec3 vL; ${GLSL_ARC}
 void main(){
   vec3 S = vec3(90.0, 30.0, 90.0), C = cameraPosition + vec3(0.0, 8.5, 0.0); float sp = 7.8 + fract(aRnd.w * 53.0);
   vec3 p = aRnd.xyz * S + vec3(uDrift[0].x, -sp * uTime, uDrift[0].y); p = C + mod(p - C + S * 0.5, S) - S * 0.5;
-  float dp = length(p - cameraPosition); vec3 rel = vec3(uBlow.x, -sp, uBlow.y) - uVel, dir = normalize(rel), side = cross(dir, normalize(cameraPosition - p)); float slant = length(side); side /= slant + 1e-5; // coming straight at you it is hardly there
+  float dp = length(p - cameraPosition); vec3 rel = passes(vec3(uBlow.x, -sp, uBlow.y), p), dir = normalize(rel), side = cross(dir, normalize(cameraPosition - p)); float slant = length(side); side /= slant + 1e-5; // coming straight at you it is hardly there
   float px = dp * 2.0 / (projectionMatrix[1][1] * uRes.y), thin = 0.006 + dp * 0.0004, wide = max(thin, px); // a pixel to either side, or the streaks come and go along their length
-  vA = smoothstep(9.0, 16.0, dp) * smoothstep(45.0, 34.0, dp) * pow(thin / wide, 0.8) * smoothstep(0.05, 0.75, slant);
+  vA = smoothstep(9.0, 16.0, dp) * smoothstep(45.0, 34.0, dp) * pow(thin / wide, 0.8) * min(1.0, 24.0 / length(rel)) * smoothstep(0.05, 0.75, slant);
   if (vA < 0.01) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   vQ = position.xy * vec2(1.25, 1.7); vS = vec4(wide, 0.013 * length(rel) + wide, aRnd.x * 97.0, aRnd.z * 61.0);
   vL = arcs() ? min(arcLight(p, vec3(0.0), 1.0) * 1.5, vec3(3.0)) : vec3(0.0);
   vec4 mv = viewMatrix * vec4(p + side * vQ.x + dir * vQ.y, 1.0); vZ = mv.z; gl_Position = projectionMatrix * mv;
 }`, `flat varying vec4 vS; varying vec3 vL; uniform float uRainAmt; void main(){ if (vA < 0.01 || vZ < sceneZ()) discard; float c = floor(vQ.x / 0.2), a = 0.0; // less rain is fewer drops on every sheet, not fewer sheets, or it would come in clumps
   for (int k = 0; k < 2; k++){ vec2 h = fract(sin(vec2(c * 12.9898 + vS.z + float(k) * 37.7, c * 78.233 + vS.w + float(k) * 11.3)) * 43758.5453); if (fract(h.x * 91.7 + h.y * 13.3) > uRainAmt) continue; vec2 q = abs(vQ - vec2((c + 0.5) * 0.2 + (h.x - 0.5) * 0.09, (h.y * 2.0 - 1.0) * (1.7 - vS.y))) / vS.xy; a = max(a, max(0.0, 1.0 - q.x) * max(0.0, 1.0 - q.y * q.y)); }
-  if (a < 0.01) discard; gl_FragColor = vec4(uCloudLight * 1.15 + uHorizon * 0.5 + uFlash * 0.4 + vL, a * vA * 0.5); }`, { uRainAmt: this.uRainAmt, uVel: this.uVel, uBlow: this.uBlow, uDrift: this.uDrift, ...arcU });
+  if (a < 0.01) discard; gl_FragColor = vec4(uCloudLight * 1.15 + uHorizon * 0.5 + uFlash * 0.4 + vL, a * vA * 0.5); }`, { uRainAmt: this.uRainAmt, uBlow: this.uBlow, uDrift: this.uDrift, ...arcU });
 
     this.hail = mk(quads(Math.round(2400 * density), 2, true), `
-uniform vec3 uVel; uniform float uHailAmt; uniform float uHailCm; uniform mat4 uTruckI; uniform vec2 uRes; uniform vec2 uDrift[4]; uniform float uFell; varying float vZ; varying vec2 vQ; varying float vA;
+uniform float uHailAmt; uniform float uHailCm; uniform mat4 uTruckI; uniform vec2 uRes; uniform vec2 uDrift[4]; uniform float uFell; varying float vZ; varying vec2 vQ; varying float vA;
 void main(){
   if (aRnd.w * 0.999 > uHailAmt) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   vec3 S = vec3(46.0, 26.0, 46.0); float big = 0.6 + 0.6 * fract(aRnd.w * 37.0), cm = uHailCm * big; vec3 fall = vec3(uWind.x * 1.2, -8.39 * pow(cm, 0.67), uWind.y * 1.2);
@@ -156,11 +171,27 @@ void main(){
   { vec3 b = (uTruckI * vec4(p, 1.0)).xyz; if (abs(b.x) < 1.06 && b.y > -0.5 && b.y < 1.25 && b.z > -2.5 && b.z < 1.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; } }
   vec4 mv = viewMatrix * vec4(p, 1.0); float r0 = cm * 0.0058, r = max(r0, dp * 1.7 / (projectionMatrix[1][1] * uRes.y));
   // It is a blur as long as it goes in a hundredth of a second, or a pellet would be a dot nobody sees.
-  vec3 go = (viewMatrix * vec4((fall - uVel) * 0.0055, 0.0)).xyz; vec2 far = go.xy - mv.xy * go.z / mv.z; float l = length(far); vec2 along = l > 1e-4 ? far / l : vec2(0.0, 1.0);
+  vec3 go = (viewMatrix * vec4(passes(fall, p) * 0.0055, 0.0)).xyz; vec2 far = go.xy - mv.xy * go.z / mv.z; float l = length(far); vec2 along = l > 1e-4 ? far / l : vec2(0.0, 1.0);
   mv.xy += vec2(along.y, -along.x) * position.x * r + along * position.y * (r + l); vZ = mv.z; vQ = position.xy;
   vA = smoothstep(23.0, 16.0, dp) * smoothstep(0.5, 1.6, -mv.z) * pow(r0 / r, 0.9) * mix(1.0, 0.72, smoothstep(0.0, 8.0, l / r));
   gl_Position = projectionMatrix * mv;
-}`, `void main(){ float r = length(vQ); if (vA < 0.01 || r > 1.0 || vZ < sceneZ()) discard; float n = sqrt(1.0 - r * r); gl_FragColor = vec4((uCloudLight * 1.6 + uHorizon * 0.7) * (0.45 + 0.75 * n * (0.6 + 0.4 * vQ.y)) + uFlash * 0.3, vA * 0.95 * smoothstep(1.0, 0.65, r)); }`, { uTruckI: this.uTruckI, uVel: this.uVel, uHailCm: this.uHailCm, uHailAmt: this.uHailAmt, uDrift: this.uDrift, uFell: this.uFell });
+}`, `void main(){ float r = length(vQ); if (vA < 0.01 || r > 1.0 || vZ < sceneZ()) discard; float n = sqrt(1.0 - r * r); gl_FragColor = vec4((uCloudLight * 1.6 + uHorizon * 0.7) * (0.45 + 0.75 * n * (0.6 + 0.4 * vQ.y)) + uFlash * 0.3, vA * 0.95 * smoothstep(1.0, 0.65, r)); }`, { uTruckI: this.uTruckI, uHailCm: this.uHailCm, uHailAmt: this.uHailAmt, uDrift: this.uDrift, uFell: this.uFell });
+
+    // Big stones on their way down, each one real, see hail.ts. One falls half a metre from picture to picture. Drawn as a lump and nothing else it would hang in a different place every time, so
+    // it trails a streak back to about where it was in the last picture.
+    const falling = quads(BIG, 12);
+    falling.setAttribute('aP', this.big.at);
+    falling.setAttribute('aV', this.big.go);
+    this.big.mesh = mk(falling, `
+attribute vec4 aP; attribute vec3 aV; uniform vec2 uRes; varying float vZ; varying vec2 vQ; varying float vA; varying float vL; varying float vB;
+void main(){
+  vec4 mv = viewMatrix * vec4(aP.xyz, 1.0); float r = max(aP.w, -mv.z * 1.5 / (projectionMatrix[1][1] * uRes.y));
+  vec3 go = (viewMatrix * vec4(passes(aV, aP.xyz) * 0.0145, 0.0)).xyz; vec2 far = go.xy - mv.xy * go.z / mv.z; float l = length(far); vec2 along = l > 1e-4 ? far / l : vec2(0.0, 1.0);
+  vL = l / r; vQ = vec2(position.x, position.y < 0.0 ? -1.0 : 1.0 + vL); mv.xy += (vec2(along.y, -along.x) * vQ.x - along * vQ.y) * r; vZ = mv.z; vB = aRnd.x;
+  vA = smoothstep(0.4, 1.2, -mv.z) * pow(aP.w / r, 0.8); gl_Position = projectionMatrix * mv;
+}`, `varying float vL; varying float vB; void main(){ if (vA < 0.01 || vZ < sceneZ()) discard; float n = sqrt(max(1.0 - dot(vQ, vQ), 0.0)), t = clamp(vQ.y / (vL + 1.0), 0.0, 1.0), x = abs(vQ.x) / mix(1.0, 0.6, t);
+  float tail = 0.42 * step(0.0, vQ.y) * sqrt(max(1.0 - x * x, 0.0)) * (1.0 - t) * (1.0 - t * 0.5), a = max(tail, 0.9 * smoothstep(0.1, 0.7, n)); if (a < 0.01) discard;
+  gl_FragColor = vec4((uCloudLight * 1.6 + uHorizon * 0.7) * mix(0.95, 0.5 + 0.55 * n * (0.8 + 0.2 * vQ.x) + 0.08 * sin(vQ.x * 5.0 + vB * 40.0) * n, smoothstep(0.1, 0.7, n)) + uFlash * 0.3, a * vA); }`, {});
 
     // Curtains of heavier rain blowing past further out.
     this.sheets = mk(quads(Math.round(34 * Math.min(1, density)), 8), `
@@ -190,7 +221,7 @@ void main(){ float z = sceneZ(); if (vA < 0.02 || vZ < z) discard; vec2 m = vQ *
     this.patGeo.setAttribute('aAt', this.patAt);
     this.patGeo.setAttribute('aVel', this.patV);
     this.patter = mk(this.patGeo, `
-attribute vec4 aAt; attribute vec4 aVel; uniform vec3 uVel; uniform float uNow; uniform float uHailCm; uniform vec2 uRes; varying float vZ; varying vec2 vQ; varying float vA; varying float vAge; varying float vIce; varying float vDot;
+attribute vec4 aAt; attribute vec4 aVel; uniform float uNow; uniform float uHailCm; uniform vec2 uRes; varying float vZ; varying vec2 vQ; varying float vA; varying float vAge; varying float vIce; varying float vDot;
 void main(){
   float t = uNow - aAt.w; vIce = step(0.5, aVel.w); float T = vIce > 0.5 ? 0.62 : 0.17; vAge = t / T;
   if (t < 0.0 || vAge >= 1.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
@@ -199,18 +230,18 @@ void main(){
   // The walls of a small crown are thinner than a pixel and would be two loose dots. So it is a soft glint instead, never less than a pixel across, only fainter.
   vec4 mv = viewMatrix * vec4(p, 1.0); float px = -mv.z * 2.0 / (projectionMatrix[1][1] * uRes.y); vec2 h = r * (vIce > 0.5 ? vec2(1.0) : vec2(1.0, 0.5)), wide = max(h, vec2(1.1 * px)); vDot = smoothstep(9.0, 4.0, r / px);
   // The road under it is smeared by the speed of the truck, so the glint is drawn out the same way.
-  vec3 go = (viewMatrix * vec4((vec3(aVel.x, vIce * max(aVel.y - 9.8 * t, 0.0), aVel.z) - uVel) * 0.004 * vDot, 0.0)).xyz; vec2 far = go.xy - mv.xy * go.z / mv.z; if (far.y < 0.0) far = -far;
+  vec3 go = (viewMatrix * vec4(passes(vec3(aVel.x, vIce * max(aVel.y - 9.8 * t, 0.0), aVel.z), p) * 0.004 * vDot, 0.0)).xyz; vec2 far = go.xy - mv.xy * go.z / mv.z; if (far.y < 0.0) far = -far;
   float l = length(far); vec2 along = normalize(vec2(0.0, 0.3 * px) + far), over = vec2(along.y, -along.x);
   mv.xy += over * position.x * wide.x + along * position.y * (wide.y + l); vZ = mv.z; vQ = position.xy;
   vA = smoothstep(26.0, 14.0, -mv.z) * smoothstep(0.35, 0.9, -mv.z) * pow(h.x * h.y / (wide.x * (wide.y + l)), 0.5); gl_Position = projectionMatrix * mv;
 }`, `varying float vAge; varying float vIce; varying float vDot;
 void main(){ if (vA < 0.02 || vZ < sceneZ() - 0.02) discard; vec3 l = uCloudLight * 1.2 + uHorizon * 0.55 + uFlash * 0.4;
-  if (vIce > 0.5) { float r = length(vQ); if (r > 1.0) discard; float n = sqrt(1.0 - r * r); gl_FragColor = vec4(l * (0.5 + 0.55 * n * (0.65 + 0.35 * vQ.y)), vA * smoothstep(1.0, 0.8, r) * smoothstep(1.0, 0.9, vAge)); return; }
+  if (vIce > 0.5) { float r = length(vQ); if (r > 1.0) discard; float n = sqrt(1.0 - r * r); gl_FragColor = vec4(l * (0.36 + 0.66 * n * (0.62 + 0.38 * vQ.y)), vA * smoothstep(1.0, 0.78, r) * smoothstep(1.0, 0.9, vAge)); return; }
   // Thin walls of water leaning out from a ring.
   float w = mix(0.35, 0.95, vAge), y = vQ.y * 0.5 + 0.5, h = (1.0 - vAge * vAge) * (0.55 + 0.45 * abs(sin(vQ.x * 9.0))); float ring = smoothstep(0.22, 0.02, abs(abs(vQ.x) - w * (0.65 + 0.35 * y))) * step(y, h) + 0.6 * smoothstep(0.16, 0.0, abs(length(vec2(vQ.x, (y - 0.08) * 5.0)) - w)); 
-  gl_FragColor = vec4(l, mix(clamp(ring, 0.0, 1.0), 1.25 * max(1.0 - dot(vQ, vQ), 0.0), vDot) * (1.0 - vAge) * vA * 0.3); }`, { uNow: this.uNow, uHailCm: this.uHailCm, uVel: this.uVel });
+  gl_FragColor = vec4(l, mix(clamp(ring, 0.0, 1.0), 1.25 * max(1.0 - dot(vQ, vQ), 0.0), vDot) * (1.0 - vAge) * vA * 0.3); }`, { uNow: this.uNow, uHailCm: this.uHailCm });
 
-    this.blown = new Blown(mk, quads, world, density, this.uDrift, this.uVel);
+    this.blown = new Blown(mk, quads, world, density, this.uDrift);
     this.arcs = new Arcs(mk, quads);
 
     // The small stuff: thousands of scraps too far off or too little to have a shape. The big things are real objects, see world/orbit.ts.
@@ -391,21 +422,29 @@ void main(){ if (vZ < sceneZ()) discard; float d = length(vec2(vP.x, vP.y - clam
   private readonly pv = new THREE.Vector3();
   /** Replaces the splashes that are over with new ones in front of the camera. */
   private land(dt: number, cam: THREE.Vector3, vel: THREE.Vector3, facing: THREE.Vector3) {
-    const now = (this.uNow.value = (this.uNow.value + dt) % 1000), rain = this.uRainAmt.value, hail = this.hailCm < 5 ? this.uHailAmt.value : 0, n = this.patEnd.length, wet = rain > 0.03, ice = hail > 0.03;
+    const now = (this.uNow.value = (this.uNow.value + dt) % 1000), rain = this.uRainAmt.value, hail = this.uHailAmt.value, n = this.patEnd.length, wet = rain > 0.03, ice = hail > 0.03;
     if ((this.patter.visible = wet || ice) === false) return;
     if (now < dt * 2) this.patEnd.fill(0);
     const R = Math.random, share = ice ? (wet ? 0.45 : 1) : 0, fill = Math.max(rain, hail), at = this.patAt.array as Float32Array, v = this.patV.array as Float32Array;
     for (let i = 0; i < n * fill; i++) {
       if (this.patEnd[i] > now) continue;
       const q = i * 4, stone = R() < share, life = stone ? 0.62 : 0.17, a = (R() - 0.5) * 2.1, d = 1.2 + 20 * R() ** 1.4, c = Math.cos(a), s = Math.sin(a);
-      let x = cam.x + (facing.x * c - facing.z * s) * d, z = cam.z + (facing.z * c + facing.x * s) * d, y: number, up = 1, vx = 0, vz = 0;
+      let x = cam.x + (facing.x * c - facing.z * s) * d, z = cam.z + (facing.z * c + facing.x * s) * d, y: number, up = 0.7, vx = (R() - 0.5) * 1.6, vz = (R() - 0.5) * 1.6;
       if (R() < 0.16) {
-        // On the hood and the roof.
-        const lz = R() < 0.5 ? 1.25 + R() * 1.15 : -2.2 + R() * 2.9, p = this.pv.set((R() - 0.5) * 1.8, lz > 1 ? 0.75 : 1.26, lz).applyMatrix4(this.body);
-        x = p.x; y = p.y; z = p.z; vx = vel.x; vz = vel.z; up = 0.8;
-      } else y = this.world.land.ground(x, z) + 0.01;
+        // On the hood and the roof. From the hood it hops away from the glass, or it would go through it.
+        const lz = R() < 0.5 ? 1.25 + R() * 1.15 : -2.2 + R() * 2.9, p = this.pv.set((R() - 0.5) * 1.8, lz > 1 ? 0.75 : 1.26, lz).applyMatrix4(this.body), e = this.body.elements, on = lz > 1 ? R() * 1.1 : (R() - 0.5) * 1.2, off = (R() - 0.5) * 1.4;
+        x = p.x; y = p.y; z = p.z;
+        vx = e[0] * off + e[8] * on; vz = e[2] * off + e[10] * on;
+        if (!stone) vx = vz = 0;
+        vx += vel.x; vz += vel.z;
+      } else {
+        y = this.world.land.ground(x, z) + 0.01;
+        if (!stone) vx = vz = 0;
+        // Grass and soil swallow nearly all of it.
+        else if (!this.world.land.roads.nearest(x, z, 4.6)) { up = 0.24; vx *= 0.4; vz *= 0.4; }
+      }
       at[q] = x; at[q + 1] = y; at[q + 2] = z; at[q + 3] = now + R() * 0.12;
-      v[q] = vx + (stone ? (R() - 0.5) * 1.6 : 0); v[q + 1] = stone ? (0.9 + R() * 2.1) * up : 0; v[q + 2] = vz + (stone ? (R() - 0.5) * 1.6 : 0); v[q + 3] = stone ? 1 : 0;
+      v[q] = vx; v[q + 1] = stone ? (0.9 + R() * 2.1) * up : 0; v[q + 2] = vz; v[q + 3] = stone ? 1 : 0;
       this.patEnd[i] = at[q + 3] + life;
     }
     this.patAt.needsUpdate = this.patV.needsUpdate = true;
@@ -454,7 +493,28 @@ void main(){ if (vZ < sceneZ()) discard; float d = length(vec2(vP.x, vP.y - clam
     this.onThunder(dist);
   }
 
-  update(dt: number, cam: THREE.Vector3, vel: THREE.Vector3, facing: number) {
+  /** How the view moves and turns. The hand on the mouse is never quite even, so it is taken a little slower, and a jump to another camera is no movement at all. */
+  private follow(dt: number, cam: THREE.Camera, vel: THREE.Vector3) {
+    if (dt < 1e-4) return;
+    _go.subVectors(cam.position, this.eye).divideScalar(dt);
+    _turn.copy(cam.quaternion).multiply(this.gaze.invert());
+    this.eye.copy(cam.position);
+    this.gaze.copy(cam.quaternion);
+    const s = hypot(_turn.x, hypot(_turn.y, _turn.z)), a = (2 * Math.atan2(s, Math.abs(_turn.w))) / dt, k = s > 1e-7 ? (Math.sign(_turn.w || 1) * a) / s : 0;
+    if (_go.distanceTo(vel) > 110 || a > 16) {
+      this.uVel.value.copy(vel);
+      this.uTurn.value.set(0, 0, 0);
+      return;
+    }
+    const f = 1 - Math.exp(-28 * dt);
+    this.uVel.value.lerp(_go, f);
+    this.uTurn.value.lerp(_go.set(_turn.x, _turn.y, _turn.z).multiplyScalar(k), f);
+  }
+
+  /** `vel` is how fast the truck goes. */
+  update(dt: number, view: THREE.Camera, vel: THREE.Vector3, facing: number) {
+    const cam = view.position;
+    this.follow(dt, view, vel);
     this.uRainAmt.value += (this.rainAmount - this.uRainAmt.value) * Math.min(1, dt * 0.8);
     this.uHailAmt.value += (this.hailAmount - this.uHailAmt.value) * Math.min(1, dt * 1.2);
     this.uHailCm.value = this.hailCm;
@@ -476,7 +536,6 @@ void main(){ if (vZ < sceneZ()) discard; float d = length(vec2(vP.x, vP.y - clam
     this.orbit.visible = U.uTR.value.w > 0.05;
     // Inside the finale's eye there is only clear air.
     this.inflow.visible = this.scud.visible = this.orbit.visible && U.uEye.value < 0.05;
-    this.uVel.value.copy(vel);
     if (this.boltEvery > 0) {
       this.nextBolt -= dt;
       if (this.nextBolt < 0) {

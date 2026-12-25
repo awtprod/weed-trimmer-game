@@ -7,6 +7,7 @@ A browser game about reversing away from tornadoes while storm chaser Weed Trimm
 | | |
 |---|---|
 | ![A wedge tornado under a dark green storm](docs/wedge.jpg) | ![Five cows on a mattress on the roof of the truck](docs/cows.jpg) |
+| ![Four separate vortices circling under a golden storm](docs/vortices.jpg) | ![A second, thinner tornado beside the first](docs/twin.jpg) |
 
 Eight places, from the Texas Caprock to the Iowa corn, and six kinds of supercell. Every mission starts in its own and moves on after that, or you pick:
 
@@ -17,6 +18,8 @@ The weather changes through a run: rain, downpours, hail from peas to softballs,
 ![Downpour, softball hail on the windshield, a rainbow, hail bouncing on the road, blowing rain, baseball hail](docs/weather.jpg)
 
 Power lines swing in the wind until they clash, and the flash lights up the funnel.
+
+Weed has about 500 lines, and only says what is true at that moment and can be seen in the picture.
 
 ![A power flash beside the road lighting a tornado turquoise at night](docs/flash.jpg)
 
@@ -34,6 +37,8 @@ Needs WebGL 2. If it runs slowly it lowers its own resolution; Settings has four
 | Path | What |
 |---|---|
 | `src/game/game.ts` | Rules, scoring, camera, what Weed reacts to |
+| `src/game/truth.ts` | When each spoken line is true. Checked when it is picked and again when it is about to be heard |
+| `src/game/eye.ts` | What can be seen from the camera and in the mirror, past trees, houses, hills, dust and the frame of the windshield; `src/render/gauge.ts` measures how well the tornado stands out |
 | `src/game/missions.ts` | The eight missions, endless and open chase: goals, storm, traffic, medal scores |
 | `src/render/` | How a frame is put together; `steady.ts` gathers it over several, so wires, aerials and leaves hold still, and `limbs.ts` keeps heads, hands and the steering wheel sharp in that |
 | `src/storm/` | Tornado movement, cloud and funnel ray-marcher, rain, hail, lightning, dust and leaves on the wind, light moods |
@@ -113,7 +118,9 @@ These drive the real game in Chrome with a GPU. Start the dev server first.
     node tools/bolt.mjs name 70@night 700@dusk  # the same strikes of lightning every time, from near to far
     node tools/versus.mjs <old url> <new url>   # what a frame costs the graphics card in two versions, scene by scene
     node tools/pulse.mjs backup:cone:420 24 now # does the storm breathe? films it and measures how steady it holds
-    node tools/talk.mjs 4 backup                # how soon anything Weed says repeats, over several runs
+    node tools/talk.mjs 60 backup,cows          # how much he says, how much of it is new, and how often he is cut off
+    node tools/lines.mjs                        # every line has a recording and a rule for when it is true, and every rule a line; needs no server
+    node tools/says.mjs backup,cows 85          # plays badly on purpose and takes a picture at every line, to hold what he says against what there is to see
     node tools/listen.mjs backup 20 out.webm    # records the sound
     tools/pictures.sh hero places weather store # takes the pictures on this page and the store page again
 

@@ -11,7 +11,7 @@ import { U } from './shared';
 export interface Shape { name: string; r0: number; r1: number; h: number; tip: number; rope: number; debris: number; dh: number; power: number; ground: number; sub: number; spin: number }
 export const SHAPES = {
   rope: { name: 'Rope', r0: 9, r1: 46, h: 290, tip: 0.62, rope: 50, debris: 32, dh: 34, power: 2.7, ground: 1, sub: 0, spin: 3.4 },
-  needle: { name: 'Needle', r0: 9, r1: 74, h: 290, tip: 0.2, rope: 34, debris: 26, dh: 26, power: 1.9, ground: 0.86, sub: 0, spin: 3.6 },
+  needle: { name: 'Needle', r0: 9, r1: 74, h: 290, tip: 0.32, rope: 34, debris: 26, dh: 26, power: 1.8, ground: 0.95, sub: 0, spin: 3.6 },
   cone: { name: 'Cone', r0: 20, r1: 142, h: 290, tip: 0.55, rope: 14, debris: 60, dh: 50, power: 1.12, ground: 1, sub: 0, spin: 2.5 },
   stovepipe: { name: 'Stovepipe', r0: 32, r1: 66, h: 290, tip: 0.9, rope: 14, debris: 92, dh: 66, power: 2.6, ground: 1, sub: 0, spin: 2.1 },
   drill: { name: 'Drillbit', r0: 14, r1: 62, h: 290, tip: 0.36, rope: 22, debris: 46, dh: 44, power: 1.1, ground: 1, sub: 0, spin: 3.8 },
@@ -20,7 +20,7 @@ export const SHAPES = {
   multi: { name: 'Multi-vortex', r0: 62, r1: 195, h: 280, tip: 0.85, rope: 8, debris: 108, dh: 38, power: 1.3, ground: 0.42, sub: 1, spin: 1.5 },
   trunk: { name: 'Elephant trunk', r0: 15, r1: 82, h: 290, tip: 0.8, rope: 40, debris: 48, dh: 46, power: 2.1, ground: 1, sub: 0, spin: 3 },
   aloft: { name: 'Funnel cloud', r0: 21, r1: 118, h: 288, tip: 0.3, rope: 20, debris: 58, dh: 50, power: 1.15, ground: 0.5, sub: 0, spin: 2.7 },
-  bowl: { name: 'Big cone', r0: 44, r1: 215, h: 284, tip: 0.8, rope: 12, debris: 112, dh: 70, power: 1.05, ground: 1, sub: 0.2, spin: 1.8 },
+  bowl: { name: 'Big cone', r0: 44, r1: 215, h: 284, tip: 0.8, rope: 12, debris: 112, dh: 70, power: 1.05, ground: 1, sub: 0, spin: 1.8 },
   wedge: { name: 'Wedge', r0: 118, r1: 335, h: 275, tip: 1, rope: 6, debris: 195, dh: 84, power: 1.05, ground: 1, sub: 0.5, spin: 1.05 },
 } satisfies Record<string, Shape>;
 export type ShapeId = keyof typeof SHAPES;
@@ -64,7 +64,9 @@ export class Tornado {
   /** Fixed destination, for storms that pass over a spot. */
   aim: { x: number; z: number; v: number } | null = null;
   onLunge: () => void = () => {};
+  /** It begins to turn into another shape, or its foot comes off the ground for a few seconds. */
   onShape: (id: ShapeId) => void = () => {};
+  onLift: () => void = () => {};
   onTwin: () => void = () => {};
   /** The shape it is, or is turning into. */
   id: ShapeId = 'cone';
@@ -117,6 +119,7 @@ export class Tornado {
     this.write(0);
   }
   morph(shape: ShapeId) {
+    if (shape !== this.id) this.onShape(shape);
     this.target = { ...SHAPES[shape] };
     this.id = shape;
   }
@@ -138,10 +141,10 @@ export class Tornado {
     this.lifeI = 0;
     this.lifeT = first || (life?.hold ?? 0);
   }
-  /** Drops a second funnel beside this one. It swings around the far side and never comes nearer the truck. */
-  split(secs = 17) {
+  /** Drops a second funnel beside this one. It swings around the far side, the way everything turns here, and never comes nearer the truck. */
+  split(secs = 21) {
     this.twin.t = secs;
-    this.twin.a = (Math.random() < 0.5 ? -1 : 1) * 1.25;
+    this.twin.a = Math.random() < 0.5 ? 1.45 : -0.6;
     this.twin.r = clamp(this.shape.r0 * 0.4, 8, 17) * (0.85 + Math.random() * 0.4);
     this.onTwin();
   }
@@ -152,10 +155,11 @@ export class Tornado {
     if (this.lifeT > 0) return;
     this.lifeT = L.hold * (0.8 + Math.random() * 0.45);
     const id = L.arc[this.lifeI++ % L.arc.length];
-    if (id !== this.id) {
-      this.morph(id);
-      this.onShape(id);
-    } else this.dip = 5;
+    if (id !== this.id) this.morph(id);
+    else {
+      this.dip = 5;
+      this.onLift();
+    }
     if (this.twin.t <= 0 && Math.random() < L.twins) this.split();
   }
   /** Radius inside which the truck is lifted. */
@@ -200,7 +204,8 @@ export class Tornado {
       const c = this.chase;
       const gap = this.gapTo(truck.x, truck.z);
       if (c.lunge) {
-        this.lungeT -= dt;
+        // Not while there is nothing on the ground to come at them.
+        this.lungeT = Math.max(this.lungeT - dt, this.strength < 0.6 || this.want < 0.6 ? 3 : -1);
         if (this.lungeT < 0) {
           this.lunging = 6;
           this.lungeT = c.lunge * (0.75 + Math.random() * 0.5);
@@ -289,6 +294,10 @@ export class Tornado {
         }
       }
       U.uSub.value[i].set(Math.cos(q.a) * q.out * rc, -Math.sin(q.a) * q.out * rc, q.size * rc, q.k < 0.02 ? 0 : q.k * Math.min(1, sub * 1.6));
+      // Each leans back into the parent at a slant of its own, and in toward its middle.
+      const v = U.uSub.value[i], s = U.uSlant.value[i], lean = 0.2 + 0.85 * ((i * 0.618 + 0.2) % 1), in1 = 0.5 * ((i * 0.414 + 0.1) % 1);
+      s.x = v.y * lean - v.x * in1;
+      s.y = -v.x * lean - v.y * in1;
     }
   }
 
@@ -346,8 +355,9 @@ export class Tornado {
     const q = this.twin;
     q.t = Math.max(0, q.t - dt);
     q.k = damp(q.k, q.t > 0 ? this.strength * calm : 0, q.t > 0 ? 0.55 : 0.9, dt);
-    q.a += dt * 0.16 * (q.a > 0 ? -1 : 1) * (Math.abs(q.a) > 0.25 ? 1 : 0.4);
-    const off = s.r0 * 2.1 + 78 + 10 * Math.sin(t * 0.7), ca = Math.cos(q.a), sa = Math.sin(q.a);
+    q.a -= dt * 0.04;
+    const off = Math.max(s.r0 * 2.1 + 78, s.r1 * 0.8 + 62) + 10 * Math.sin(t * 0.7), // clear of the wide top of the first, or its own top hides behind that
+       ca = Math.cos(q.a), sa = Math.sin(q.a);
     U.uTwin.value.set((ax * ca - az * sa) * off, (az * ca + ax * sa) * off, q.r, q.k < 0.02 ? 0 : q.k);
     // Lightning flickering inside the cloud, in bursts of two to five.
     const f = this.glow;

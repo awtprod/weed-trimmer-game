@@ -29,7 +29,10 @@ import { deal, Deal, SKY, plain, Side, Want } from './deal';
 import { Crowd } from './crowd';
 import { Cattle, Cow, Traffic } from './population';
 import { Scene, Surprises } from './surprises';
+import { Eye, Panel } from './eye';
+import { Sights } from './sights';
 import { Skies } from './skies';
+import { End, Truth } from './truth';
 import { Windshield } from '../vehicle/windshield';
 
 export type Phase = 'title' | 'play' | 'caught' | 'won' | 'lost' | 'paused';
@@ -60,10 +63,21 @@ interface Drop { cow: Cow; lat: number; x0: number; z0: number; x: number; y: nu
 /** Fallback camera spots for tight places: turn round the truck, height above it. */
 const NOOKS: [number, number][] = [[0, 2], [0, 1.8], [0, 1.6], [0, 2.8], [0.6, 2], [-0.6, 2], [1.3, 2], [-1.3, 2], [0.6, 1.6], [-0.6, 1.6], [1.3, 1.6], [-1.3, 1.6], [2.2, 2], [-2.2, 2], [Math.PI, 2]];
 
+/** How urgent it is to say what is in the way: he breaks off a remark for it, but nothing more than that. */
+const WARN = 3.5;
+/** What he remarks on when it is there, and how many seconds he leaves between two remarks of a kind. Whether it is there is up to truth.ts. */
+const REMARKS: [group: string, every: number][] = [['where', 38], ['folk', 45], ['moo', 50], ['debris', 42], ['rain', 40], ['sky', 21]];
+
 /** Runs one chase: rules, director, camera and score. Rendering is left to main. */
 export class Game {
   phase: Phase = 'title';
   /** Seconds of slow motion left after a big smash, and when the next one is allowed. */
+  /** The tree he has his eye on, and for how many looks. */
+  private treeUp: THREE.Vector3 | null = null;
+  private treeN = 0;
+  private treeWas = new THREE.Vector3();
+  /** How near he lets a bridge come before he says something. */
+  private bridgeAt = 49;
   private slowT = 0;
   private slowAt = 0;
   /** How long the title card has been up at the start of a run, in seconds. */
@@ -100,12 +114,21 @@ export class Game {
   dealt!: Deal;
   readonly surprises: Surprises;
   readonly skies: Skies;
+  /** What is going on, which decides what may be said. */
+  readonly truth: Truth;
+  readonly sights: Sights;
+  /** What can be seen in the picture, and in the small one, and what lies over the picture: the mirror and Weed. */
+  readonly eye = new Eye(this, this.cam, true);
+  readonly eye2 = new Eye(this, this.pipCam, false);
+  panels: Panel[] = [{ x0: -0.33, x1: 0.33, y0: 0.47, y1: 0.98 }, { x0: -0.98, x1: -0.55, y0: -0.97, y1: -0.54 }];
+  /** What he will say as soon as it is true: how much it matters, from when, and when it is too late. */
+  private cues: { group: string; pri: number; from: number; to: number; every: number }[] = [];
   /** The side job: how far along, whether it is over, and the counts it is judged on. */
   private side: { job: Side; at: number; state: 'open' | 'done' | 'lost' } | null = null;
-  private tally = { grab: 0, smash: 0, honk: 0, loud: 0, close: 0, hits: 0, off: 0 };
+  tally = { grab: 0, smash: 0, honk: 0, loud: 0, close: 0, hits: 0, off: 0 };
 
-  private road!: Road;
-  private t = 0;
+  road!: Road;
+  t = 0;
   private s = 0;
   private prog = 0;
   private feet = 0;
@@ -114,7 +137,7 @@ export class Game {
   private near = 0;
   private top = 0;
   private scream = 1;
-  private viewers = 4;
+  viewers = 4;
   private peak = 4;
   /**
    * The view behind the truck: which way it looks before the player turns it, how fast that is turning, where it stands, and the height of the truck it goes by. `way` is
@@ -156,7 +179,7 @@ export class Game {
   private marked = false;
   private probeStock = 9;
   private drops: Drop[] = [];
-  private roof: Cow[] = [];
+  roof: Cow[] = [];
   private missed = 0;
   /** Which way to go to get under the cow that is falling now. */
   private cue: { side: 'left' | 'right' | null; text: string } | null = null;
@@ -164,12 +187,15 @@ export class Game {
   private sway = { x: 0, z: 0, vx: 0, vz: 0, lx: 0, lz: 0 };
   private dropT = 5;
   private endless = 0;
-  private stage = 0;
+  stage = 0;
   private strain = 0;
   private strainV = 0;
   private insideT = 0;
   private rocket: { mesh: THREE.Group; v: number; t: number } | null = null;
   private freeT = 0;
+  /** An open chase: the cloud is turning and nothing has come down yet, and at the other end, it is thinning out and about to lift. */
+  forming = false;
+  private roping = false;
   private filmed = 0;
   /** Storms so far in an open chase. */
   private freed = 0;
@@ -183,7 +209,7 @@ export class Game {
   private finish: THREE.Group;
   private zone: THREE.Mesh;
   private readonly ringGeo = new THREE.RingGeometry(1.7, 2.3, 40).rotateX(-Math.PI / 2);
-  private hud: HudState = {
+  readonly hud: HudState = {
     goal: '', big: '', progress: 0, hint: '', mph: 0, gear: 'R', scream: 1, health: 100, gapFt: 0, stormName: '', danger: 0, hideStorm: false, viewers: 4, steer: 0, behind: 999, turn: null, turnFt: 0, cue: null, balance: null, side: null,
   };
 
@@ -210,6 +236,10 @@ export class Game {
     for (let i = 0; i < 6; i++) this.pickups.push(this.buildPickup('crate'));
     this.surprises = new Surprises(this);
     this.skies = new Skies(this);
+    this.truth = new Truth(this);
+    this.sights = new Sights(this);
+    voice.fits = (id) => this.truth.ok(id);
+    voice.apt = (id) => this.truth.apt(id);
     this.traffic.onCrash = (c) => {
       const d = c.p.distanceTo(this.truck.p);
       this.snd.crash(clamp(1.1 - d / 160, 0.2, 1), 'car');
@@ -223,7 +253,6 @@ export class Game {
       if (d > 420 || this.phase !== 'play') return;
       this.snd.crash(clamp(0.75 - d / 420, 0.1, 0.6), 'metal');
       this.wx.burst('dust', 14, c.p.x, c.p.y + 0.5, c.p.z, 7, 6, 0, 0, 2.4);
-      if (d < 220) this.voice.say('loft', 3, 14);
     };
     this.truck.onHit = (h) => this.hit(h.speed, h.x, h.y, h.z, h.nx, h.nz, h.kind, h.soft);
     this.traffic.onHit = (c, sp) => {
@@ -237,14 +266,18 @@ export class Game {
     this.hero.wreck.onTear = (at, size) => {
       this.snd.crash(0.35 + size * 0.15, 'metal');
       this.wx.burst('spark', 14, at.x, at.y, at.z, 5, 3, this.truck.v.x * 0.5, this.truck.v.z * 0.5);
+      this.truth.note('tear');
+      const p = this.hero.body.worldToLocal(_s.copy(at));
+      if (p.z > 0.9 && p.y > 0.2 && Math.abs(p.x) < 0.9) this.truth.note('hood');
+      this.soon('torn', 4, 0, 3, 20);
     };
     this.traffic.onNearMiss = () => this.nearMiss();
     this.trailer.onHit = (sp) => {
       this.trailer.health = Math.max(0, this.trailer.health - sp * 2);
       this.snd.crash(sp / 12, 'car');
       this.shake(0.4);
-      if (this.trailer.jack > 0.7) this.voice.say('trailer_01', 4, 6);
-      if (this.trailer.health <= 0) this.lose("Dana's radar took too much damage.");
+      if (this.trailer.jack > 0.7) this.soon('trailer_01', 4, 0, 1.4, 6);
+      if (this.trailer.health <= 0) this.lose("Dana's radar took too much damage.", 'radar');
     };
     this.trailer.onBreak = (what, speed, at) => {
       const far = at.distanceTo(this.cam.position);
@@ -261,7 +294,7 @@ export class Game {
       this.snd.moo(true);
       this.snd.crash(0.3, 'cow');
       this.shake(0.35);
-      this.voice.say('haz_cow', 4, 5);
+      this.soon('haz_cow', 4, 0, 1.4, 5);
       this.chat('cow');
       if (sp > 6) this.damage(sp * 0.35);
       void c;
@@ -276,6 +309,8 @@ export class Game {
         const left = COWS_LOST - this.missed;
         this.ui.pop(left > 3 ? 'Missed her. She walked it off.' : left > 1 ? `Missed. ${left} more and you lose` : left === 1 ? 'Missed. One more and you lose' : 'Missed', '#ffb3a6');
         this.snd.moo(false, 0.7);
+        this.truth.note('landed');
+        this.soon('missed', 3, 0, 3.5, 12);
         return false;
       });
       this.wx.burst('dust', 9, c.p.x, c.p.y + 0.3, c.p.z, 3, 1.5);
@@ -285,19 +320,29 @@ export class Game {
     };
     this.tornado.onLunge = () => {
       if (this.phase !== 'play') return;
-      this.voice.say(Math.random() < 0.65 ? 'lunge' : this.tornado.gapTo(this.truck.p.x, this.truck.p.z) < 95 ? 'close' : 'backup', 5, 3);
+      this.truth.lunge();
+      // He says so once it really comes. Most times, or it would be the same every time.
+      if (Math.random() < 0.7) this.soon('lunge', 4.5, 0.4, 3);
       this.ui.pop('It sped up!', '#ff9d8c');
       this.shake(0.3);
     };
     this.tornado.onShape = (id) => {
-      if (this.phase === 'play' && this.stage === 0) this.voice.say(`new_${id}`, 3, 6);
+      this.truth.turn();
+      if (this.phase === 'play' && this.stage === 0) this.soon(`new_${id}`, 3, 1.5, 11);
+    };
+    this.tornado.onLift = () => {
+      this.truth.note('lift');
+      // On its way back down by then.
+      if (this.phase === 'play' && this.stage === 0) this.soon('new_aloft', 3, 2.6, 1.6);
     };
     this.tornado.onTwin = () => {
-      if (this.phase === 'play' && this.stage === 0) this.voice.say('twin', 4, 20);
+      if (this.phase === 'play' && this.stage === 0) this.soon('twin', 4, 1, 12);
     };
     this.wx.onThunder = (d) => {
       this.snd.thunder(d);
-      if (d < 900 && this.phase === 'play' && this.t > 12) this.voice.say('bolt', 2, 25);
+      this.truth.bolt = d;
+      this.truth.note('bolt');
+      if (d < 900 && this.phase === 'play' && this.t > 12) this.soon('bolt', 2, 0.1, 1.8, 25);
     };
     world.onCrack = (x, y, z, k, leaf) => {
       const d = hypot(x - this.truck.p.x, z - this.truck.p.z);
@@ -310,24 +355,37 @@ export class Game {
     world.onBreak = (e) => {
       const d = hypot(e.x - this.truck.p.x, e.z - this.truck.p.z);
       if (e.by === 'car' && d < 12) this.tally.smash++;
-      if (e.kind === 'pole' && e.live) this.arc(e.can ? 'can' : 'snap', e.x, e.y + (e.can ? 7.6 : 8.7), e.z);
+      if (d < 330 && this.phase === 'play') {
+        if (e.kind === 'shop' || (e.kind === 'pole' && this.truth.shown(e.x, e.z, 0, 8))) this.truth.note(e.kind);
+      }
+      if (e.kind === 'pole' && e.live) this.arc(e.can ? 'can' : 'snap', e.x, e.y + (e.can ? 7.6 : 8.7), e.z, 1, false, e.by === 'storm');
       if (d > 520) return;
       if (['house', 'barn', 'shop', 'gas', 'church', 'trailer', 'elevator', 'tower', 'silo'].includes(e.kind)) {
         this.snd.crash(clamp(1 - d / 520, 0.15, 0.9), 'house');
         this.wx.burst('dust', 22, e.x, e.y + 2, e.z, 9, 6, 0, 0, 2.6);
         if (e.kind === 'gas') this.wx.burst('spark', 60, e.x, e.y + 3, e.z, 12, 14, 0, 0, 3);
-        if (d < 260 && this.phase === 'play') this.voice.say('haz_house', 3, 22);
+        const it = { kind: e.kind, storm: e.by === 'storm', x: e.x, z: e.z, tall: e.tall ?? 5, wide: e.wide ?? 5 };
+        if (d < 210 && this.phase === 'play' && this.truth.falls(it)) {
+          this.truth.broke = it;
+          this.truth.note('fell');
+          this.soon('haz_house', 3, 0, 2.8, 14);
+        }
         // The wires to the house go with it.
         if (Math.random() < 0.4) this.arc('snap', e.x, e.y + 4.5, e.z, 0.8);
       }
     };
     world.onArc = (...a) => this.arc(...a);
     world.arcDue = (...a) => this.phase !== 'title' && wx.arcs.room(...a);
-    this.voice.onLine = (l) => this.ui.say(this.phase === 'title' && l?.who !== 'weed' ? null : l);
+    this.voice.onLine = (l) => {
+      this.ui.say(this.phase === 'title' && l?.who !== 'weed' ? null : l);
+      // What somebody says is there had better be there.
+      if (l?.id === 'rad_03') this.hero.signal = true;
+      else if (l?.id === 'rad_12r') this.sights.blow();
+    };
   }
 
   /** A power flash: its light, the molten metal that rains out of it, and its noise, which takes its time to get here. If it is not its turn there are only sparks. */
-  private arc(kind: ArcKind, x: number, y: number, z: number, k = 1, kept = false) {
+  private arc(kind: ArcKind, x: number, y: number, z: number, k = 1, kept = false, storm = false) {
     if (this.phase === 'title') return;
     const d = hypot(x - this.cam.position.x, z - this.cam.position.z);
     if (d > 4000) return;
@@ -347,9 +405,19 @@ export class Game {
       else if (kind === 'earth') this.wx.burst('smoke', 4, x, y, z, 1, 1, 0, 0, 0.7);
     }
     this.snd.arc(kind, d, k);
-    if (d < 700 && this.phase === 'play') this.voice.say('flash', 3, 16);
+    this.truth.arc = { kind, far: d, seen: this.truth.sees(x, z, 0, 14, 4), storm };
+    this.truth.note('arc');
+    if (d < 700 && this.phase === 'play') this.soon('flash', 3, 0, 2.3, 16);
   }
 
+  /** Has him say something about it when it is true, within so many seconds. */
+  soon(group: string, pri: number, wait = 0, last = 6, every = 0) {
+    this.cues = this.cues.filter((c) => c.group !== group);
+    this.cues.push({ group, pri, from: this.time + wait, to: this.time + wait + last, every });
+    // The most urgent first.
+    this.cues.sort((a, b) => b.pri - a.pri);
+    this.voice.warm(group);
+  }
   private buildFinish() {
     const g = new THREE.Group();
     const m = new Mesher(1);
@@ -434,7 +502,10 @@ export class Game {
 
   start(asked: Mission, planned?: Deal) {
     this.clean();
-    const go = (this.dealt = planned ?? this.plan(asked)), m = go.m;
+    const go = (this.dealt = planned ?? this.plan(asked)), m = go.m, was = this.truth.past, here = `${go.place}/${m.road}`;
+    this.truth.fresh = !this.save.been.includes(here);
+    this.truth.other = was ? was.place !== go.place || was.road !== m.road : go.newRoad;
+    if (this.truth.fresh) this.save.been.push(here);
     store(this.save);
     this.travel(go.place);
     this.mission = m;
@@ -489,10 +560,13 @@ export class Game {
     this.headS = m.s + m.dir * 130;
     this.pickS = 260;
     this.bestStart = this.save.best[m.id]?.score ?? 0;
+    // Word has got round since the first time.
+    if (m.kind === 'film' && go.n) this.viewers = this.peak = 9;
+    this.truth.reset();
     // Second time round he has something new to say instead of the whole briefing.
     const again = this.briefed.has(m.id) || go.n > 0;
     this.briefed.add(m.id);
-    this.voice.sequence(again ? this.opening(m, go) : m.intro.map((l) => (l === 'backup' ? this.voice.pick('backup') : l)));
+    this.first = () => this.voice.sequence(again ? this.opening(m, go) : m.intro.map((l) => (l === 'backup' ? this.voice.pick('backup') : l)));
     this.side = go.side && { job: go.side, at: 0, state: 'open' };
     this.skies.start(go.events.length > 0, go.form, m.mood, go.n === 0);
     this.surprises.start(go.events, m.kind === 'endless' || m.kind === 'free', go.n || Object.keys(this.want).length ? 13 + Math.random() * 7 : 30);
@@ -506,6 +580,10 @@ export class Game {
     for (let i = 0; i < 3; i++) this.chat('idle');
   }
 
+  /** The opening words. They go by what there is to see, so they wait until the storm, the light and the camera are in their places. */
+  private first: (() => void) | null = null;
+  private blockT = 0;
+  private bendT = 0;
   /** What gets said at the start of a repeat: the job, where you are this time, or what the sky is doing. */
   private opening(m: Mission, go: Deal) {
     const v = this.voice, job = m.intro.filter((l) => /^(m\d|free)_/.test(l)), radio = job.find((l) => !l.includes('weed')), him = job.find((l) => l.includes('weed'));
@@ -513,7 +591,8 @@ export class Game {
     const kind = `in_${go.form}`, place = `in_${go.place}`;
     // The kind of storm and the place get a word more often than the rest, since they are what changed most.
     const notes = [kind, kind, place, place, go.newRoad ? 'in_road' : '', go.newRoad ? 'in_road_dana' : '', sky ?? '', sky ?? '', 'again', 'dana_again'].filter((k) => k && v.has(k));
-    const a = notes[Math.floor(Math.random() * notes.length)], dana = a.includes('dana');
+    // It can be that none of it is true or worth a word. Then it is about the job alone.
+    const a = notes.length ? notes[Math.floor(Math.random() * notes.length)] : him, dana = !!a?.includes('dana');
     const b = dana ? him ?? 'backup' : radio;
     return (dana ? [a, b] : [b, a]).filter((l): l is string => !!l).map((l) => v.pick(l));
   }
@@ -532,7 +611,8 @@ export class Game {
   private clean() {
     this.surprises.stop();
     this.skies.stop();
-    this.side = null;
+    this.sights.stop();
+    this.side = this.first = null;
     this.tally = { grab: 0, smash: 0, honk: 0, loud: 0, close: 0, hits: 0, off: 0 };
     for (const d of this.drops) this.world.scene.remove(d.ring);
     for (const p of this.probes) p.remove();
@@ -553,7 +633,7 @@ export class Game {
       p.mesh.visible = false;
     }
     Object.assign(this, {
-      t: 0, prog: 0, feet: 0, score: 0, mult: 1, near: 0, top: 0, scream: 1, viewers: 4, peak: 4, caughtT: 0, endT: 0, reason: '', stillT: 0, pinT: 0, camK: 1, fwdT: 0, gearT: 0, far: 0, hold: 0, help: 0, edgeT: 0, chatT: 2, spawnT: 0, drops: [], probes: [], probeHits: 0, probeStock: 9,
+      t: 0, prog: 0, feet: 0, score: 0, mult: 1, near: 0, top: 0, scream: 1, viewers: 4, peak: 4, caughtT: 0, endT: 0, reason: '', stillT: 0, pinT: 0, camK: 1, fwdT: 0, gearT: 0, far: 0, cues: [], forming: false, roping: false, plucked: 0, rolled: false, hold: 0, help: 0, edgeT: 0, chatT: 2, spawnT: 0, drops: [], probes: [], probeHits: 0, probeStock: 9,
       roof: [], missed: 0, cue: null, sway: { x: 0, z: 0, vx: 0, vz: 0, lx: 0, lz: 0 }, dropT: 5, endless: 0, stage: 0, strain: 0, strainV: 0, insideT: 0, rocket: null, freeT: 0, filmed: 0, freed: 0, trauma: 0, hitAt: -9, holdT: 0,
     });
     this.hud.balance = null;
@@ -599,6 +679,7 @@ export class Game {
       return;
     }
     if (a === 'restart' && this.phase === 'play') {
+      this.remember(false);
       this.start(this.mission, this.plan(this.mission, true));
       return;
     }
@@ -634,6 +715,9 @@ export class Game {
 
   private hit(speed: number, x: number, y: number, z: number, nx: number, nz: number, kind: string, soft: boolean) {
     if (this.phase !== 'play' && this.phase !== 'caught') return;
+    this.truth.hit = { kind, speed, soft };
+    this.truth.note('hit');
+    if (kind === 'fence') this.truth.note('fence');
     this.snd.crash(speed / 13, kind);
     this.shake(clamp(speed / 16, 0.05, 0.75));
     const pr = { fence: 'chip', mailbox: 'chip', bale: 'dust', tree: 'chip', cone: 'chip', wood: 'chip', brick: 'dust', glass: 'splash' }[kind] ?? 'spark';
@@ -659,7 +743,9 @@ export class Game {
     }
     if (!soft && speed > 5) this.bits(x, this.truck.p.y, z, speed, this.truck.v, '#59625e', Math.min(18, speed));
     if (!soft && speed > 9) {
+      const was = this.shield.broken;
       this.shield.hit(_s.set(x, Math.max(y, this.truck.p.y + 0.4), z), speed);
+      if (this.shield.broken > was) this.cracked();
       if (this.roof.length) this.shedCow();
     }
     // Scraping along several rail sections is one mistake, not five.
@@ -674,10 +760,16 @@ export class Game {
     const cost = (soft ? 0.32 : kind === 'car' ? 0.5 : 0.56) * Math.max(0, speed - (soft ? 1.6 : 2)) ** 1.4;
     this.damage(again * Math.min(cost, kind === 'car' ? 26 : 45));
     if (this.phase === 'play') {
-      if (kind === 'mailbox') this.voice.say('mail', 3, 14);
-      else if (speed > 4) this.voice.say('hit', 3, 9);
-      if (Math.random() < 0.6) this.chat('hit');
+      if (kind === 'mailbox') this.soon('mail', 3, 0, 2.3, 14);
+      else if (speed > (soft ? 1.5 : 4)) this.soon('hit', 3, 0, 2.3, 9);
+      if (kind === 'mailbox') this.chat('mail');
+      else if (speed > 4 && Math.random() < 0.6) this.chat('hit');
     }
+  }
+  /** Something has gone through, or into, the windshield. */
+  cracked() {
+    this.truth.note('glass');
+    if (this.phase === 'play') this.soon('glass', 4, 0.2, 3);
   }
 
   /** Hail wears the truck down, but it never finishes it off. */
@@ -700,12 +792,13 @@ export class Game {
   }
   private damage(v: number) {
     if (this.phase !== 'play' || v <= 0) return;
-    this.truck.health -= v / this.spec.armor;
+    const was = this.truck.health, now = (this.truck.health -= v / this.spec.armor);
     if (v > 3) this.ui.knock();
-    if (this.truck.health < 40 && this.truck.health + v >= 40) this.voice.say('dana_dmg', 4, 40);
+    if (now < 40 && was >= 40) this.soon('dana_dmg', 4, 0.8, 14);
+    else if ((now < 66 && was >= 66) || (now < 47 && was >= 47)) this.soon('hurt', 3, 1.5, 12);
     if (this.truck.health <= 0) {
       this.truck.health = 0;
-      this.lose('The truck took too much damage.');
+      this.lose('The truck took too much damage.', 'truck');
     }
   }
 
@@ -717,12 +810,14 @@ export class Game {
     this.scream = Math.min(1, this.scream + 0.2);
     this.ui.pop(`Threaded it +${fmt(pts)}`, '#f0b51c');
     this.snd.whoosh();
-    this.voice.say('near', 3, 9);
+    this.truth.note('near');
+    this.soon('near', 3, 0, 2.6, 9);
     if (Math.random() < 0.7) this.chat('near');
   }
 
-  private lose(reason: string) {
+  private lose(reason: string, why: End) {
     if (this.phase !== 'play' && this.phase !== 'caught') return;
+    this.truth.why = why;
     if (this.phase === 'play') this.voice.say('lose', 8, 0);
     this.reason = reason;
     this.ui.card({ tag: 'You lost', title: reason, end: true });
@@ -754,9 +849,15 @@ export class Game {
     this.finishUp();
   }
 
+  /** What the start of the next run may refer back to. */
+  private remember(won: boolean) {
+    this.truth.wasGas = /gas station/.test(this.mission.goal);
+    this.truth.past = { job: this.mission.id, won, why: won ? '' : this.truth.why, place: this.world.place.id, road: this.mission.road, form: this.tornado.kind, health: this.truck.health };
+  }
   private finishUp() {
     const m = this.mission;
     const won = this.phase === 'won';
+    this.remember(won);
     const endless = m.kind === 'endless';
     const score = Math.round(this.score);
     const medal = won || endless ? (score >= m.gold ? 3 : score >= m.silver ? 2 : won || score > 4000 ? 1 : 0) : 0;
@@ -790,6 +891,9 @@ export class Game {
     if (this.phase === 'title') this.idle(dt);
     else this.play(dt);
     this.shared(dt);
+    const say = this.first;
+    this.first = null;
+    say?.();
   }
 
   private idle(dt: number) {
@@ -815,11 +919,13 @@ export class Game {
     const flip = this.swapped ? 1 : -1;
     this.steerIn = damp(this.steerIn, live ? inp.steer * flip : 0, Math.abs(inp.steer) > 0.05 ? 7 : 11, dt);
     const boost = live && inp.boost && this.scream > 0.02 && back > 0;
-    if (boost && !tr.boosting) {
-      this.snd.boost();
-      this.voice.say('boost', 4, 5);
-    }
+    const began = boost && !tr.boosting;
     tr.boosting = boost;
+    if (began) {
+      this.snd.boost();
+      this.truth.note('boost');
+      this.voice.say('boost', 7, 5);
+    }
     this.scream = clamp(this.scream + (boost ? -dt / (2.6 + this.save.up.scream * 0.7) : dt * (0.028 + this.save.up.scream * 0.012)), 0, 1);
 
     const vl = tr.long;
@@ -837,7 +943,7 @@ export class Game {
     const wantAnchor = live && m.kind === 'finale' && this.stage >= 1 && inp.anchor && tr.speed < 2.5;
     if (wantAnchor && tr.anchored < 0.05) {
       this.snd.clunk();
-      this.voice.say('anchor_02', 6, 20);
+      this.soon('anchor_02', 6, 0, 3);
     }
     tr.anchored = clamp(tr.anchored + (wantAnchor || (this.stage >= 2 && this.phase !== 'lost') ? dt * 2.2 : -dt * 2), 0, 1);
 
@@ -904,6 +1010,12 @@ export class Game {
     }
     for (const p of this.probes) p.update(dt, this.cam.position);
     this.tornado.update(dt, { x: tr.p.x, z: tr.p.z, v: tr.speed, s: near && near.road === m0 && near.dist < 24 ? near.s : null });
+    this.truth.update(dt);
+    this.sights.update(dt);
+    if (live) {
+      this.oddities(dt, gap, storm);
+      this.overhead(dt);
+    }
     this.traffic.update(dt, tr);
     this.roofCows(dt);
     this.cattle.update(dt, tr, this.time);
@@ -919,6 +1031,7 @@ export class Game {
         this.endT = 0;
         tr.lofted = true;
         tr.v.y += 9;
+        this.truth.why = 'caught';
         this.voice.sequence([Math.random() < 0.2 ? 'close_06' : this.voice.pick('lose')]);
         this.reason = 'The tornado caught up with you.';
         this.ui.card({ tag: 'You lost', title: this.reason, end: true });
@@ -947,6 +1060,66 @@ export class Game {
     this.traffic.clearLens(dt, this.cam.position, this.inCab ? null : tr.p);
     this.tyres(dt);
     this.readouts(dt, gap, storm, near);
+  }
+
+  private plucked = 0;
+  private rolled = false;
+  /** Things that happen on the side: the antennas come off in the worst of the wind, and once in a while somebody's trampoline comes by. */
+  private oddities(dt: number, gap: number, storm: boolean) {
+    const tr = this.truck;
+    // Where one goes, the other follows.
+    this.plucked = this.truth.ago('antenna') > 2 && (!storm || this.truth.wind < 44 || tr.lofted) ? Math.max(0, this.plucked - dt) : this.plucked + dt;
+    if (this.plucked > 1.1) {
+      this.plucked = 0.1;
+      const a = this.hero.pluck();
+      if (a) {
+        this.world.debris.spawn({ prim: 'cyl', tex: 0, emis: 0, hold: 0, index: 0, live: true, color: _tint.set('#26292a'), pos: a.at, quat: tr.q, size: _u.set(0.03, a.long, 0.03) }, _v2.copy(tr.v).setY(tr.v.y + 5), 6);
+        this.snd.crash(0.22, 'metal');
+        if (this.truth.ago('antenna') > 3) this.soon('torn', 5, 0.25, 3);
+        this.truth.note('antenna');
+      }
+    }
+    if (!this.rolled && storm && this.t > 24 && gap > 60 && gap < 330 && this.stage === 0 && Math.random() < dt / 170 && this.sights.bounce()) this.rolled = true;
+    if (this.sights.there && this.truth.ago('trampoline') > 20) {
+      this.truth.note('trampoline');
+      this.soon('trampoline', 4, 0, 2.5);
+    }
+  }
+
+  private lookT = 0;
+  /** He points out what is up there once it has been in plain sight for a moment, not when it leaves the ground somewhere in the dust. */
+  private overhead(dt: number) {
+    if ((this.lookT -= dt) > 0) return;
+    this.lookT = 0.1;
+    const f = this.truth;
+    for (const c of this.traffic.cars) {
+      if (!c.on || !(c.ride || c.fly)) c.shown = 0;
+      if (c.shown > 3 || !(c.ride || c.fly)) continue;
+      // In sight for more than a blink, and for as long as it takes to say so.
+      const now = c.on && f.flies(c), next = _v.copy(c.p).sub(c.was).multiplyScalar(7).add(c.p);
+      c.was.copy(c.p);
+      c.shown = now ? c.shown + 1 : 0;
+      if (c.shown < (c.fly ? 3 : 4) || (!c.fly && !f.flies(c, next))) {
+        c.shown = Math.min(c.shown, 3);
+        continue;
+      }
+      c.shown = 4;
+      f.lifted = c;
+      f.note('lift-off');
+      if (c.fly) this.soon('ev_flying', 4, 0, 1);
+      else this.soon('loft', 3, 0, 1, 14);
+    }
+    if (f.ago('tree') > 4) this.world.timber.aloft((p, tall) => {
+      if (f.ago('tree') < 4 || !f.up(p, tall * 0.7, 30)) return;
+      if (this.treeUp !== p) this.treeN = 0;
+      const next = _v.copy(p).sub(this.treeWas).multiplyScalar(7).add(p);
+      this.treeUp = p;
+      this.treeWas.copy(p);
+      if (++this.treeN < 4 || !f.up(next, tall * 0.7, 30)) return;
+      f.tree = { p, long: tall * 0.7 };
+      f.note('tree');
+      this.soon('took', 3, 0, 1.4, 30);
+    });
   }
 
   scene(near = this.world.land.roads.nearest(this.truck.p.x, this.truck.p.z, 60, this.mission.kind === 'free' ? undefined : this.road), gap = this.tornado.gapTo(this.truck.p.x, this.truck.p.z)): Scene {
@@ -981,7 +1154,7 @@ export class Game {
   private sidePaid() {
     this.ui.pop(`Side job done, $${fmt(SIDE_PAY)}`, '#7ff0ae');
     this.snd.good(4);
-    this.voice.say('side', 3, 0);
+    this.soon('side', 3, 0.3, 5);
   }
 
   /** Mission-specific goals. */
@@ -991,7 +1164,7 @@ export class Game {
     const tr = this.truck;
     const nose = tr.forward(_v);
     const ang = Math.abs(wrapAngle(Math.atan2(nose.x, nose.z) - Math.atan2(this.tornado.x - tr.p.x, this.tornado.z - tr.p.z)));
-    const framed = storm && ang < 0.33;
+    const framed = (this.truth.framed = storm && ang < 0.33);
     const heat = clamp(160 / Math.max(gap, 25), 0.2, 4);
     h.goal = m.goal;
     h.progress = -1;
@@ -1011,10 +1184,12 @@ export class Game {
       if (left < m.length / 2 && left > m.length / 2 - 40) this.voice.say('dana_half', 4, 60);
       if (left <= 0) this.win();
     } else if (m.kind === 'film') {
-      if (framed && gap < 420) this.viewers += dt * 13000 * heat * (tr.long < -4 ? 1 : 0.45);
+      // The count waits while Dana reads it out.
+      if (this.t < 9 && this.voice.speaking?.who === 'dana') void 0;
+      else if (framed && gap < 420) this.viewers += dt * 13000 * heat * (tr.long < -4 ? 1 : 0.45);
       else {
         this.viewers = Math.max(4, this.viewers - dt * (6000 + this.viewers * 0.022));
-        if (this.t > 12) this.voice.say('lost', 3, 9);
+        if (this.t > 12) this.voice.say(framed ? 'far' : 'lost', 3, framed ? 14 : 9);
       }
       if (framed) this.voice.say('film', 1, 24);
       h.big = fmt(this.viewers);
@@ -1090,7 +1265,7 @@ export class Game {
         this.world.scene.add(ring);
         this.drops.push({ cow, lat, x0: this.tornado.x, z0: this.tornado.z, x, y, z, t: 0, T, ring });
         this.snd.moo(true, 0.8);
-        this.voice.say('haz_cow_air', 3, 7);
+        this.soon('haz_cow_air', 3, 0.2, 3, 7);
       }
     }
     this.hero.root.updateMatrixWorld(true);
@@ -1137,7 +1312,8 @@ export class Game {
         this.snd.moo(false);
         this.snd.good(this.roof.length);
         this.ui.pop('Cow secured +900', '#f0b51c');
-        this.voice.say('caught', 5, 3);
+        this.truth.note('caught');
+        this.soon('caught', 5, 0, 2.6, 3);
         this.chat('cow');
         if (this.roof.length >= 5) {
           // A clean, quick job has to pay better than a long, clumsy one.
@@ -1148,7 +1324,7 @@ export class Game {
       }
       return true;
     });
-    if (this.missed >= COWS_LOST) this.lose(`You let ${this.missed} cows hit the ground.`);
+    if (this.missed >= COWS_LOST) this.lose(`You let ${this.missed} cows hit the ground.`, 'cows');
   }
 
   private shedCow() {
@@ -1160,7 +1336,8 @@ export class Game {
     c.v.y = 5;
     c.w.set(3, 1, 2);
     this.ui.pop('Hard hit. A cow fell off', '#ffb3a6');
-    this.voice.say('missed', 6, 3);
+    this.truth.note('shed');
+    this.soon('missed', 5, 0, 3.2, 3);
     this.snd.moo(true);
   }
   private roofCows(dt: number) {
@@ -1223,7 +1400,8 @@ export class Game {
     this.hero.load(this.probeStock);
     this.snd.clunk();
     this.ui.pop('Probe away', '#ff8a3c');
-    this.voice.say('planted', 4, 4);
+    this.truth.note('planted');
+    this.soon('planted', 4, 0, 2.6, 4);
   }
   private probeRules(gap: number) {
     const h = this.hud;
@@ -1247,15 +1425,17 @@ export class Game {
         this.ui.pop(`Direct hit +${fmt(pts)}`, '#f0b51c');
         this.ui.pop(`Probe ${this.probeHits}: ${Math.round(this.tornado.peak * 2.237)} mph, pressure down ${Math.round(dip(this.tornado.peak))} mb`, '#cfe3ea');
         this.snd.good(this.probeHits);
-        this.voice.say('gotit', 5, 3);
+        this.truth.note('gotit');
+        this.soon('gotit', 5, 0, 2.6, 3);
         if (this.probeHits >= 5) this.win();
       } else if (d > p.min + 45 && p.min < 160) {
         p.done = true;
         this.ui.pop('It missed the probe', '#ffb3a6');
-        this.voice.say('missit', 4, 4);
+        this.truth.note('missit');
+        this.soon('missit', 4, 0, 2.6, 4);
       }
     }
-    if (this.probeStock <= 0 && this.probeHits < 5 && this.probes.every((p) => p.done)) this.lose('You ran out of probes before five of them were hit.');
+    if (this.probeStock <= 0 && this.probeHits < 5 && this.probes.every((p) => p.done)) this.lose('You ran out of probes before five of them were hit.', 'probes');
   }
 
   private finaleRules(dt: number, gap: number) {
@@ -1266,11 +1446,11 @@ export class Game {
       const left = m.length - this.prog;
       h.big = `${fmt(Math.max(0, left * FT))} ft to go`;
       h.progress = this.prog / m.length;
-            if (left <= 0) {
+      if (left <= 0) {
         // It arrives as a wedge and stays one.
+        this.stage = 1;
         this.tornado.live(null);
         this.tornado.morph('wedge');
-        this.stage = 1;
         this.voice.say('anchor_01', 8, 0);
         this.finish.visible = false;
         this.ui.pop('Stop here and drop the spikes', '#f0b51c');
@@ -1351,7 +1531,14 @@ export class Game {
     const t = this.tornado;
     this.freeT -= dt;
     if (this.freeT < 0) {
-      if (t.want < 0.5) {
+      if (this.forming) {
+        // Down it comes.
+        this.forming = false;
+        t.want = 1;
+        this.freeT = 110 + Math.random() * 70;
+        this.soon('drop', 5, 0.8, 9);
+        this.ui.pop(`${SHAPES[t.id].name} on the ground`, '#f0b51c');
+      } else if (t.want < 0.5) {
         const a = Math.random() * TAU;
         const d = 650 + Math.random() * 350;
         const x = clamp(this.truck.p.x + Math.sin(a) * d, -2700, 2700);
@@ -1359,18 +1546,23 @@ export class Game {
         const shape = (['rope', 'cone', 'stovepipe', 'drill', 'multi', 'wedge', 'needle', 'landspout', 'dusty'] as ShapeId[])[Math.floor(Math.random() * 9)];
         t.place(x, z, shape, 0);
         t.live({ arc: ([['cone', 'bowl', 'wedge', 'multi', 'rope'], ['stovepipe', 'multi', 'cone', 'trunk'], ['trunk', 'drill', 'cone', 'bowl', 'trunk'], ['landspout', 'dusty', 'bowl', 'multi', 'needle']] as ShapeId[][])[Math.floor(Math.random() * 4)], hold: 20, twins: 0.35 }, 18);
-        t.want = 1;
         // The last one has rained itself out. This one is a different storm.
         if (this.freed++) this.brew(this.another(), false);
         t.wander = true;
         t.heading = Math.atan2(this.truck.p.x - x, this.truck.p.z - z) + (Math.random() - 0.5) * 0.8;
-        this.freeT = 110 + Math.random() * 70;
-        this.voice.say('drop', 5, 0);
-        this.ui.pop(`${SHAPES[shape].name} on the ground`, '#f0b51c');
-      } else {
-        t.want = 0;
+        // The cloud over there turns for a while before anything comes out of it.
+        this.forming = true;
+        this.freeT = 5;
+        this.soon('drop', 5, 0.3, 4);
+      } else if (!this.roping) {
+        this.roping = true;
+        t.live(null);
         t.morph('rope');
-        this.voice.say('new_rope', 2, 5);
+        this.freeT = 9;
+      } else {
+        this.roping = false;
+        t.want = 0;
+        this.soon('dying', 3, 0.3, 3);
         this.freeT = 20;
       }
     }
@@ -1398,30 +1590,34 @@ export class Game {
     const vl = tr.long;
     this.stillT = tr.speed < 2 && tr.anchored < 0.1 ? this.stillT + dt : 0;
     this.fwdT = vl > 3 ? this.fwdT + dt : 0;
-    const intro = this.t < 2;
+    const intro = this.t < 2, v = this.voice;
     const calm = !storm || gap > 700;
+    for (const c of this.cues) if (this.time >= c.from && v.say(c.group, c.pri, c.every)) c.to = 0;
+    this.cues = this.cues.filter((c) => this.time < c.to);
     if (!intro && !calm && this.stage === 0) {
-      if (gap < 38) this.voice.say('close', 4, 4.5);
-      if (this.fwdT > (m.reverseOnly ? 1.6 : 0.8) && gap < 420) this.voice.say('forward', 3, 9);
-      if (this.stillT > 2.2) this.voice.say('stuck', 3, 8);
-      if (near && near.dist > near.road.half + 5 && tr.speed > 5) this.voice.say('offroad', 2, 14);
+      if (gap < 38) v.say('close', 4, 4.5);
+      if (this.fwdT > (m.reverseOnly ? 1.6 : 0.8) && gap < 420) v.say('forward', 3, 9);
+      if (this.stillT > 2.2) v.say('stuck', 3, 8);
+      if (near && near.dist > near.road.half + 5 && tr.speed > 5) v.say('offroad', 2, 14);
       const every = gap < 60 ? 2.6 : gap < 110 ? 4.2 : gap < 200 ? 7 : 13;
-      if (vl < 3) this.voice.say('backup', gap < 60 ? 3 : 2, every);
-      if (gap > 300 && this.t > 20 && m.kind !== 'finale') this.voice.say('safe', 1, 22);
+      if (vl < 3) v.say('backup', gap < 60 ? 3 : 2, every);
+      if (vl < -26) v.say('fast', 2, 80);
+      if (gap > 300 && this.t > 20 && m.kind !== 'finale') v.say('safe', 1, 22);
       // He never really stops talking. Anything more urgent cuts him off.
-      if (gap > 85 && this.t > 16) this.voice.call(34);
-      if (m.mood === 'night') this.voice.say(U.uFlash.value > 0.3 || U.uGlow.value.w > 0.36 ? 'lit' : 'dark', 1, 17);
+      if (gap > 85 && this.t > 16) v.call(34);
+      if (gap < 260 && this.t > 25) v.say('dana_warn', 2, 90);
+      if (m.mood === 'night') v.say(this.truth.lit ? 'lit' : 'dark', 1, 17);
       if (m.kind === 'trailer') {
         // Only true when the truck is not doing it for you.
-        if (this.save.help === 'off') this.voice.say('towoff', 1, 90);
-        this.voice.say('tow', 1, 24);
+        if (this.save.help === 'off') v.say('towoff', 1, 90);
+        v.say('tow', 1, 24);
       }
-      if (m.kind === 'convoy' && this.t > 8) this.voice.say('jam', 1, 24);
-      if (this.t > 10 && hypot(tr.p.x, tr.p.z) < 230) this.voice.say('town', 1, 30);
-      if (this.t > 9) this.voice.say('sky', 1, 21);
-      if (this.t > 6) this.voice.say('ramble', 1, gap < 200 ? 6 : 9);
-      if (this.wx.hailAmount > 0.2) this.voice.say('haz_hail', 1, 45);
-    }
+      if (m.kind === 'convoy' && this.t > 8) v.say('jam', 1, 24);
+      if (this.t > 10 && hypot(tr.p.x, tr.p.z) < 230) v.say('town', 1, 30);
+      if (this.t > 9) for (const [g, every] of REMARKS) v.say(g, 1, every);
+      if (this.t > 6) v.say('ramble', 1, gap < 200 ? 6 : 9);
+      if (this.wx.hailAmount > 0.2) v.say('haz_hail', 1, 45);
+    } else if (m.kind === 'free' && this.t > 7) v.say('sky', 1, 21);
     // Road ahead of the tailgate: bends first, then things to hit.
     const h = this.hud;
     h.turn = null;
@@ -1449,7 +1645,9 @@ export class Game {
           h.turn = screenRight ? 'right' : 'left';
           this.bend = right ? 1 : -1;
           h.turnFt = d * FT;
-          if (d < 85) this.voice.say(h.turn, 3, 7);
+          this.truth.bend = this.ahead ? (right ? 'left' : 'right') : right ? 'right' : 'left';
+          // One call a bend.
+          if (d < 85 && this.time > this.bendT && v.say(Math.random() < 0.15 ? 'haz_turn' : h.turn, WARN, 0)) this.bendT = this.time + 7;
           break;
         }
       }
@@ -1461,20 +1659,40 @@ export class Game {
         const sd = Math.abs(dx * _v.z - dz * _v.x);
         if (al > 0 && al < 75 && sd < 2.6) {
           h.behind = Math.min(h.behind, al);
-          if (al < 60 && vl < -7) this.voice.say(c.kind === 'tractor' ? 'haz_tractor' : 'haz_car', 3, 8);
+          if (al < 60 && vl < -7) {
+            this.truth.car = c;
+            v.say(c.kind === 'tractor' ? 'haz_tractor' : 'haz_car', WARN, 8);
+          }
         }
       }
-      if (vl < -6) {
-        const a = this.world.land.roads.at(near.road, near.s + travel * 55);
-        if (a.bridge) this.voice.say('haz_bridge', 3, 25);
+      if (vl < -7) for (const c of this.cattle.cows) {
+        if (!c.on || (c.state !== 'graze' && c.state !== 'run')) continue;
+        const dx = c.p.x - tr.p.x, dz = c.p.z - tr.p.z, al = -(dx * _v.x + dz * _v.z);
+        if (al > 0 && al < 55 && Math.abs(dx * _v.z - dz * _v.x) < 2.6) v.say('haz_cow', WARN, 10);
       }
+      this.truth.bridge = vl < -6 ? [0, 12, 24, 36, 48].find((d) => this.world.land.roads.at(near.road, near.s + travel * d).bridge) ?? 999 : 999;
+      if (this.truth.bridge > 900) this.bridgeAt = Math.random() < 0.35 ? 13 : 49;
+      else if (this.truth.bridge < this.bridgeAt) v.say('haz_bridge', WARN, 25);
+    }
+    // Out in a field there are poles and bales to back into.
+    if (near && near.dist > near.road.half + 2 && vl < -7 && (this.blockT -= dt) < 0) {
+      this.blockT = 0.2;
+      this.truth.block = '';
+      const f = tr.forward(_v);
+      this.world.colliders.query(tr.p.x - f.x * 22, tr.p.z - f.z * 22, 24, (k) => {
+        if (!k.on || (k.owner.kind !== 'pole' && k.owner.kind !== 'bale')) return;
+        const dx = k.owner.x - tr.p.x, dz = k.owner.z - tr.p.z, al = -(dx * f.x + dz * f.z);
+        if (al > 4 && al < 42 && Math.abs(dx * f.z - dz * f.x) < 2.2) this.truth.block = k.owner.kind;
+      });
+      if (this.truth.block) v.say(`haz_${this.truth.block}`, WARN, 12);
     }
     if (this.finish.visible && gap < 400 && m.length - this.prog < 60 && this.stage === 0) h.turn = null, (this.bend = 0);
 
     this.chatT -= dt;
     if (this.chatT < 0) {
       this.chatT = storm && gap < 90 ? 0.55 + Math.random() * 0.5 : 1.8 + Math.random() * 2.4;
-      this.chat(this.fwdT > 1 ? 'forward' : storm && gap < 90 ? 'close' : gap > 320 && Math.random() < 0.4 ? 'far' : 'idle');
+      const f = this.truth;
+      this.chat(this.fwdT > 1 && f.toward > 2 ? 'forward' : storm && gap < 90 ? 'close' : gap > 320 && Math.random() < 0.4 ? (storm && f.seen ? 'far' : 'hidden') : 'idle');
     }
   }
 
@@ -1998,7 +2216,7 @@ export class Game {
     this.hero.weed.update(dt, this.time);
     this.hero.driver.update(dt, this.time);
     this.face.update(dt, this.time, -tr.long, this.voice.level, panic, this.save.rattle ? this.trauma : 0, night);
-    this.wx.update(dt, this.cam.position, tr.v, this.phase === 'title' ? this.tornadoBearing() : Math.atan2(this.tornado.x - this.cam.position.x, this.tornado.z - this.cam.position.z));
+    this.wx.update(dt, this.cam, tr.v, this.phase === 'title' ? this.tornadoBearing() : Math.atan2(this.tornado.x - this.cam.position.x, this.tornado.z - this.cam.position.z));
     this.light.update(_v.copy(tr.p).addScaledVector(_u.set(this.cam.getWorldDirection(_u).x, 0, _u.z), 26));
     this.music.intensity = damp(this.music.intensity, this.tornado.strength * sat(1.15 - gap / 330), 0.8, dt);
     this.music.update();

@@ -34,7 +34,7 @@ export class Blown {
   private from = new THREE.Vector2(1e9, 0);
 
   /** `uDrift` is how far the wind at the camera has carried things since the start. */
-  constructor(mk: Make, quads: (n: number, seed: number) => THREE.BufferGeometry, private world: World, density: number, uDrift: THREE.IUniform, uVel: THREE.IUniform) {
+  constructor(mk: Make, quads: (n: number, seed: number) => THREE.BufferGeometry, private world: World, density: number, uDrift: THREE.IUniform) {
     DUST.uAir.value = this.map = new THREE.DataTexture(this.air, TILES, TILES, THREE.RGBAFormat, THREE.FloatType);
     this.map.needsUpdate = true;
     DUST.uGone.value = uDrift.value[1];
@@ -52,10 +52,10 @@ void main(){ if (vA < 0.02 || vZ < sceneZ()) discard; vec2 e = (1.0 - abs(vQ)) *
   // The faster it goes by, the less of an outline it has.
   gl_FragColor = vec4(c * (0.06 + uCloudLight * 2.4), min(vA, 1.0) * min(k, 1.0) * mix(1.0, smoothstep(1.0, 0.15, dot(vQ, vQ)), vSmear)); }`;
     // Turns the corner of one that is at p, flies at v and is half s long and half t wide. Never thinner than a pixel can show, only fainter, also when it turns its edge this way. What flies past fast is drawn out, as it would be on film.
-    const turn = `uniform vec3 uVel; uniform vec2 uRes; varying float vZ; varying vec2 vQ; varying float vA; ${flat3}
+    const turn = `uniform vec2 uRes; varying float vZ; varying vec2 vQ; varying float vA; ${flat3}
 void show(vec3 p, vec3 v, float s, float t, float a, float on){
   float dp = length(p - cameraPosition), px = dp * 2.0 / (projectionMatrix[1][1] * uRes.y); vec3 ax = normalize(vec3(cos(a), 0.8 * sin(a * 0.7), sin(a))), ay = normalize(cross(ax, vec3(0.3, 1.0, 0.2))), across = normalize(cross(ax, cameraPosition - p) + 1e-5); float seen = dot(ay, across), wide = max(vKind > 0.5 ? t * abs(seen) : t, 1.2 * px), l = max(s, 1.2 * px);
-  vec3 d = ax * position.x * l + across * (seen < 0.0 ? -position.y : position.y) * wide, r = (v - uVel) * (vKind > 1.5 ? 0.0085 : 0.0032); float blur = length(r); vSmear = blur / (blur + s); d += r * clamp(dot(d, r) / max(blur * s, 1e-6), -1.0, 1.0);
+  vec3 d = ax * position.x * l + across * (seen < 0.0 ? -position.y : position.y) * wide, r = passes(v, p) * (vKind > 1.5 ? 0.0085 : 0.0032); float blur = length(r); vSmear = blur / (blur + s); d += r * clamp(dot(d, r) / max(blur * s, 1e-6), -1.0, 1.0);
   vec4 mv = viewMatrix * vec4(p + d, 1.0); vZ = mv.z; vQ = position.xy; vPx = vec2(l, wide) / px;
   vA = on * smoothstep(0.5, 1.5, -mv.z) * pow(min(1.0, (s * max(t, 0.02)) / (l * wide)), 0.55) * s / (s + 0.5 * blur); if (vA < 0.02) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   gl_Position = projectionMatrix * mv; }`;
@@ -70,7 +70,7 @@ void main(){
   vec2 g = heightAt(xz); float t = uTime * (2.6 + 3.4 * b) + aRnd.x * 40.0; p.y = g.x + 0.15 * smoothstep(1.4, 0.2, g.y) + (aRnd.y < 0.4 ? 0.03 + 0.34 * a * abs(sin(t)) : 0.15 + up * 7.0 + 0.45 * sin(t) * min(1.0, up * 6.0 + 0.2));
   vKind = a < 0.36 ? 0.0 : a < 0.86 ? 1.0 : 2.0; vTone = b; float s = vKind < 0.5 ? 0.03 + 0.045 * b : vKind < 1.5 ? 0.034 + 0.026 * b : 0.06 + 0.12 * b * b, th = vKind < 0.5 ? 0.0028 : s * (vKind < 1.5 ? 0.62 : 0.7);
   show(p, vec3(w.x, 0.0, w.y) * fast, s, th, uTime * (9.0 + 16.0 * b) + aRnd.z * 50.0, smoothstep(34.0, 24.0, dp) * (vKind < 0.5 ? 0.8 : 1.0));
-}`, shape, { uDrift, uVel, ...land });
+}`, shape, { uDrift, ...land });
 
     // Stripped off the trees round about, bough by bough, and away with the wind. Each keeps to its tree, sets off slowly, and is soon as fast as the air.
     this.torn = mk(quads(Math.round(CROWNS * 64 * Math.min(1.3, density)), 11), `${turn}
@@ -85,7 +85,7 @@ void main(){
   vec2 w2 = stormWind(p.xz + d * go * 0.55); w2 /= length(w2) + 0.01; p.xz += w2 * go; p.y += (0.5 - 1.5 * r.z) * T * 1.4 + 0.5 * sin(T * (3.0 + 3.0 * r.x) + r.y * 6.0) * T; p.y = max(p.y, c.y - 0.4);
   vKind = 1.0; vTone = r.w * 0.79 / max(smoothstep(17.0, 44.0, sp), 0.01); float s = 0.045 + 0.03 * aRnd.z;
   show(p, vec3(w2.x, 0.0, w2.y) * sp * 0.82 * (1.0 - exp(-2.6 * T)), s, s * 0.62, uTime * (8.0 + 15.0 * r.z) + aRnd.z * 50.0, smoothstep(0.0, 0.05, life) * smoothstep(1.0, 0.8, life) * smoothstep(150.0, 90.0, distance(p, cameraPosition)));
-}`, shape, { uVel, uCrown: this.uCrown, uSpread: this.uSpread });
+}`, shape, { uCrown: this.uCrown, uSpread: this.uSpread });
     this.torn.visible = false;
   }
 

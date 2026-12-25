@@ -8,6 +8,7 @@ if want hero; then
   (SIZE=1600x900 $G tools/weather.mjs ph 'drops@classic@supercell@mulch:chase:150:8' --hud --flash=slap,90 | grep -i error; jpg ph-0 bigcone) &
   (SIZE=1600x900 $G tools/weather.mjs pf 'drops@classic@night@mulch:chase:190:9' --flash=slap,110 | grep -i error; jpg pf-0 flash) &
   (SIZE=1600x900 $G tools/view.mjs pw 'backup@hp@green@mulch:wedge:420:-6:13:72' | grep -i error; jpg pw-0 wedge) &
+  (SIZE=1600x900 $G tools/view.mjs pv 'backup@classic@golden@flint:multi:170:-3:13:62' 'backup@classic@supercell@sandhills:trunk+twin:200:-6:13:62' | grep -i error; jpg pv-0 vortices; jpg pv-1 twin) &
   wait
 fi
 if want places; then

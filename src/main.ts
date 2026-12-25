@@ -13,6 +13,7 @@ import type { Car } from './game/population';
 import { guardMaterials } from './render/guard';
 import { FLOOR, Pace } from './render/pace';
 import { View, ViewOpts } from './render/pipeline';
+import { Gauge } from './render/gauge';
 import { pose } from './render/pose';
 import { warm } from './render/warm';
 import { Weather } from './storm/fx';
@@ -31,10 +32,10 @@ import { World } from './world/world';
 /** `ratio` is how finely the scene is drawn against the page, `out` how finely the picture gathered from it is shown. */
 interface Tier { tex: number; trees: number; grass: number; shadow: number; fx: number; dist: number; ratio: number; out: number; main: ViewOpts; pip: ViewOpts }
 const TIERS: Record<Quality, Tier> = {
-  low: { tex: 512, trees: 0.5, grass: 0.3, shadow: 1024, fx: 0.4, dist: 1100, ratio: 0.8, out: 0.9, main: { steady: true, ao: 0, ssr: false, samples: 0, skySteps: 8, funnelSteps: 22, atmosScale: 0.35, rays: 0.5, bloomLevels: 3 }, pip: { samples: 0, skySteps: 5, funnelSteps: 12, atmosScale: 0.35, bloomLevels: 0 } },
-  medium: { tex: 1024, trees: 0.8, grass: 0.6, shadow: 2048, fx: 0.7, dist: 1700, ratio: 1, out: 1.25, main: { steady: true, ao: 6, ssr: true, samples: 0, skySteps: 11, funnelSteps: 28, atmosScale: 0.4, rays: 0.5, bloomLevels: 4 }, pip: { samples: 4, skySteps: 6, funnelSteps: 12, atmosScale: 0.35, bloomLevels: 0 } },
-  high: { tex: 1024, trees: 1, grass: 1, shadow: 2048, fx: 1, dist: 2600, ratio: 1, out: 1.5, main: { steady: true, ao: 8, ssr: true, samples: 0, skySteps: 14, funnelSteps: 34, atmosScale: 0.42, rays: 0.5, bloomLevels: 4 }, pip: { samples: 4, skySteps: 6, funnelSteps: 14, atmosScale: 0.35, bloomLevels: 0 } },
-  ultra: { tex: 1024, trees: 1.6, grass: 1.5, shadow: 4096, fx: 1.4, dist: 3600, ratio: 1.5, out: 2, main: { steady: true, ao: 12, ssr: true, samples: 0, skySteps: 20, funnelSteps: 52, atmosScale: 0.55, bloomLevels: 5 }, pip: { samples: 4, skySteps: 8, funnelSteps: 20, atmosScale: 0.42, bloomLevels: 0 } },
+  low: { tex: 512, trees: 0.5, grass: 0.3, shadow: 1024, fx: 0.4, dist: 1100, ratio: 0.8, out: 0.9, main: { steady: true, ao: 0, ssr: false, samples: 0, skySteps: 8, funnelSteps: 22, atmosScale: 0.35, rays: 0.5, bloomLevels: 3 }, pip: { samples: 0, skySteps: 6, funnelSteps: 18, atmosScale: 0.35, bloomLevels: 0 } },
+  medium: { tex: 1024, trees: 0.8, grass: 0.6, shadow: 2048, fx: 0.7, dist: 1700, ratio: 1, out: 1.25, main: { steady: true, ao: 6, ssr: true, samples: 0, skySteps: 11, funnelSteps: 28, atmosScale: 0.4, rays: 0.5, bloomLevels: 4 }, pip: { samples: 4, skySteps: 8, funnelSteps: 22, atmosScale: 0.35, bloomLevels: 0 } },
+  high: { tex: 1024, trees: 1, grass: 1, shadow: 2048, fx: 1, dist: 2600, ratio: 1, out: 1.5, main: { steady: true, ao: 8, ssr: true, samples: 0, skySteps: 14, funnelSteps: 34, atmosScale: 0.42, rays: 0.5, bloomLevels: 4 }, pip: { samples: 4, skySteps: 8, funnelSteps: 24, atmosScale: 0.4, bloomLevels: 0 } },
+  ultra: { tex: 1024, trees: 1.6, grass: 1.5, shadow: 4096, fx: 1.4, dist: 3600, ratio: 1.5, out: 2, main: { steady: true, ao: 12, ssr: true, samples: 0, skySteps: 20, funnelSteps: 52, atmosScale: 0.55, bloomLevels: 5 }, pip: { samples: 4, skySteps: 10, funnelSteps: 30, atmosScale: 0.45, bloomLevels: 0 } },
 };
 
 /** Middles of the truck and the trailer, from their own origins. */
@@ -88,6 +89,8 @@ async function main() {
   r.shadowMap.type = THREE.PCFShadowMap;
   r.shadowMap.autoUpdate = false;
   r.info.autoReset = false;
+  const view = new View(r, { ...tier.main });
+  view.ask();
   buildNoise3(r);
   buildStormNoise(r, save.quality === 'low' ? 64 : 128);
   await boot('Loading the truck', 0.1);
@@ -121,8 +124,8 @@ async function main() {
   const face = new FaceCam();
   const game = new Game(world, light, wx, snd, music, voice, input, hud, face, save, tier.main.samples > 0);
   game.vary = !manual;
-  const view = new View(r, { ...tier.main });
   const pip = new View(r, tier.pip);
+  const gauge = new Gauge(r);
   const cam2 = new View(r, { direct: true, samples: tier.pip.samples, skySteps: 0, funnelSteps: 0, atmosScale: 0, bloomLevels: 0 });
   let held: Phase = 'play';
   let last = performance.now();
@@ -301,6 +304,7 @@ async function main() {
       rFace = { x: f.x, y: f.y, w: f.width, h: f.height };
       cam2.resize(f.width * subPr, f.height * subPr);
     }
+    game.panels = [p, f].filter((q) => q.width).map((q) => ({ x0: (q.x / w) * 2 - 1, x1: ((q.x + q.width) / w) * 2 - 1, y0: 1 - ((q.y + q.height) / h) * 2, y1: 1 - (q.y / h) * 2 }));
     game.cam.aspect = w / h;
     game.pipCam.aspect = rPip.w / rPip.h;
     game.pipCam.updateProjectionMatrix();
@@ -345,9 +349,12 @@ async function main() {
       game.hero.stir(st.follow(game.hero.root, TRUCK_MID, TRUCK_HALF), st.count);
       if (game.trailer.on) st.follow(game.trailer.dish, DISH_MID, DISH_HALF), st.follow(game.trailer.group, TOW_MID, TOW_HALF);
       for (const q of game.probes) if (q.loose) st.follow(q.drum, DRUM_MID, DRUM_HALF);
+      for (const q of [game.sights.tramp, game.sights.hat]) if (q.o.visible) st.follow(q.o, q.mid, q.half);
       near.length = 0;
-      for (const q of game.traffic.cars) if (q.on && q.p.distanceToSquared(c) < 4900) near.push(q);
-      near.sort((a, b) => a.p.distanceToSquared(c) - b.p.distanceToSquared(c));
+      // One that flies is looked at from much farther off, and it is fast: not followed, it would be a smear.
+      const off = (q: Car) => q.p.distanceTo(c) * (q.ride || q.fly ? 0.28 : 1);
+      for (const q of game.traffic.cars) if (q.on && off(q) < 70) near.push(q);
+      near.sort((a, b) => off(a) - off(b));
       for (let i = 0; i < Math.min(6, near.length); i++) st.follow(near[i].sprung, near[i].mid, near[i].half);
     }
     view.step = dt;
@@ -406,6 +413,9 @@ async function main() {
       }
       cam2.present({ ...look2(), exposure: 1.05, tint: [1, 1, 1], night: m.look.night * 0.4 }, rFace);
     }
+    // How well the tornado stands out where somebody would look for it: nobody remarks on what can hardly be seen.
+    const q = photo.on ? null : game.truth.ask(), small = q?.eye === game.eye2;
+    if (q) gauge.take(small ? pip : view, small ? look2() : m.look, q.at, (dE) => q.eye.told(q.read(dE)), manual);
     frame++;
   };
 
@@ -425,6 +435,8 @@ async function main() {
       // From the driver's seat, the driver has no head.
       game.hero.driver.headless(true);
       draw(1 / 60);
+      view.prime();
+      gauge.take(view, light.mood.look, [0.5, 0.5], () => undefined, true);
     });
     game.hero.driver.headless(game.inCab);
     crew.forEach((p, i) => p.setDetail(near[i]));
@@ -472,7 +484,7 @@ async function main() {
     pace.end();
     if (!photo.on && game.phase !== 'paused') pace.note(raw, performance.now() - t0);
   };
-  if (import.meta.env.DEV) Object.assign(window, { bu: { missions: ALL, game, world, wx, view, r, menu, photo, save, draw, tick, U, input, snd, voice, light, THREE, pace, get scale() { return pace.scale; }, set scale(v: number) { pace.lock(v); size(); } } });
+  if (import.meta.env.DEV) Object.assign(window, { bu: { missions: ALL, game, world, wx, view, pip, r, menu, photo, save, draw, tick, U, input, snd, voice, light, THREE, pace, gauge, get scale() { return pace.scale; }, set scale(v: number) { pace.lock(v); size(); } } });
   document.title = 'Back up!';
   if (!manual) requestAnimationFrame(tick);
 }

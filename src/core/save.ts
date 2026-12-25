@@ -24,6 +24,8 @@ export interface Save {
   seenHelp: boolean;
   /** Times each mission was started, and what turned up lately, newest first, so the next go is different. */
   runs: Record<string, { n: number; last: string[] }>;
+  /** Roads driven so far, as place/road. */
+  been: string[];
   /** The place and the kind of storm picked in the menu. Empty: a different one each time. */
   place: string;
   form: string;
@@ -31,7 +33,7 @@ export interface Save {
 const KEY = 'back-up-save';
 const fresh = (): Save => ({
   v: 1, cash: 0, best: {}, up: { gear: 0, engine: 0, tyres: 0, armor: 0, scream: 0 }, paint: 'gunmetal', owned: ['gunmetal'], quality: 'high',
-  vol: { master: 0.9, sfx: 0.85, music: 0.5, voice: 1 }, rattle: false, follow: true, blur: true, steerByScreen: true, mouse: true, help: 'full', seenHelp: false, runs: {}, place: '', form: '',
+  vol: { master: 0.9, sfx: 0.85, music: 0.5, voice: 1 }, rattle: false, follow: true, blur: true, steerByScreen: true, mouse: true, help: 'full', seenHelp: false, runs: {}, been: [], place: '', form: '',
 });
 const num = (v: unknown, a: number, b: number, d: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(b, Math.max(a, v)) : d);
 
@@ -56,6 +58,7 @@ export function load(): Save {
     s.steerByScreen = raw.steerByScreen !== false;
     s.mouse = raw.mouse !== false;
     s.seenHelp = raw.seenHelp === true;
+    if (Array.isArray(raw.been)) s.been = [...new Set(raw.been.filter((q) => typeof q === 'string' && /^[a-z]{2,12}\/[a-z0-9]{2,12}$/.test(q)))].slice(0, 200);
     for (const k of ['place', 'form'] as const) if (typeof raw[k] === 'string' && /^[a-z]{2,12}$/.test(raw[k])) s[k] = raw[k];
     if (raw.runs && typeof raw.runs === 'object')
       for (const [k, q] of Object.entries(raw.runs)) s.runs[k] = { n: Math.round(num(q?.n, 0, 1e6, 0)), last: Array.isArray(q?.last) ? q.last.filter((t) => typeof t === 'string').slice(0, 60) : [] };

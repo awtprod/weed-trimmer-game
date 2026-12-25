@@ -269,10 +269,10 @@ vec4 shoulder(vec3 ro, vec3 rd, float tA){
 
 float lodAt(float t, float f){ return max(0.0, log2(t * gPix * f * 128.0)); }
 vec2 unwind(vec2 d, float a){ float c = cos(a), s = sin(a); return vec2(c * d.x - s * d.y, s * d.x + c * d.y); }
-/** Dust thrown up around the foot: x how thick, y how lit. */
-vec2 skirt(float h, vec2 d, float r, float baseLod, vec3 l, vec2 sunH){
-  float dr = uTShape.z * (0.72 + 0.55 * smoothstep(0.0, 1.0, h / uTShape.w));
-  if (r > dr * 1.9 || h > uTShape.w * 1.5) return vec2(0.0);
+/** Dust thrown up around a foot, size wide and high: x how thick, y how lit. */
+vec2 skirt(float h, vec2 d, float r, float baseLod, vec3 l, vec2 sunH, vec2 size){
+  float dr = size.x * (0.72 + 0.55 * smoothstep(0.0, 1.0, h / size.y));
+  if (r > dr * 1.9 || h > size.y * 1.5) return vec2(0.0);
   float a1 = uTRot.x * 0.42 + h * 0.012;
   float c1 = cos(a1), s1 = sin(a1);
   vec2 d1 = vec2(c1 * d.x - s1 * d.y, s1 * d.x + c1 * d.y);
@@ -284,9 +284,12 @@ vec2 skirt(float h, vec2 d, float r, float baseLod, vec3 l, vec2 sunH){
   if (lod2 < 1.5) m += (1.0 - lod2 / 1.5) * 0.62 * (textureLod(uStormN, vec3(unwind(d, uTRot.x * 0.8 + h * 0.02) * 0.095, h * 0.06 - uTime * 0.42), lod2 + 1.66).b - 0.5);
   // It runs in along spiral arms and goes up in sheets.
   float arm = sin(atan(d.y, d.x) * 2.0 - log(r + 8.0) * 4.2 + uTRot.x * 0.9);
-  float e = r / dr - 0.18 * low - (1.35 * n + 0.75 * m) * (1.0 - 0.45 * low) - 0.2 * arm * (1.0 - smoothstep(0.0, 0.7, h / uTShape.w));
-  if (uTRot.w > 0.01 && h < 60.0){ float g = 0.0; for (int i = 0; i < 6; i++){ vec4 q = uSub[i]; if (q.w < 0.02) continue; vec2 v = d - q.xy; g = max(g, q.w * exp(-dot(v, v) / (q.z * q.z * (0.5 + h * 0.02)))); } e -= 0.55 * g * smoothstep(60.0, 15.0, h); }
-  float up = h / uTShape.w - 1.1 * n - 0.5 * m;
+  float e = r / dr - 0.18 * low - (1.35 * n + 0.75 * m) * (1.0 - 0.45 * low) - 0.2 * arm * (1.0 - smoothstep(0.0, 0.7, h / size.y));
+#ifdef RING
+  // The small ones each kick up their own. Where they are strong there is little of it between them, and least in the middle.
+  if (uTRot.w > 0.01 && h < 60.0 && size.x == uTShape.z){ float g = 0.0, w = smoothstep(0.55, 0.95, uTRot.w); for (int i = 0; i < 6; i++){ vec4 q = uSub[i]; if (q.w < 0.02) continue; vec2 v = d - q.xy; g = max(g, q.w * exp(-dot(v, v) / (q.z * q.z * (0.5 + h * 0.02 + 0.7 * w)))); } e += w * (0.4 + 0.5 * smoothstep(0.7, 0.1, r / dr)) - (0.55 + 0.45 * w) * g * smoothstep(60.0, 15.0, h); }
+#endif
+  float up = h / size.y - 1.1 * n - 0.5 * m;
   float den = (1.0 - smoothstep(0.45, 0.95, e)) * (1.0 - smoothstep(0.35, 1.0, up));
   if (den < 0.02) return vec2(0.0);
   vec2 lx = l.xz * 13.0;
@@ -295,6 +298,15 @@ vec2 skirt(float h, vec2 d, float r, float baseLod, vec3 l, vec2 sunH){
   return vec2(den, clamp(0.42 + (n - n2) * 3.2 + m * 0.9 + 0.25 * dot(d / r, sunH), 0.0, 1.0));
 }
 
+/**
+ * How far a ray may go for every metre that the funnel is away on the level, between k0 and k1 of its height. The ray goes its way while the funnel, leaning, goes off another, and it
+ * snakes and flares besides. A ray that climbs the way the funnel leans gains on it slowly: taken for the worst there is, it would creep along and run out of steps, and the funnel would
+ * end in a blunt knob under a bright sky.
+ */
+float stride(vec2 along, vec2 drift, float flare, float k0, float k1){
+  float a = 0.5 + 3.0 * k0 * (1.0 - k0), b = 0.5 + 3.0 * k1 * (1.0 - k1), hi = (k0 - 0.5) * (k1 - 0.5) < 0.0 ? 1.25 : max(a, b);
+  return 0.85 / max(max(length(along - drift * min(a, b)), length(along - drift * hi)) + flare, 0.45);
+}
 /**
  * Everything the storm is made of, front to back along one ray: cloud, funnels, and the dust at their feet. rgb its light, a what still shows through.
  * quick is how much of what was seen is funnel or dust, which moves too fast to average over many frames.
@@ -314,8 +326,9 @@ vec4 storm(vec3 ro, vec3 rd, float maxT, bool sky, float j, float tA, inout vec4
   if (t1 <= t0) return vec4(0.0, 0.0, 0.0, 1.0);
   float T = 1.0, t = t0, n = uSkySteps + uFunnelSteps, q = 68.0 / n; vec3 L = vec3(0.0), hz = haze(vec3(rd.x, 0.015, rd.z)), l1 = normalize(vec3(uSunDir.x, 0.3, uSunDir.z)), G = vec3(0.0, 1.0, 0.0), at = vec3(1e9);
   vec2 sunH = normalize(uSunDir.xz), flashH = normalize(uFlashDir.xz + 1e-5); bool first = true, met = false; float ao = 1.0, sun = 1.0, was = 0.0;
-  vec3 p = ro, g = vec3(0.0), b = g, m = g; vec2 db = vec2(0.0); float h = 0.0, D = 0.0, wf = 0.0, edge = 0.0, lip = 0.0, R = 0.0, vor = 0.0, wall = 0.0, s = 0.0, stp = 0.0, den = 0.0, dD = 0.0, sum = 0.0, e = 1.0, i = 0.0; int look = 0; // 0 on its way, 1 to 5 looking round for the light
-  // How far a ray may go on the level distance to a funnel alone: it leans, snakes and flares, so a climbing ray meets it sooner.
+  vec3 p = ro, g = vec3(0.0), b = g, m = g; vec2 db = vec2(0.0); float h = 0.0, D = 0.0, wf = 0.0, edge = 0.0, lip = 0.0, R = 0.0, vor = 0.0, own = 0.0, wall = 0.0, saw = 0.0, s = 0.0, stp = 0.0, den = 0.0, dD = 0.0, sum = 0.0, e = 1.0, i = 0.0; int look = 0; // 0 on its way, 1 to 5 looking round for the light
+  vec2 drift = uTTop * rd.y / H; float flare = abs(rd.y) * (uTShape.x * 4.0 + uTR.y * 1.6) / H; bool plain = uTRot.w < 0.01 && uEye < 0.01;
+  // The same for any funnel, however it leans. The small ones and the second lean ways of their own.
   float sure = 0.85 / (1.0 + abs(rd.y) * (length(uTTop) * 1.25 + uTShape.x * 4.0 + uTR.y * 1.6) / H);
   // Every time round asks for the shape of the storm exactly once, be it on the way or to find the light where the ray has arrived. Rays side by side are worked out in step:
   // whenever one of them stopped to look round, all the others would stand and wait.
@@ -328,12 +341,20 @@ vec4 storm(vec3 ro, vec3 rd, float maxT, bool sky, float j, float tA, inout vec4
     } else w += look == 1 ? vec3(e, 0, 0) : look == 2 ? vec3(0, e, 0) : look == 3 ? vec3(0, 0, e) : look == 4 ? m * 62.0 : vec3(sunH.x, 0.05, sunH.y) * 130.0;
     float v = body(w, look == 0 ? max(rd.y, 0.0) : 0.0);
     if (look == 0){
-      D = v; h = p.y - uTPos.y; wf = gFun; edge = gEdge; lip = gLip; R = gRf; vor = gVor; wall = gWall; float safe = gSafe;
+      D = v; h = p.y - uTPos.y; wf = gFun; edge = gEdge; lip = gLip; R = gRf; vor = gVor; own = gOwn; wall = gWall; float safe = gSafe;
       float mn = mix(2.6 + t * 0.0075, 0.7 + t * 0.0035 + R * 0.02 * (1.0 - vor), wf) * q * (1.0 + 1.5 * i / n); i++;
       float reach = mix(46.0 * (1.0 - 0.6 * uForm.x) * (1.0 + 0.5 * gRag), R * 0.22 + 4.0, wf); // how far lumps may stand out from the smooth shape
-      vec2 od = p.xz - uTPos.xz - uTTop * leanOf(clamp(h / H, 0.0, 1.0)); float dist = length(od) + 0.001, gapD = uTR.w > 0.01 ? max(dist - uTShape.z * 1.75, (h - uTShape.w * 1.4) * 0.7) : 1e4;
+      vec2 od = p.xz - uTPos.xz - uTTop * leanOf(clamp(h / H, 0.0, 1.0)); float dist = length(od) + 0.001, gapD = uTR.w > 0.01 && (rd.y < 0.0 || h < uTShape.w * 1.5) ? max(dist - uTShape.z * 1.75, (h - uTShape.w * 1.4) * 0.7) : 1e4; // a ray that is over the dust and climbing never meets it again
+#ifdef TWIN
+      bool two = false; vec2 S = uTShape.zw;
+      if (uTwin.w > 0.4){ vec2 o2 = p.xz - uTPos.xz - uTwin.xy, S2 = vec2(uTwin.z * 2.5 + 6.0, 24.0); float r2 = length(o2) + 0.001, gap2 = max(r2 - S2.x * 1.75, (h - S2.y * 1.4) * 0.7); if (gap2 < gapD){ two = true; gapD = gap2; od = o2; dist = r2; S = S2; } } // and that round the second one
+#endif
       if (min(D - reach, gapD) > mn){
-        float go = h < H - 175.0 ? (D - reach) * sure : min(D - reach, max(safe - reach * 1.2, (D - reach) * 0.42)); if (h < H - 175.0 && tc < 1e8 && t < tc) go = min(go, max(tc - t, mn));
+        float off = D - reach, far = plain && off > mn ? stride(rd.xz, drift, flare, clamp(h / H, 0.0, 1.0), clamp((h + off * 1.89 * rd.y) / H, 0.0, 1.0)) : h < H - 175.0 ? sure : 1.0;
+        float go = h < H - 175.0 ? off * far : min(off * far, max(safe - reach * 1.2, off * 0.42)); if (h < H - 175.0 && tc < 1e8 && t < tc) go = min(go, max(tc - t, mn));
+#ifdef TWIN
+        if (gTwo < 1e3) go = min(go, max((gTwo - R * 0.3) * sure, mn)); // thin, and leaning: easily stepped over
+#endif
         was = max(mn, min(go, gapD * 0.7)) * (first ? 0.7 + 0.4 * j : 1.0); t += was; first = false; continue;
       }
       first = false;
@@ -345,19 +366,27 @@ vec4 storm(vec3 ro, vec3 rd, float maxT, bool sky, float j, float tA, inout vec4
         float w = mix(5.0 + t * 0.005 + 16.0 * edge * (1.0 - uForm.x), 1.6 + R * 0.10, wf) + t * gPix * 1.5;
         den = smoothstep(w * 0.5, -w, s) * mix(0.13, 0.62 / (1.0 + R * 0.026), wf);
         // Funnels that have not fully condensed fade out in rags above the ground. Toward the edge of what is drawn, cloud thins into the deck.
-        if (wf > 0.5 && uTRot.z < 0.98) den *= mix(max(vor, smoothstep(-0.02, 0.22, h / H - (1.0 - uTRot.z) * 0.62 + (D - s) / (R + 10.0) * 0.25)), 1.0, smoothstep(0.6, 0.9, h / H));
+        if (wf > 0.5 && uTRot.z < 0.98) den *= mix(max(own, smoothstep(-0.02, 0.22, h / H - (1.0 - uTRot.z) * 0.62 + (D - s) / (R + 10.0) * 0.25)), 1.0, smoothstep(0.6, 0.9, h / H));
         den *= mix(smoothstep(1.0, 0.72, length(p.xz - c) / Rc), 1.0, wf) * mix(1.0, uTR.w, wf);
         den *= 1.0 - smoothstep(1180.0, 1450.0, h) * (1.0 - wf); // up there it goes over into the anvil
         // From inside, the wall is a thick bank of cloud rather than a skin.
         if (uEye > 0.01){ den *= mix(1.0, 0.30, uEye); }
         stp = s > 0.0 ? clamp(s * 0.55, mn, max(mn, 30.0)) : mn * (0.8 + 0.4 * j);
       }
-      db = gapD < mn * 2.0 ? skirt(h, od, dist, log2(max(t * gPix * 128.0, 1e-6)), l1, sunH) : vec2(0.0); dD = db.x * 0.032 * uTR.w * (uEye > 0.01 ? mix(1.0, 0.8 * smoothstep(0.5, 0.95, dist / max(R, 24.0)), uEye) : 1.0); if (db.x > 0.0) stp = min(stp, max(mn, uTShape.z * 0.19 * q));
+#ifndef TWIN
+      vec2 S = uTShape.zw;
+#endif
+      db = gapD < mn * 2.0 ? skirt(h, od, dist, log2(max(t * gPix * 128.0, 1e-6)), l1, sunH, S) : vec2(0.0);
+#ifdef TWIN
+      if (two) db.x *= smoothstep(0.4, 0.95, uTwin.w);
+#endif
+      dD = db.x * 0.032 * uTR.w * (uEye > 0.01 ? mix(1.0, 0.8 * smoothstep(0.5, 0.95, dist / max(R, 24.0)), uEye) : 1.0); if (db.x > 0.0) stp = min(stp, max(mn, uTShape.z * 0.19 * q));
       // Close to the lens the air stays clear enough to see the truck, or being inside it is just a brown screen.
       { float near = smoothstep(9.0, 70.0, t); near *= near; den *= near; dD *= near; }
       sum = den + dD; if (sum <= 0.0003){ t += stp; was = stp; continue; }
-      // The smooth shape's slope, how shut in the spot is, and whether something stands between it and the light. Once does for a stretch of cloud.
-      if (den > 0.0003 && distance(p, at) > 40.0 + t * 0.05){ at = p; e = mix(9.0, 3.0 + R * 0.05, wf); look = 1; continue; }
+      // The smooth shape's slope, how shut in the spot is, and whether something stands between it and the light. Once does for a stretch of cloud,
+      // but not for the next funnel behind the one just brushed past: lit the way that one's edge is, it would show as a bright line along it.
+      if (den > 0.0003 && (distance(p, at) > 40.0 + t * 0.05 || (gWho != saw && T > 0.15))){ at = p; saw = gWho; e = mix(9.0, 3.0 + R * 0.05, wf); look = 1; continue; }
     } else {
       if (look == 1) b.x = v; else if (look == 2) b.y = v; else if (look == 3){ b.z = v; G = (b - D) / e; m = normalize(G + 1e-5); }
       else if (look == 4) ao = clamp(0.30 + 0.72 * (v - D) / 62.0, 0.0, 1.0); else sun = 0.25 + 0.75 * smoothstep(-20.0, 75.0, v - max(D, 0.0) * 0.5);

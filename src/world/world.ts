@@ -27,7 +27,7 @@ import { bakeSurfaces, Surfaces, Tex } from './textures';
 
 /** A place a car stands: its heading, and how far above the ground if on a slab. */
 export interface Spot { x: number; z: number; h: number; up: number; /** For a tractor standing in a field: its colours. */ farm?: { paint: string; rim: string; dead: boolean } }
-export interface BreakEvent { kind: string; x: number; y: number; z: number; by: 'storm' | 'car'; /** Of a pole: whether there was current on its wires, and whether it carried a transformer. */ live?: boolean; can?: boolean }
+export interface BreakEvent { kind: string; x: number; y: number; z: number; by: 'storm' | 'car'; /** How high it stood, and how far it reached to each side. */ tall?: number; wide?: number; /** Of a pole: whether there was current on its wires, and whether it carried a transformer. */ live?: boolean; can?: boolean }
 
 const _w = new THREE.Vector3();
 const _d = new THREE.Vector3();
@@ -1131,7 +1131,8 @@ export class World {
     for (const c of s.colliders) c.on = false;
     this.dropSign(s);
     this.destroyed++;
-    this.onBreak({ kind: s.kind, x: s.x, y: s.y, z: s.z, by, ...(s.kind === 'pole' ? { live: this.wires.cut(s), can: s.parts.length > 5 } : {}) });
+    const tall = s.colliders.reduce((m, c) => Math.max(m, c.y1 - s.y), 0), wide = s.colliders.reduce((m, c) => Math.max(m, hypot(c.x - s.x, c.z - s.z) + Math.max(c.hx, c.hz)), 0);
+    this.onBreak({ kind: s.kind, x: s.x, y: s.y, z: s.z, by, tall, wide, ...(s.kind === 'pole' ? { live: this.wires.cut(s), can: s.parts.length > 5 } : {}) });
   }
   private dropSign(s: Structure) {
     const g = this.signAt.get(s);

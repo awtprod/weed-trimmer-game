@@ -25,13 +25,54 @@ const FILES: Record<CarKind, AssetName[]> = {
 const MASS: Record<CarKind, number> = { sedan: 1600, pickup: 2000, suv: 2200, tour: 2900, police: 1750, news: 3000, tractor: 4200, semi: 14000 };
 type Raw = { body: THREE.BufferGeometry; glass: THREE.BufferGeometry | null; wheel: THREE.BufferGeometry; map: THREE.MeshStandardMaterial; wheels: [number, number, number, number][]; len: number; wid: number; hgt: number };
 const raws = new Map<AssetName, Raw>();
+type Box = [x0: number, x1: number, y0: number, y1: number, z0: number, z1: number];
+interface Lamps { head: Box; tail?: Box }
+/** Where the lamps are, on either side, on those models that came without a word about it. They drove about at night with none. */
+const LAMPS: Partial<Record<AssetName, Lamps>> = {
+  sedan: { head: [0.36, 0.72, 0.59, 0.745, 2, 2.6], tail: [0.22, 0.85, 0.56, 0.7, -2.6, -2] },
+  semi: { head: [0.73, 1.13, 0.99, 1.18, 3.3, 3.9] },
+  tractor: { head: [0.05, 0.24, 1.6, 1.71, 1, 2.6], tail: [0.74, 0.98, 1.73, 1.89, -2.6, -0.8] },
+};
+/** Whether a face belongs to a lamp: 1 for one in front, 2 for one behind. */
+function lampAt(g: THREE.BufferGeometry, { head, tail }: Lamps, face: ArrayLike<number>) {
+  const p = g.getAttribute('position');
+  const inside = (b: Box) => { for (let c = 0; c < 3; c++) { const x = Math.abs(p.getX(face[c])), y = p.getY(face[c]), z = p.getZ(face[c]); if (x < b[0] || x > b[1] || y < b[2] || y > b[3] || z < b[4] || z > b[5]) return false; } return true; };
+  return inside(head) ? 1 : tail && inside(tail) ? 2 : 0;
+}
+/** The same without what covers its lamps: that came as part of the tinted windows. */
+function bare(g: THREE.BufferGeometry | null, lamps: Lamps) {
+  if (!g?.index) return g;
+  const all = g.index.array, left: number[] = [];
+  for (let t = 0; t < all.length; t += 3) if (!lampAt(g, lamps, all.subarray(t, t + 3))) left.push(all[t], all[t + 1], all[t + 2]);
+  return g.clone().setIndex(left);
+}
+/** Marks the faces that lie in a box as lamps. They get corners of their own, or the light would run over into the bodywork beside them. */
+function kindle(g: THREE.BufferGeometry, lamps: Lamps) {
+  const count = g.getAttribute('position').count, index = [...g.index!.array], from: number[] = [], to: number[] = [];
+  for (let t = 0; t < index.length; t += 3) {
+    const f = index.slice(t, t + 3), k = lampAt(g, lamps, f);
+    if (k) f.forEach((i, c) => { index[t + c] = count + from.length; from.push(i); to.push(k); });
+  }
+  const out = new THREE.BufferGeometry();
+  for (const [name, a] of Object.entries(g.attributes) as [string, THREE.BufferAttribute][]) {
+    const n = a.itemSize, old = a.array, all = new (old.constructor as Float32ArrayConstructor)((a.count + from.length) * n);
+    all.set(old);
+    from.forEach((i, j) => { for (let c = 0; c < n; c++) all[(a.count + j) * n + c] = old[i * n + c]; });
+    const b = new THREE.BufferAttribute(all, n, a.normalized);
+    if (name === 'color') to.forEach((k, j) => b.setXYZ(a.count + j, 0, k === 1 ? 1 : 0, k === 2 ? 1 : 0));
+    out.setAttribute(name, b);
+  }
+  return out.setIndex(index);
+}
 function raw(name: AssetName): Raw {
   let r = raws.get(name);
   if (!r) {
     const b = part(name, 'body')!;
     const w = part(name, 'wheel')!;
     const hubs = JSON.parse(b.data.wheels) as Raw['wheels'];
-    r = { body: b.geo, glass: part(name, 'glass')?.geo ?? null, wheel: w.geo, map: b.mat, wheels: hubs, len: b.data.len, wid: b.data.wid, hgt: b.data.hgt };
+    const dark = LAMPS[name];
+    const panes = part(name, 'glass')?.geo ?? null;
+    r = { body: dark ? kindle(b.geo, dark) : b.geo, glass: dark ? bare(panes, dark) : panes, wheel: w.geo, map: b.mat, wheels: hubs, len: b.data.len, wid: b.data.wid, hgt: b.data.hgt };
     raws.set(name, r);
   }
   return r;
@@ -40,13 +81,13 @@ function raw(name: AssetName): Raw {
 /** Painted bodywork: vertex red takes the paint, green glows as head lamps, blue as tail lamps. Road dirt climbs from the sills. */
 function carPaint(src: THREE.MeshStandardMaterial, paint: string, night: { value: number }) {
   const m = new THREE.MeshPhysicalMaterial({ map: src.map, roughnessMap: src.roughnessMap, metalnessMap: src.metalnessMap, roughness: 1, metalness: 1, vertexColors: true, clearcoat: 0.45, clearcoatRoughness: 0.42, envMapIntensity: 1.5 });
-  const u = { uPaint: { value: new THREE.Color(paint) }, uDirtK: { value: 0.25 + ((paint.charCodeAt(2) * 7) % 10) * 0.05 }, uFarm: { value: new THREE.Vector4() }, uRim: { value: new THREE.Color() } };
+  const u = { uPaint: { value: new THREE.Color(paint) }, uDirtK: { value: 0.25 + ((paint.charCodeAt(2) * 7) % 10) * 0.05 }, uFarm: { value: new THREE.Vector4() }, uRim: { value: new THREE.Color() }, uAloft: { value: 0 }, uAwake: { value: 1 } };
   m.userData.u = u;
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, u, { uNightLights: night, uNoise3: U.uNoise3 });
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vL; attribute float aHurt; varying float vHurt;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvL = position; vHurt = aHurt;');
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', '#include <common>\nprecision highp sampler3D; varying float vHurt; uniform mat3 normalMatrix; uniform sampler3D uNoise3; uniform vec3 uPaint; uniform vec4 uFarm; uniform vec3 uRim; uniform float uDirtK; uniform float uNightLights; varying vec3 vL; float gD;')
+      .replace('#include <common>', '#include <common>\nprecision highp sampler3D; varying float vHurt; uniform mat3 normalMatrix; uniform sampler3D uNoise3; uniform vec3 uPaint; uniform vec4 uFarm; uniform vec3 uRim; uniform float uDirtK; uniform float uNightLights; uniform float uAloft; uniform float uAwake; varying vec3 vL; float gD;')
       .replace('#include <color_fragment>', `
 diffuseColor.rgb *= mix(vec3(1.0), uPaint, step(0.5, vColor.r));
 // The tractor was modelled in green with yellow wheels. Other makes have other colours, and an old one has mostly rust.
@@ -72,7 +113,7 @@ if (vHurt > 0.01) {
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(max(roughnessFactor, 0.34), 0.95, gD);')
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor *= 1.0 - gD;')
       .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.clearcoat *= 1.0 - gD;')
-      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += vec3(1.0, 0.92, 0.75) * step(0.5, vColor.g) * step(vHurt, 0.35) * (0.25 + 2.6 * uNightLights) + vec3(1.0, 0.06, 0.03) * tail * (0.12 + 1.5 * uNightLights);');
+      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += vec3(1.0, 0.92, 0.75) * step(0.5, vColor.g) * step(vHurt, 0.35) * (0.25 + 2.6 * uNightLights * uAwake + 11.0 * uAloft) + vec3(1.0, 0.06, 0.03) * tail * (0.12 + 1.5 * uNightLights * uAwake + 5.0 * uAloft);');
   };
   m.customProgramCacheKey = () => 'carpaint';
   return ghostly(m);

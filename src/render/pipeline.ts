@@ -178,7 +178,9 @@ void main(){
   vec3 m1 = vec3(0.0), m2 = vec3(0.0), n = vec3(0.0); float w = 0.0, wn = 0.0, a = 0.0;
   for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++){
     vec2 o = vec2(x, y), u = (b + o + 0.5) * uPx; float ds = texelFetch(uDepth, spotOf(b + o + 0.5, uPx, uShift, size), 0).r; if ((ds >= 1.0) != sky) continue;
-    vec4 c = texture(uNew, u); c.rgb = sane(c.rgb, 32.0); vec2 e = o - f; float k = exp(-dot(e, e) * 2.2); if (!sky) k /= 0.06 + abs(lin(ds) - z0) / z0; m1 += c.rgb; m2 += c.rgb * c.rgb; w += 1.0; n += c.rgb * k; a += c.a * k; wn += k;
+    vec4 c = texture(uNew, u); c.rgb = sane(c.rgb, 32.0); vec2 e = o - f;
+    // No sky is ever quite black. A graphics card that has too much to do at once now and then hands back a block of points it never worked out, and that would be a black box in the clouds.
+    if (sky && c.r + c.g + c.b <= 0.0) continue; float k = exp(-dot(e, e) * 2.2); if (!sky) k /= 0.06 + abs(lin(ds) - z0) / z0; m1 += c.rgb; m2 += c.rgb * c.rgb; w += 1.0; n += c.rgb * k; a += c.a * k; wn += k;
   }
   // An aerial or a twig can slip between all of those. What they saw is behind it, and in front of it, if it is close, there is only clear air.
   if (!sky){ float air = 0.02 + 0.3 * smoothstep(900.0, 60.0, z0); a += air; wn += air; }
@@ -231,13 +233,8 @@ void main(){
   outColor = vec4(s * 0.25 + texture(uAdd, vUv).rgb, 1.0);
 }`;
 
-const FINAL = /* glsl */ `
-precision highp float; in vec2 vUv; out vec4 outColor;
-uniform sampler2D uTex; uniform sampler2D uBloom; uniform float uBloomAmt; uniform float uTime2; uniform float uExposure;
-uniform float uLens; uniform float uShake; uniform float uSat; uniform vec3 uTint; uniform float uNight; uniform float uAspect; uniform float uMirror;
-float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-vec2 h22(vec2 p){ return fract(sin(vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)))) * 43758.5453); }
-vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
+/** From light to what the screen shows. */
+export const TONE = /* glsl */ `
 // AgX, after Troy Sobotka's transform with Benjamin Wrensch's fit: bright and strong colours fade toward white the way film does, instead of clipping to neon.
 vec3 agx(vec3 v){
   v = mat3(0.842479062253094, 0.0423282422610123, 0.0423756549057051, 0.0784335999999992, 0.878468636469772, 0.0784336, 0.0792237451477643, 0.0791661274605434, 0.879142973793104) * v;
@@ -245,7 +242,16 @@ vec3 agx(vec3 v){
   v = 15.5 * x4 * x2 - 40.14 * x4 * v + 31.96 * x4 - 6.868 * x2 * v + 0.4298 * x2 + 0.1191 * v - 0.00232;
   float l = dot(v, vec3(0.2126, 0.7152, 0.0722)); v = pow(max(v, 0.0), vec3(1.52)); l = dot(v, vec3(0.2126, 0.7152, 0.0722)); v = l + 1.22 * (v - l);
   return clamp(mat3(1.19687900512017, -0.0528968517574562, -0.0529716355144438, -0.0980208811401368, 1.15190312990417, -0.0980434501171241, -0.0990297440797205, -0.0989611768448433, 1.15107367264116) * v, 0.0, 1.0);
-}
+}`;
+
+const FINAL = /* glsl */ `
+precision highp float; in vec2 vUv; out vec4 outColor;
+uniform sampler2D uTex; uniform sampler2D uBloom; uniform float uBloomAmt; uniform float uTime2; uniform float uExposure;
+uniform float uLens; uniform float uShake; uniform float uSat; uniform vec3 uTint; uniform float uNight; uniform float uAspect; uniform float uMirror;
+float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+vec2 h22(vec2 p){ return fract(sin(vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)))) * 43758.5453); }
+vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
+${TONE}
 uniform float uTone; uniform float uSharp; uniform float uFxaa; uniform float uGrain; uniform sampler2D uFx; uniform float uFxOn; uniform float uFlat; uniform sampler2D uSoft; uniform sampler2D uClear;
 // Movement and focus both need to know how far off each point is.
 uniform sampler2D uDepth; uniform mat4 uInvViewProj; uniform mat4 uPrevViewProj; uniform mat4 uOwn[2]; uniform vec3 uOwnSize[2]; uniform float uShutter; uniform float uAperture; uniform vec2 uFocusAt; uniform float uFar; uniform float uNear;
@@ -389,7 +395,11 @@ export class View {
   private ups: THREE.WebGLRenderTarget[] = [];
   private inv = new THREE.Matrix4();
   private pos = new THREE.Vector3();
-  private pAtmos: Pass;
+  /** The storm with a single funnel, with small ones going round in it, and with a second beside it: see body.glsl.ts. */
+  private one: Pass;
+  private ring: Pass;
+  private twin: Pass;
+  private get pAtmos() { return U.uTwin.value.w > 0.01 ? this.twin : U.uTRot.value.w > 0.01 ? this.ring : this.one; }
   private pComp: Pass;
   private pAo: Pass;
   private pHist = new Pass(HIST, { uNew: { value: null }, uOld: { value: null }, uDepth: { value: null }, uInvViewProj: { value: this.inv }, uPrev: { value: new THREE.Matrix4() }, uCam: { value: this.pos }, uPx: { value: new THREE.Vector2() }, uShift: { value: new THREE.Vector2() }, uKeep: { value: 0.88 }, uNear: { value: 1 }, uFar: { value: 1 } });
@@ -423,10 +433,12 @@ export class View {
 
   constructor(private r: THREE.WebGLRenderer, public opts: ViewOpts) {
     if (opts.steady) this.steady = new Steady();
-    this.pAtmos = new Pass(ATMOS_FRAG, {
-      ...haze(), uTime: U.uTime, uNoise3: U.uNoise3, uStormN: U.uStormN, uBillow: U.uBillow, uTPos: U.uTPos, uTTop: U.uTTop, uTR: U.uTR, uTShape: U.uTShape, uTRot: U.uTRot, uTV: U.uTV, uSub: U.uSub, uEye: U.uEye, uWind: U.uWind, uTMove: U.uTMove, uDust: U.uDust, uCell: U.uCell, uForm: U.uForm, uTower: U.uTower, uBands: U.uBands, uPlate: U.uPlate, uRise: U.uRise, uGlow: U.uGlow, uTwin: U.uTwin, uArc: U.uArc, uArcCol: U.uArcCol, uMurk: U.uMurk,
+    this.one = new Pass(ATMOS_FRAG, {
+      ...haze(), uTime: U.uTime, uNoise3: U.uNoise3, uStormN: U.uStormN, uBillow: U.uBillow, uTPos: U.uTPos, uTTop: U.uTTop, uTR: U.uTR, uTShape: U.uTShape, uTRot: U.uTRot, uTV: U.uTV, uSub: U.uSub, uSlant: U.uSlant, uEye: U.uEye, uWind: U.uWind, uTMove: U.uTMove, uDust: U.uDust, uCell: U.uCell, uForm: U.uForm, uTower: U.uTower, uBands: U.uBands, uPlate: U.uPlate, uRise: U.uRise, uGlow: U.uGlow, uTwin: U.uTwin, uArc: U.uArc, uArcCol: U.uArcCol, uMurk: U.uMurk,
       uDepth: { value: null }, uInvViewProj: { value: this.inv }, uCam: { value: this.pos }, uFrame: { value: 0 }, uSkySteps: { value: 16 }, uFunnelSteps: { value: 40 }, uShift: { value: new THREE.Vector2() }, uPx: { value: new THREE.Vector2() },
     });
+    this.ring = new Pass(`#define RING\n${ATMOS_FRAG}`, this.one.u);
+    this.twin = new Pass(`#define RING\n#define TWIN\n${ATMOS_FRAG}`, this.one.u);
     this.pComp = new Pass(COMP, {
       ...haze(), uScene: { value: null }, uDepth: { value: null }, uAtmos: { value: null }, uAtmosSize: { value: new THREE.Vector2() },
       uInvViewProj: { value: this.invJ }, uCam: { value: this.pos }, uFar: { value: 1 }, uNear: { value: 1 }, uSpot: { value: new THREE.Vector2() },
@@ -508,6 +520,19 @@ export class View {
     this.w = this.h = 0;
   }
 
+  /** Asks for the big programs. Each takes a second or more to build, but if nobody waits for them that happens on the side. */
+  ask() {
+    const t = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType }), was = this.r.getRenderTarget();
+    this.r.setRenderTarget(t); // what is drawn to the screen itself takes a different one
+    for (const p of [this.one, this.ring, this.twin, this.pComp]) p.ask(this.r);
+    this.r.setRenderTarget(was);
+    this.r.getContext().flush();
+    t.dispose();
+  }
+  /** Draws with each of them once, so that nothing is left to do during play. */
+  prime() { if (this.atmos) for (const p of [this.one, this.ring, this.twin]) p.draw(this.r, this.atmos); }
+  /** Draws the storm, as set for the last picture. */
+  get air() { return this.w && !this.opts.direct ? this.pAtmos : null; }
   /** What the effects scene is drawn into. */
   get front() { return this.over ?? this.comp; }
 
@@ -547,7 +572,7 @@ export class View {
     a.uDepth.value = this.scene.depthTexture;
     a.uFrame.value = this.frame++;
     a.uSkySteps.value = Math.round(this.opts.skySteps * this.care);
-    a.uFunnelSteps.value = Math.round(this.opts.funnelSteps * this.care);
+    a.uFunnelSteps.value = Math.round(this.opts.funnelSteps * this.care) + (U.uTwin.value.w > 0.02 ? 10 : 0); // a thin second funnel is easily missed with few
     // Eight spots spread evenly over a pixel, in turn.
     const J = this.frame % 8 + 1, van = (n: number, b: number) => { let f = 1, v = 0; for (; n; n = Math.floor(n / b)) v += (f /= b) * (n % b); return v - 0.5; };
     (a.uShift.value as THREE.Vector2).set(van(J, 2) / atmos.width, van(J, 3) / atmos.height);

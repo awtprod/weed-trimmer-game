@@ -38,6 +38,8 @@ export const U = {
   uTV: { value: new THREE.Vector4(1, 60, 1, 0) },
   /** Suction vortices: xy offset from the middle, z radius of strongest wind, w strength 0..1. */
   uSub: { value: Array.from({ length: 6 }, () => new THREE.Vector4(0, 0, 10, 0)) },
+  /** Of each small one: xy how far its middle shifts over 240 m of height, zw its own way to wobble. */
+  uSlant: { value: Array.from({ length: 6 }, (_, i) => new THREE.Vector4(0, 0, Math.cos(i * 2), Math.sin(i * 2))) },
   /** The parent storm: x wall cloud radius, y base height, z base radius, w tail cloud length */
   uCell: { value: new THREE.Vector4(240, 400, 1000, 620) },
   /** What kind of storm it is, see forms.ts: x smooth tower 0..1, y clear slot 0..1, z screw thread 0..1, w cloud over the rain 0..1. */
@@ -103,6 +105,33 @@ export const U = {
 export const leanAt = (t: number) => t * (0.5 + t * (1.5 - t));
 /** How far it snakes sideways there: most in its lower half, easing out well before the cloud so it never enters on an elbow. */
 export const snakeAt = (t: number) => 4.3 * t * (1 - t) ** 1.5;
+/** A slice of a funnel: its middle and its radius. */
+export interface Slice { x: number; z: number; r: number }
+/** The big one at a height, as funnelCenter and funnelRadius below have it. */
+export function funnelAt(h: number, out: Slice) {
+  const p = U.uTPos.value, top = U.uTTop.value, R = U.uTR.value, S = U.uTShape.value, t = Math.min(1, Math.max(0, h / R.z)), k = leanAt(t), w = snakeAt(t) * S.x, q = -9 * t - S.y * 2.3, foot = R.x * U.uTV.value.x;
+  out.x = p.x + top.x * k + w * (Math.sin(t * 3.3 + S.y) + 0.17 * Math.cos(q));
+  out.z = p.z + top.y * k + w * (Math.cos(t * 2.8 + S.y * 0.83) + 0.17 * Math.sin(q));
+  out.r = foot + (R.y - foot) * t ** U.uTRot.value.y;
+  return out;
+}
+/** The second one, as twinAt in body.glsl.ts has it. */
+export function twinAt(h: number, out: Slice) {
+  const p = U.uTPos.value, top = U.uTTop.value, q = U.uTwin.value, k = Math.min(1, Math.max(0, h / U.uTR.value.z)), l = 0.36 * k * k * (3 - 2 * k);
+  out.x = p.x + q.x + top.x * l;
+  out.z = p.z + q.y + top.y * l;
+  out.r = q.z * (0.6 + 2.8 * k ** 1.7);
+  return out;
+}
+/** One of the small ones that go round in it, as vortices in body.glsl.ts has it, up to where it runs into the big one some 170 m up. */
+export function vortexAt(i: number, h: number, out: Slice) {
+  const q = U.uSub.value[i], s = U.uSlant.value[i], u = h / 240;
+  funnelAt(h, out);
+  out.x += q.x + s.x * u;
+  out.z += q.y + s.y * u;
+  out.r = q.z * (0.36 + 0.8 * u) * q.w;
+  return out;
+}
 
 /** The funnel's centreline and radius, and the wind around it. */
 export const GLSL_STORM = /* glsl */ `

@@ -610,6 +610,26 @@ export class Timber {
     if (L.plateAt >= 0) this.show(this.plates, L.plateAt, _m2.compose(_p.set(0, 0, 0), _q.identity(), _s.setScalar(L.plate / L.s)).premultiply(_m), L);
   }
 
+  /** The crowns of trees that are down or in the air, no more than `r` metres off, as balls: where, and how far the leaves reach. */
+  crowns(x: number, z: number, r: number, f: (x: number, y: number, z: number, r: number) => void) {
+    for (const K of this.kinds) for (const L of K.logs) {
+      if (!L?.on || hypot(L.p.x - x, L.p.z - z) > r) continue;
+      _u.set(0, 1, 0).applyQuaternion(L.q);
+      for (let i = 0; i < AT.length; i++) if (L.soft[i] > 0.8) {
+        const y = along(L, AT[i]);
+        f(L.p.x + _u.x * y, L.p.y + _u.y * y, L.p.z + _u.z * y, L.soft[i]);
+      }
+    }
+  }
+  /** Whole trees with both ends off the ground: where the middle is and how tall. */
+  aloft(f: (p: THREE.Vector3, tall: number) => void) {
+    for (const L of this.moving) {
+      if (!L.on || L.limb || L.free < 20 || L.H < 4) continue;
+      _u.set(0, 1, 0).applyQuaternion(L.q);
+      const over = (k: number) => { const y = along(L, k); return L.p.y + _u.y * y - this.land.terrain(L.p.x + _u.x * y, L.p.z + _u.z * y); };
+      if (over(0) > 3 && over(1) > 3) f(L.p, L.H);
+    }
+  }
   /** For tests: the wood itself, as places along it (x, y, z, thickness). */
   private wire(l: Log, u: THREE.Vector3) {
     return Array.from({ length: 41 }, (_, i) => {

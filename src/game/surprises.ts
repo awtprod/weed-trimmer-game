@@ -143,9 +143,11 @@ export class Surprises {
       if (q) q.yaw = yaw;
       return q;
     };
-    const say = (id: string) => g.voice.say(id, 6, 0);
+    // He says so when it can be seen, from `wait` seconds on.
+    const say = (id: string, wait: number, last = 5) => g.soon(id, 4, wait, last);
+    /** What is set out on the road is still a long way off then. This is how long it takes to come near. */
+    const near = clamp((far - 140) / Math.max(6, -g.truck.long), 0.2, 6);
     if (e === 'flying') {
-      say('ev_flying');
       for (let i = 0; i < 3; i++) later(0.4 + i * 1.5, () => this.toss(i % 2 ? -side : side));
     } else if (e === 'herd') {
       // Bunched on one side, stragglers in the middle, a way past on the other.
@@ -160,7 +162,7 @@ export class Surprises {
       }
       if (!n) return false;
       for (const k of [10, 45]) this.hazards.push({ s: c.s + c.dir * (far + k), lat: -side * half * 0.6, name: 'Cows' });
-      say('ev_herd');
+      say('ev_herd', near, 9);
       g.snd.moo(true, 0.8);
     } else if (e === 'block') {
       const one = put(far, side * half * 0.62, 1, 'parked', 0, ['police'], 1.35), two = put(far + 70, -side * half * 0.62, 1, 'parked', 0, ['police'], -1.35);
@@ -170,7 +172,7 @@ export class Surprises {
         const a = this.at(c, d);
         for (const k of [-1, 1]) g.crowd.add(a.x - a.tz * k * (half + 2.4), a.z + a.tx * k * (half + 2.4), TROOPER);
       }
-      say('ev_block');
+      say('ev_block', near, 9);
     } else if (e === 'semi') {
       const q = put(far, half, 1, 'parked', 0, ['semi']);
       if (!q) return false;
@@ -178,17 +180,17 @@ export class Surprises {
       q.yaw = Math.PI / 2 - 0.12;
       q.lane = q.model.len / 2 - (half - 5.2);
       this.hazards.push({ s: q.s, lat: -half * 0.6, name: 'Truck across the road', car: q });
-      say('ev_semi');
+      say('ev_semi', near, 9);
     } else if (e === 'rush') {
       // All on their own side, except the one who is overtaking.
       for (let i = 0; i < 5; i++) put(215 + i * 40, i === 3 ? (c.dir * half) / 2 : (-c.dir * half) / 2, -c.dir as 1 | -1, 'drive', i === 3 ? 13 : 11);
-      say('ev_rush');
+      say('ev_rush', near * 0.6, 6);
     } else if (e === 'crates') {
       for (let i = 0; i < 5; i++) {
         const a = this.at(c, 150 + i * 32), lat = (i % 2 ? 1 : -1) * side * half * 0.45;
         g.crate(a.x - a.tz * lat, a.y, a.z + a.tx * lat);
       }
-      say('ev_crate');
+      say('ev_crate', 0.3);
     } else if (e === 'lines') {
       const poles: { s: Structure; d: number }[] = [];
       for (const s of g.world.structures) {
@@ -206,26 +208,27 @@ export class Surprises {
         g.world.smash(q.s, new THREE.Vector3(a ? -a.tz * 2.2 : 0, -1, a ? a.tx * 2.2 : 0));
         g.shake(0.12);
       }));
-      say('ev_lines');
+      say('ev_lines', 1.4, 6);
     } else if (e === 'bolts') {
       for (let i = 0; i < 6; i++) later(0.3 + i * 1.25, () => g.wx.strike(g.cam.position, g.facing + (Math.random() - 0.5) * 1.5, 110 + Math.random() * 260));
-      later(0.6, () => say('ev_bolts'));
+      say('ev_bolts', 1.7, 5);
     } else if (e === 'core') {
       g.skies.force(Math.random() < 0.5 ? 'base' : 'soft', 13, true);
-      say('ev_core');
+      say('ev_core', 1.2, 8);
     } else if (e === 'wrap') {
       this.murk = 13;
-      say('ev_wrap');
+      say('ev_wrap', 0.8, 6);
     } else if (e === 'gone') {
+      g.truth.left = g.truth.gap;
       g.tornado.want = 0;
       this.lost = 7;
-      say('ev_gone');
+      say('ev_gone', 1, 4);
     } else if (e === 'rfd') {
       // It comes round the back of the tornado and out across the road, mostly from the side.
       const t = g.tornado, dx = g.truck.p.x - t.x, dz = g.truck.p.z - t.z, l = hypot(dx, dz) || 1;
       this.blow.set((dx * 0.55 + dz * 0.84) / l, (dz * 0.55 - dx * 0.84) / l);
       this.gust = RFD;
-      say('ev_rfd');
+      say('ev_rfd', 1.2, 5);
     } else if (e === 'twin') g.tornado.split(24);
     return true;
   }
@@ -272,7 +275,8 @@ export class Surprises {
     const g = this.g, t = g.tornado;
     if (g.phase !== 'play') return;
     t.redrop(c.s, c.dir, 80);
-    g.voice.say('ev_back', 6, 0);
+    g.truth.note('back');
+    g.soon('ev_back', 5, 0.6, 5);
     g.ui.pop('It is back on the ground', '#ff9d8c');
     g.shake(0.3);
   }

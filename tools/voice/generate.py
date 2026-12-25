@@ -215,6 +215,7 @@ def norm_words(s):
     s = re.sub(r"\$?(\d[\d,]*)", lambda m: {"4,000": "four thousand", "4000": "four thousand"}.get(m.group(1), m.group(1)), s)
     s = re.sub(r"multi-?\s?vor-?tex", "multi vortex", s)
     for x, y in (("stove pipe", "stovepipe"), ("mothership", "mother ship"), ("seatbelt", "seat belt")): s = s.replace(x, y)
+    s = re.sub(r"\bgo(l?f|ff|th|ugh)[ -]?balls\b", "golf balls", s.replace("60", "sixty").replace("70", "seventy"))
     s = s.replace("okay", "ok").replace("jackknifeing", "jackknifing").replace("hay", "hey")  # ASR spelling / homophones
     return re.findall(r"[a-z0-9']+", s)
 

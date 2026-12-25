@@ -127,6 +127,28 @@ if (uPits > 0.01) {
 
 const _a = new THREE.Vector3();
 const _t = new THREE.Quaternion();
+/** The antennas: how far from the middle, how high up their middle is, how thick and how long. */
+const WHIPS = [[-0.62, 2.0, 0.008, 1.4], [-0.4, 1.8, 0.006, 1.0]] as const;
+
+/** What the lamps over the dials stand for, the worst last. */
+const LAMPS: [red: boolean, draw: (g: CanvasRenderingContext2D) => void][] = [
+  // Engine
+  [false, (g) => { g.beginPath(); for (const [x, y] of [[-20, -4], [-13, -4], [-13, -12], [-4, -12], [-4, -18], [-10, -18], [8, -18], [2, -18], [2, -12], [10, -12], [15, -6], [21, -6], [21, 12], [15, 12], [9, 16], [-8, 16], [-13, 9], [-20, 9]]) g.lineTo(x, y); g.closePath(); g.stroke(); }],
+  // Tyres
+  [false, (g) => { g.beginPath(); g.arc(0, -2, 17, 2.2, Math.PI * 2 + 0.94); g.stroke(); g.fillText('!', 0, -2); g.fillRect(-13, 15, 26, 4); }],
+  // Skidding
+  [false, (g) => { g.beginPath(); g.arc(0, 0, 14, 0, 7); g.stroke(); for (const s of [-1, 1]) { g.beginPath(); g.arc(0, 0, 21, s > 0 ? -0.7 : Math.PI - 0.7, s > 0 ? 0.7 : Math.PI + 0.7); g.stroke(); } g.font = 'bold 13px sans-serif'; g.fillText('ABS', 0, 1); }],
+  // Battery
+  [true, (g) => { g.strokeRect(-19, -9, 38, 24); g.fillRect(-14, -16, 8, 6); g.fillRect(6, -16, 8, 6); g.fillRect(-14, 1, 9, 3); g.fillRect(5, 1, 9, 3); g.fillRect(8, -2, 3, 9); }],
+  // Oil
+  [true, (g) => { g.beginPath(); for (const [x, y] of [[-14, -4], [8, -4], [22, -12], [12, 12], [-14, 12]]) g.lineTo(x, y); g.closePath(); g.stroke(); g.fillRect(-7, -14, 12, 4); g.fillRect(-3, -12, 4, 8); g.beginPath(); g.arc(23, 2, 3, 0, 7); g.fill(); }],
+  // Heat
+  [true, (g) => { g.beginPath(); g.arc(0, 7, 7, 0, 7); g.fill(); g.fillRect(-3, -18, 6, 22); for (const y of [-16, -9, -2]) g.fillRect(4, y, 9, 3); g.fillRect(-20, 17, 40, 3); }],
+  // Brakes
+  [true, (g) => { g.beginPath(); g.arc(0, 0, 14, 0, 7); g.stroke(); g.fillText('!', 0, 1); for (const s of [-1, 1]) { g.beginPath(); g.arc(0, 0, 21, s > 0 ? -0.7 : Math.PI - 0.7, s > 0 ? 0.7 : Math.PI + 0.7); g.stroke(); } }],
+  // Everything else
+  [true, (g) => { g.beginPath(); for (const [x, y] of [[0, -18], [21, 16], [-21, 16]]) g.lineTo(x, y); g.closePath(); g.stroke(); g.fillText('!', 0, 5); }],
+];
 /** The Denominator: a real-proportioned off-roader wearing welded armour. Impacts dent the steel and the body under it. */
 export class Hero {
   readonly root = new THREE.Group();
@@ -145,6 +167,15 @@ export class Hero {
   private wheels: THREE.Group[] = [];
   private skirts: THREE.Mesh[] = [];
   private spikes: THREE.Mesh[] = [];
+  /** The two antennas, as long as the wind leaves them on, and whether somebody has left the left blinker on. */
+  private whips: THREE.Mesh[] = [];
+  signal = false;
+  private turn: THREE.MeshStandardMaterial;
+  private signalled: { value: number };
+  /** Warning lamps over the dials: how many are lit, and the picture of them. */
+  private warned = -1;
+  private readonly lights = document.createElement('canvas');
+  private lightsTex: THREE.CanvasTexture;
   private mast = new THREE.Group();
   /** What stands up from the rack at the back: the wind meter and two antennas. */
   private tall = new THREE.Group();
@@ -282,7 +313,7 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`));
     this.tail = em('#ff2412', 0.7);
     this.tail.color.set('#5a0c08');
     // Moulded lenses over rows of bulbs: bright spots, a dimmer glow between them and a dark rim, instead of a flat glowing block.
-    const lens = (m: THREE.MeshStandardMaterial, y: number, h: number) => {
+    const lens = (m: THREE.MeshStandardMaterial, y: number, h: number, left = false) => {
       m.onBeforeCompile = (q) => {
         q.vertexShader = q.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vLp; attribute float aHurt; varying float vHurt;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvLp = position; vHurt = aHurt;');
         q.fragmentShader = q.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vLp; varying float vHurt;').replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
@@ -290,12 +321,17 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`));
  if (vLp.y < 1.0) { vec2 n = floor(hf * 2.0 / 0.034 + 0.5), c = fract((a / hf * 0.5 + 0.5) * n) - 0.5; float fl = 0.75 + 0.25 * sin(a.x * 1400.0);
   k = 0.22 * fl + 1.5 * exp(-dot(c, c) * 26.0); rim = smoothstep(0.0, 0.006, min(hf.x - abs(a.x), hf.y - abs(a.y))); }
  else { float rr = length(vec2(abs(vLp.x) - 0.72, vLp.y - 1.45)); k = 0.35 + 0.35 * sin(rr * 900.0) + 1.5 * exp(-rr * rr * 1400.0); rim = smoothstep(0.075, 0.068, rr); }
+ ${left ? 'if (vLp.z > 0.0) k = rim = 1.0; k *= step(0.0, vLp.x);' : ''}
  totalEmissiveRadiance *= k * rim * step(vHurt, 0.4); diffuseColor.rgb *= (0.45 + 0.55 * min(k, 1.0)) * (0.25 + 0.75 * rim); }`);
       };
-      m.customProgramCacheKey = () => `lens-${y}`;
+      m.customProgramCacheKey = () => `lens-${y}-${left}`;
     };
     lens(this.tail, 0.46, 0.17);
     lens(this.rev, 0.14, 0.12);
+    this.turn = em('#ff9a1a', 0);
+    this.turn.color.set('#8f4c10');
+    lens(this.turn, 0.3, 0.09, true);
+    this.signalled = blinks(this.turn);
     this.head.onBeforeCompile = (q) => {
       q.vertexShader = q.vertexShader.replace('#include <common>', '#include <common>\nattribute float aHurt; varying float vHurt;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvHurt = aHurt;');
       q.fragmentShader = q.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vHurt;').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\nif (vHurt > 0.4) { totalEmissiveRadiance *= 0.0; diffuseColor.rgb *= 0.12; }');
@@ -317,8 +353,11 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`));
     const tl = new Mesher();
     for (const s of [-1, 1]) tl.box(s * 0.965, 0.46, -2.462, 0.13, 0.17, 0.03, '#fff');
     add(tl.build(), this.tail);
+    const ts = new Mesher();
+    for (const s of [-1, 1]) ts.box(s * 0.965, 0.3, -2.462, 0.13, 0.09, 0.03, '#fff').box(s * 0.955, 0.338, 2.328, 0.055, 0.08, 0.03, '#fff', [0, s * 0.34, 0]);
+    add(ts.build(), this.turn);
     const bz = new Mesher();
-    for (const s of [-1, 1]) for (const [y, h] of [[0.46, 0.17], [0.14, 0.12]]) {
+    for (const s of [-1, 1]) for (const [y, h] of [[0.46, 0.17], [0.3, 0.09], [0.14, 0.12]]) {
       for (const e of [-1, 1]) bz.box(s * 0.965 + e * 0.073, y, -2.47, 0.016, h + 0.032, 0.05, '#fff').box(s * 0.965, y + e * (h / 2 + 0.008), -2.47, 0.13, 0.016, 0.05, '#fff');
     }
     add(bz.build(), new THREE.MeshStandardMaterial({ color: '#141514', roughness: 0.55 }));
@@ -369,6 +408,17 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`));
     picture.rotation.y = Math.PI;
     this.lid.add(picture);
 
+    // In the shade under the hood over the dials, where it leans back towards the driver.
+    this.lights.width = 512;
+    this.lights.height = 64;
+    this.lightsTex = new THREE.CanvasTexture(this.lights);
+    this.lightsTex.colorSpace = THREE.SRGBColorSpace;
+    const row = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.025), new THREE.MeshBasicMaterial({ map: this.lightsTex, transparent: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+    row.position.set(0.537, 0.7385, 0.8095);
+    row.rotation.set(-0.181, Math.PI, 0, 'YXZ');
+    this.cabin.add(row);
+    this.warn(0);
+
     this.weed = new Person('weed');
     this.driver = new Person('driver');
     this.weed.setDetail('far');
@@ -392,6 +442,34 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`));
     this.backLamp.target.position.set(0, -0.6, -13);
     this.backLamp.visible = false;
     this.body.add(this.backLamp, this.backLamp.target);
+  }
+
+  /** Lights this many of the warning lamps. */
+  private warn(n: number) {
+    if (n === this.warned) return;
+    this.warned = n;
+    const g = this.lights.getContext('2d')!;
+    g.clearRect(0, 0, 512, 64);
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.lineJoin = 'round';
+    LAMPS.forEach(([red, draw], i) => {
+      g.save();
+      g.translate(32 + i * 64, 32);
+      g.lineWidth = 4;
+      g.font = 'bold 24px sans-serif';
+      g.fillStyle = g.strokeStyle = i >= n ? '#1d1a16' : red ? '#ff3a1c' : '#ffac22';
+      draw(g);
+      g.restore();
+    });
+    this.lightsTex.needsUpdate = true;
+  }
+  /** Takes one antenna off the roof, if there is one left to take, and says where it was and how long it is. */
+  pluck(): { at: THREE.Vector3; long: number } | null {
+    const i = this.whips.findIndex((q) => q.visible);
+    if (i < 0 || !this.tall.visible) return null;
+    this.whips[i].visible = false;
+    return { at: this.body.localToWorld(new THREE.Vector3(WHIPS[i][0], WHIPS[i][1], -1.98)), long: WHIPS[i][3] };
   }
 
   /** For the cattle job a mattress goes on the roof, and what would stick up through it comes down. */
@@ -441,10 +519,16 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`));
     }
     // Weather mast with spinning cups, and a small radar dish.
     const plain = () => new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.5, roughness: 0.4 }), metal = neverThin(plain());
-    const pole = new THREE.Mesh(new Mesher().cyl(0.62, 1.95, -1.98, 0.018, 1.0, '#c9cbc5').cyl(-0.62, 2.0, -1.98, 0.008, 1.4, '#222').cyl(-0.4, 1.8, -1.98, 0.006, 1.0, '#222').build(), metal);
+    const pole = new THREE.Mesh(new Mesher().cyl(0.62, 1.95, -1.98, 0.018, 1.0, '#c9cbc5').build(), metal);
     this.tall.add(pole, this.mast);
     this.body.add(this.tall);
     this.wreck.add(pole, { fine: 0.3, plain: true });
+    for (const [x, y, r, h] of WHIPS) {
+      const q = new THREE.Mesh(new Mesher().cyl(x, y, -1.98, r, h, '#222').build(), metal);
+      this.whips.push(q);
+      this.tall.add(q);
+      this.wreck.add(q, { fine: 0.3, plain: true });
+    }
     const cups = new Mesher();
     for (let i = 0; i < 3; i++) {
       const a = (i / 3) * Math.PI * 2;
@@ -551,6 +635,8 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`));
 
   repair() {
     this.wreck.repair();
+    for (const q of this.whips) q.visible = true;
+    this.signal = false;
     this.pits = 0;
     this.uDirt.value = 0.2;
   }
@@ -580,6 +666,10 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`));
     this.amber.emissiveIntensity = bl * (1.2 + night * 2.5);
     this.blink.value = bl === this.lit ? 0 : 1;
     this.lit = bl;
+    const on = this.signal && (time * 1.45) % 1 < 0.5 ? 2.6 + night * 1.4 : 0;
+    this.signalled.value = on > 0 === this.turn.emissiveIntensity > 0 ? 0 : 1;
+    this.turn.emissiveIntensity = on;
+    this.warn(t.health < 40 ? 8 : t.health < 55 ? 6 : t.health < 70 ? 5 : t.health < 80 ? 3 : t.health < 90 ? 1 : 0);
     this.rev.emissiveIntensity = reversing ? 1.6 + night * 1.6 : 0.05;
     this.tail.emissiveIntensity = braking ? 3 : 0.5 + night * 0.6;
     this.head.emissiveIntensity = 1 + night * 3;

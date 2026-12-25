@@ -139,7 +139,7 @@ export function deal(m: Mission, save: Save, want: Want = {}, stay?: PlaceId): D
     if (m.kind === 'reach' && m.id !== 'backup') out.goal = m.goal;
     // A storm with a different start, a different order of shapes, and its own habits.
     const arc = shuffle(m.life.arc);
-    const starts = m.kind === 'trailer' ? (['rope', 'trunk', 'drill', 'needle'] as ShapeId[]) : m.kind === 'endless' ? (['cone', 'rope', 'trunk', 'landspout'] as ShapeId[]) : THIN;
+    const starts = m.kind === 'trailer' ? (['rope', 'trunk', 'drill', 'needle'] as ShapeId[]) : m.kind === 'endless' ? (['cone', 'rope', 'trunk', 'landspout'] as ShapeId[]) : m.kind === 'finale' ? (['wedge', 'wedge', 'multi', 'bowl'] as ShapeId[]) : THIN;
     out.shape = r.pick(starts);
     if (arc[0] === out.shape) arc.push(arc.shift()!);
     const nerve = r.range(-1, 1);

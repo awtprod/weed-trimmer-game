@@ -99,6 +99,9 @@ export interface Car {
   off: boolean;
   /** Picked up: angle and distance round the middle of the tornado, height above the ground there, how high it will go, and how long it has been up. */
   ride: { a: number; r: number; h: number; top: number; t: number } | null;
+  /** How often in a row somebody looked and saw it up there. */
+  shown: number;
+  was: THREE.Vector3;
 }
 
 const PAINT = ['#7d8589', '#b3b6b2', '#5a1512', '#182c44', '#1d1f20', '#d2d0c6', '#6b5a3c', '#1f3b2e', '#8c3f16'];
@@ -198,7 +201,7 @@ export class Traffic {
     box.min.y = 0.07;
     return {
       mid: box.getCenter(new THREE.Vector3()), half: box.getSize(new THREE.Vector3()).multiplyScalar(0.5).addScalar(0.02), group, sprung, rock: { side: { x: 0, v: 0 }, end: { x: 0, v: 0 } }, shell, panes, kit, gone: 0, clear: 0, paint, wheels, casters, shadow: true, model, kind, on: false, state: 'drive', odds: luck(1500), skid: false, road: null, s: 0, lane: 1, dir: 1, speed: 0, cruise: 20, heading: 0,
-      p: new THREE.Vector3(), v: new THREE.Vector3(), q: new THREE.Quaternion(), w: new THREE.Vector3(), spin: 0, passed: false, hitT: 0, yaw: 0, fly: null, ride: null, spot: null, men: -1, off: false,
+      p: new THREE.Vector3(), v: new THREE.Vector3(), q: new THREE.Quaternion(), w: new THREE.Vector3(), spin: 0, passed: false, hitT: 0, yaw: 0, fly: null, ride: null, shown: 0, was: new THREE.Vector3(), spot: null, men: -1, off: false,
     };
   }
 
@@ -229,6 +232,8 @@ export class Traffic {
     if (!idle.length) return null;
     const c = farm ? idle[0] : this.rng.pick(idle);
     if (farm) farmPaint(c.model, (c.paint = farm.paint), farm.rim, farm.dead);
+    // What stands in a yard or a field has its lights out.
+    this.lamps(c, !spot);
     if (c.shell.geometry !== c.model.body) {
       c.shell.geometry.dispose();
       c.shell.geometry = c.model.body;
@@ -249,8 +254,9 @@ export class Traffic {
     c.dir = dir;
     c.spot = spot;
     c.lane = lane ?? (dir * (road?.half ?? 0)) / 2;
-    c.cruise = cruise;
-    c.speed = state === 'drive' ? cruise : 0;
+    // Nobody hurries on a tractor.
+    c.cruise = c.kind === 'tractor' ? Math.min(cruise, 1.6 + Math.random() * 2.4) : cruise;
+    c.speed = state === 'drive' ? c.cruise : 0;
     c.passed = false;
     c.hitT = 0;
     c.yaw = 0;
@@ -266,6 +272,8 @@ export class Traffic {
     c.group.visible = true;
     return c;
   }
+
+  private lamps(c: Car, on: boolean) { c.model.mat.userData.u.uAwake.value = on ? 1 : 0; }
 
   /** Whether a parked car can pull out: not in front of the truck, which cannot see where it is going, nor into another car. */
   private free(c: Car, truck: Truck) {
@@ -476,7 +484,8 @@ export class Traffic {
     if (a < 0) return;
     const s = near.road.samples[a].s;
     if (this.cars.some((c) => c.on && c.road === near.road && Math.abs(c.s - s) < 8)) return;
-    this.place(near.road, s, side as 1 | -1, 'parked', 0, ['sedan', 'suv', 'pickup'], side * (near.road.half - 0.3));
+    const c = this.place(near.road, s, side as 1 | -1, 'parked', 0, ['sedan', 'suv', 'pickup'], side * (near.road.half - 0.3));
+    if (c) this.lamps(c, false);
   }
 
   private farmT = 0;
@@ -636,6 +645,9 @@ export class Traffic {
         c.shadow = sh;
         for (const m of c.casters) m.castShadow = sh;
       }
+      // They go on shining up there, and that is how you tell it from everything else that flies about.
+      const glow = c.model.mat.userData.u.uAloft as { value: number };
+      glow.value = !c.farm && (c.ride || c.fly) ? Math.min(1, glow.value + dt * 3) : Math.max(0, glow.value - dt * 1.5);
       c.group.position.copy(c.p);
       c.group.quaternion.copy(c.q);
       for (const w of c.wheels) w.rotation.x = c.spin * w.userData.sign;

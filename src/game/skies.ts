@@ -11,7 +11,7 @@ interface Spell {
   /** Shown when it starts. */
   title: string;
   rain: number;
-  /** How thick the small stones are in the air, and how big stones are, cm. */
+  /** How thick the small stones are in the air, and how big stones are, cm. Among big ones there are always small ones too. */
   hail: number;
   cm: number;
   /** Big stones a second around you. */
@@ -28,7 +28,7 @@ const SPELL: Record<SkyId, Spell> = {
   sheets: { title: 'Rain blowing sideways', rain: 1, hail: 0, cm: 1, veil: 0.44, wind: 17 },
   pea: { title: 'Pea-size hail', rain: 0.5, hail: 1, cm: 1 },
   cover: { title: 'Hail is covering the road', rain: 0.8, hail: 1, cm: 1.6, veil: 0.2 },
-  golf: { title: 'Golf ball hail', rain: 0.4, hail: 0.35, cm: 4.4, stones: 240 },
+  golf: { title: 'Golf ball hail', rain: 0.4, hail: 0.4, cm: 4.4, stones: 240 },
   base: { title: 'Baseball hail', rain: 0.25, hail: 0.14, cm: 7.2, stones: 165 },
   soft: { title: 'Softball hail. Mind the glass', rain: 0, hail: 0.05, cm: 10.5, stones: 95 },
   dry: { title: '', rain: 0, hail: 0, cm: 1 },
@@ -59,7 +59,7 @@ export class Skies {
 
   constructor(private g: Game) {
     const land = g.world.land;
-    this.stones = new Hailstones(g.world.scene, (x, z) => land.ground(x, z), (x, z) => !!land.roads.nearest(x, z, 4.6));
+    this.stones = new Hailstones(g.world.scene, (x, z) => land.ground(x, z), (x, z) => !!land.roads.nearest(x, z, 4.6), g.wx.big);
     this.stones.onHit = (at, cm, where, dist, local) => this.land(at, cm, where, dist, local);
   }
 
@@ -109,7 +109,12 @@ export class Skies {
         if (this.now.title) g.ui.pop(this.now.title, '#a9c7ff');
         const a = Math.random() * 6.283;
         this.blow.set(Math.cos(a), Math.sin(a)).multiplyScalar(this.now.wind ?? 0);
-        if (this.now.stones) g.voice.say('haz_hail', 5, 8);
+        // He says so once it comes down.
+        if (this.now.hail > 0.3 || this.now.stones) g.soon('haz_hail', this.now.stones ? 4 : 3, 1, 7);
+        else if (this.now.rain > 0.35) {
+          g.truth.note('rain');
+          g.soon('rain', 2, 1.5, 7);
+        }
       }
     }
     if (this.forced && (this.forced.t -= dt) <= 0) { this.forced = null; this.id = ''; this.cost = 0; }
@@ -119,7 +124,7 @@ export class Skies {
     const film = m.kind === 'film' ? 0.5 : 1;
     wx.rainAmount = Math.max(s ? s.rain : m.rain, this.murk ? 0.95 : 0);
     wx.hailAmount = s ? s.hail : m.hail;
-    wx.hailCm = damp(wx.hailCm, s && s.hail ? s.cm : 1.8, 3, dt);
+    wx.hailCm = damp(wx.hailCm, s && s.hail && !s.stones ? s.cm : 1.7, 3, dt);
     this.stones.cm = s?.cm ?? 4;
     this.stones.rate = s?.stones ?? 0;
     g.light.veil = damp(g.light.veil, Math.max(this.murk ? 1 : 0, (s?.veil ?? 0) * film), 0.7, dt);
@@ -132,7 +137,7 @@ export class Skies {
     const mood = g.light.mood, r = wx.rainAmount, to = Math.max(mood.wet, r > 0.05 ? clamp(0.3 + r, 0, 1) : 0);
     this.wet += (to - this.wet) * Math.min(1, dt * (to > this.wet ? 0.06 + 0.3 * r : 0.012));
     U.uWet.value = this.wet;
-    const h = U.uHailG.value, fall = Math.min(1, wx.hailAmount) * (wx.hailCm < 3 ? 0.075 : 0.012);
+    const h = U.uHailG.value, fall = Math.min(1, wx.hailAmount) * (s?.stones ? 0.03 : 0.075);
     h.x = clamp(h.x + (fall - 0.012 * h.x) * dt, 0, 1);
     h.y = damp(h.y, wx.hailCm, 0.3, dt);
     U.uBow.value = damp(U.uBow.value, clamp(mood.sunOut * 3, 0, 1) * clamp(r * 2.5, 0, 1) * (1 - g.light.veil), 0.4, dt);
@@ -163,6 +168,7 @@ export class Skies {
     // On the glass it leaves a star, and a big one leaves a big star.
     if (p.z > 0.78 && p.z < 1.17 && cm > 3) {
       g.shield.star(0.5 + p.x / 1.96, (truckTop(p.z) - 0.74) / 0.47, cm);
+      g.cracked();
       g.snd.crash(0.25, 'glass');
       g.shake(cab ? 0.16 : 0.06);
     } else g.shake(cab ? cm * 0.009 : cm * 0.004);

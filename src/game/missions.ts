@@ -74,7 +74,7 @@ export const MISSIONS: Mission[] = [
     blurb: 'Rain-wrapped, after dark. You only see it when the lightning lets you.', goal: 'Back up to the edge of the storm', silver: 15000, gold: 23000, intro: ['m7_dana', 'm7_weed'],
   },
   {
-    ...base, id: 'finale', place: 'mulch', form: 'hp', exit: '8', title: 'The Denominator', kind: 'finale', mood: 'green', road: 'hwy9', s: 1180, dir: 1, length: 2380, shape: 'bowl', life: { arc: ['wedge', 'multi', 'wedge', 'wedge'], hold: 16, twins: 0.35 }, gap0: 330, gap: 180, max: 22.5, lunge: 14.5, hail: 0.4, rain: 0.5, bolts: 4,
+    ...base, id: 'finale', place: 'mulch', form: 'hp', exit: '8', title: 'The Denominator', kind: 'finale', mood: 'green', road: 'hwy9', s: 1180, dir: 1, length: 2380, shape: 'wedge', life: { arc: ['multi', 'wedge', 'bowl', 'wedge'], hold: 16, twins: 0.35 }, gap0: 330, gap: 180, max: 22.5, lunge: 14.5, hail: 0.4, rain: 0.5, bolts: 4,
     blurb: 'A mile-wide wedge is headed for town. Back through it, drop the spikes, and let it go over you.', goal: 'Back through Mulch, then drop anchor', silver: 15000, gold: 22000, intro: ['m8_dana', 'm8_weed'],
   },
 ];
@@ -91,10 +91,12 @@ export const ALL = [...MISSIONS, ENDLESS, FREE];
 const CHAT: Record<string, string[]> = {
   idle: ['first', 'is he ok', 'audio is fine, he just talks like that', 'mods can we get a decibel counter', 'who is driving', 'driver never speaks. legend', 'hi from Tulsa', 'my dog left the room', 'he does this in the drive-through too', 'love the air freshener', 'is that Earl\'s field', 'does the truck even have a drive gear', 'watching this at work, muted, still loud', 'turn him down', 'turn him UP', 'why is there a couch cushion on the dash', 'my roof is in that', 'somebody check on the driver', 'he said it was a rental', 'what mile marker', 'can he hear us', 'chat is this legal', 'my cat is backing up', 'who gave him a radar', 'that is a lot of antennas', 'is he wearing two headsets', 'we had one of these in 99', 'love from Mulch'],
   close: ['BACK UP', 'BACK UP BACK UP BACK UP', 'why is it bigger', 'GO', 'sir that is a tornado', 'ears popped through my phone', 'nope nope nope', 'my mom says back up', 'IT IS RIGHT THERE', 'not like this', 'BACK UPPPPPP'],
-  hit: ['that was a mailbox', 'insurance speedrun', 'F bumper', 'load bearing!!', 'driver hit something again', 'clip that', 'add it to the tab'],
+  mail: ['that was a mailbox', 'mailbox speedrun', 'he owes somebody a mailbox', 'return to sender'],
+  hit: ['insurance speedrun', 'F bumper', 'load bearing!!', 'driver hit something again', 'clip that', 'add it to the tab'],
   near: ['HOW', 'clean', 'driver is built different', 'threaded it', 'clip it clip it', 'zero stars, would ride again'],
   cow: ['COW', 'moo', 'she looked at the camera', 'give her a headset', 'cow has better hair than weed', 'Earl is typing'],
-  far: ['boring now, get closer', 'can\'t see it', 'he\'s gonna say get closer', 'too safe, unsubscribing'],
+  far: ['boring now, get closer', 'he\'s gonna say get closer', 'too safe, unsubscribing', 'is that it, that little thing'],
+  hidden: ['can\'t see it', 'where is it', 'is this a rain channel now', 'point it at the tornado'],
   forward: ['WRONG WAY', 'sir. sir.', 'is he going TOWARDS it', 'bold'],
   win: ['GG', 'he lived', 'put it in drive!!', 'best backing up of 2026', 'driver employee of the month'],
   lose: ['o7', 'worth it', 'Gary Hail is calling', 'that\'s coming out of the deposit', 'is the camera still rolling'],

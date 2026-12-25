@@ -275,6 +275,8 @@ export function leanOfTree(t: Tree, tall: number, out: THREE.Vector3) {
   const over = (LIMP[t.model] * (1 - Math.exp(-sp * sp * 0.0011)) * (0.8 + 0.13 * sway(q * 0.55, q, seed) + 0.07 * sway(q * 1.3, q * 2.2, seed * 1.7 + 2)) * 0.36 * tall) / (sp + 0.01);
   return out.set(w.x * over, 0, w.z * over);
 }
+/** Heights at which the outline of a tree is known. */
+export const RIM = 14;
 /** `stub` is how much of a broken one still stands, metres. */
 export interface Tree { x: number; y: number; z: number; s: number; rot: number; kind: number; model: number; alive: boolean; stub?: number }
 /** `near` is a picture that can bend, `far` a plain one. */
@@ -357,6 +359,16 @@ export class Forest {
 
   size(k: number) {
     return this.models[k];
+  }
+  private rims: Float32Array[] = [];
+  /** How far a model reaches to the side at each of `RIM` heights, from its foot to its top, metres. The few leaves that stick out farthest do not count. */
+  rim(k: number) {
+    if (!this.rims[k]) {
+      const p = this.farGeo[k].getAttribute('position').array, at: number[][] = Array.from({ length: RIM }, () => []);
+      for (let i = 0; i < p.length; i += 3) at[clamp(Math.floor((p[i + 1] / this.models[k].h) * RIM), 0, RIM - 1)].push(hypot(p[i], p[i + 2]));
+      this.rims[k] = Float32Array.from(at, (q) => q.sort((a, b) => a - b)[Math.floor(q.length * 0.85)] ?? 0);
+    }
+    return this.rims[k];
   }
   /**
    * The full model turns into the thin one on its way out to where that takes over, so there is no moment at which a tree changes. Every fifth spray of leaves is in
