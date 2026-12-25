@@ -1,3 +1,4 @@
+import { GHOSTS } from './render/fine';
 import * as THREE from 'three';
 import './ui/style.css';
 import { Music, Sound } from './audio/engine';
@@ -364,7 +365,7 @@ async function main() {
       u.uOwnSize.value[1].set(...(game.trailer.on ? [2.2, 3.4, 4.2] : [0, 0, 0]) as [number, number, number]);
     }
     u.uSharp.value = 0.85;
-    u.uShake.value = game.trauma;
+    u.uShake.value = save.rattle ? game.trauma : 0;
     // Drops on the lens when the camera is out in the rain; in the cab they are on the windshield.
     u.uLens.value = on && (!game.inCab || photo.on) ? Math.min(1, wx.rainAmount * 1.3) * 0.4 : 0;
     view.present(photo.on ? photo.look(m.look) : m.look, null);
@@ -384,7 +385,9 @@ async function main() {
         try {
           // Wires and posts are at least one pixel wide, and here that is one of the mirror's.
           WIRE_VIEW.value.set(pip.w, pip.h);
+          GHOSTS.value = 0;
           pip.render(world.scene, null, game.pipCam);
+          GHOSTS.value = 1;
           WIRE_VIEW.value.set(view.w, view.h);
         } finally {
           h.cabin.visible = wasCab;

@@ -6,6 +6,7 @@ import { U } from '../storm/shared';
 import { drum } from '../game/probe';
 import { blinks, crisp, neverThin } from '../render/fine';
 import { through } from '../render/steady';
+import { CAB } from './cab';
 import { Mesher } from './mesher';
 import { Truck, TRUCK } from './physics';
 import { Wreck, type Mark } from './wreck';
@@ -18,6 +19,43 @@ export const PAINTS: Paint[] = [
   { id: 'sky', name: 'Sick-sky green', body: '#5d8a78', trim: '#f0ead2', price: 6000 },
   { id: 'cow', name: 'Holstein', body: '#e9e6dd', trim: '#1b1a19', price: 9000 },
 ];
+
+/** Takes the piece of a mesh that hangs together with whatever is nearest to `at` out of it, and gives back both. */
+function takeOut(g: THREE.BufferGeometry, at: THREE.Vector3): [THREE.BufferGeometry, THREE.BufferGeometry] {
+  const p = g.getAttribute('position'), ix = g.index!.array, first = new Map<string, number>(), up = new Int32Array(p.count);
+  // Corners in the same spot are one: the file keeps them apart wherever the shading has an edge.
+  let near = 0, best = 1e9;
+  for (let i = 0; i < p.count; i++) {
+    const key = `${Math.round(p.getX(i) * 2000)} ${Math.round(p.getY(i) * 2000)} ${Math.round(p.getZ(i) * 2000)}`, d = hypot(p.getX(i) - at.x, p.getY(i) - at.y, p.getZ(i) - at.z);
+    up[i] = first.get(key) ?? i;
+    if (up[i] === i) first.set(key, i);
+    if (d < best) [best, near] = [d, i];
+  }
+  const top = (i: number) => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; };
+  for (let i = 0; i < ix.length; i += 3) for (const j of [1, 2]) up[top(ix[i + j])] = top(ix[i]);
+  const it: number[] = [], rest: number[] = [], own = top(near);
+  for (let i = 0; i < ix.length; i += 3) (top(ix[i]) === own ? it : rest).push(ix[i], ix[i + 1], ix[i + 2]);
+  const cut = (list: number[]) => { const q = new THREE.BufferGeometry(); for (const [k, a] of Object.entries(g.attributes)) q.setAttribute(k, a); q.setIndex(list); return q; };
+  return [cut(it), cut(rest)];
+}
+
+/** Shades a piece smoothly over every edge that turns by less than `most` radians, whatever its file says. */
+function soften(g: THREE.BufferGeometry, most: number) {
+  const q = g.toNonIndexed(), p = q.getAttribute('position'), out = new Float32Array(p.count * 3), sides: THREE.Vector3[] = [], at = new Map<string, number[]>(), least = Math.cos(most);
+  const key = (i: number) => `${Math.round(p.getX(i) * 2000)} ${Math.round(p.getY(i) * 2000)} ${Math.round(p.getZ(i) * 2000)}`, a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+  for (let i = 0; i < p.count; i += 3) {
+    a.fromBufferAttribute(p, i);
+    sides.push(b.fromBufferAttribute(p, i + 1).sub(a).cross(c.fromBufferAttribute(p, i + 2).sub(a)).clone());
+    for (let j = 0; j < 3; j++) { const k = key(i + j), l = at.get(k); if (l) l.push(i / 3); else at.set(k, [i / 3]); }
+  }
+  for (let i = 0; i < p.count; i++) {
+    const own = sides[Math.floor(i / 3)], l = own.length();
+    a.set(0, 0, 0);
+    for (const k of at.get(key(i))!) if (sides[k].dot(own) >= least * l * sides[k].length()) a.add(sides[k]);
+    a.normalize().toArray(out, i * 3);
+  }
+  return q.setAttribute('normal', new THREE.BufferAttribute(out, 3));
+}
 
 function decal(text: string[], fg: string, w = 512, h = 128, bg?: string) {
   const c = document.createElement('canvas');
@@ -86,6 +124,8 @@ if (uPits > 0.01) {
     if (r.x < uPits * 0.75) { vec2 c = (fract(g) - 0.5 - (r.yz - 0.5) * 0.45) / (0.17 + 0.2 * r.y); float d = length(c); if (d < 1.0) normal = normalize(normal - normalMatrix * vec3(c.x, 0.0, c.y) * (1.0 - d * d) * 0.95 * up); } }
 }`;
 
+const _a = new THREE.Vector3();
+const _t = new THREE.Quaternion();
 /** The Denominator: a real-proportioned off-roader wearing welded armour. Impacts dent the steel and the body under it. */
 export class Hero {
   readonly root = new THREE.Group();
@@ -105,6 +145,8 @@ export class Hero {
   private skirts: THREE.Mesh[] = [];
   private spikes: THREE.Mesh[] = [];
   private mast = new THREE.Group();
+  /** What stands up from the rack at the back: the wind meter and two antennas. */
+  private tall = new THREE.Group();
   private dish = new THREE.Group();
   private amber: THREE.MeshStandardMaterial;
   /** 1 in the picture in which the amber lamps go on or off. */
@@ -122,6 +164,9 @@ export class Hero {
   /** Probes on the roof, back row first. */
   private rack: THREE.Mesh[] = [];
   readonly cabin = new THREE.Group();
+  private readonly helm = new THREE.Group();
+  /** The lid of the laptop, from its hinge up. */
+  private readonly lid = new THREE.Group();
   /** Armour steel. Vertex red is body paint, green is trim, the rest is literal; alpha is baked occlusion. */
   readonly paintMat: THREE.MeshPhysicalMaterial;
   private uDirt = { value: 0.25 };
@@ -182,8 +227,18 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`));
     const gs = framePart.mat;
     const gear = new THREE.MeshStandardMaterial({ map: gs.map, roughnessMap: gs.roughnessMap, metalnessMap: gs.metalnessMap, metalness: 1, roughness: 1 });
     const chassis = put(framePart, gear);
-    const inside = part('hero', 'cabin')!;
-    this.cabin.add(new THREE.Mesh(inside.geo, gear));
+    // The steering wheel comes in one mesh with the seats and the dash, and it has to turn.
+    const w0 = CAB.helm, [helm, inside] = takeOut(part('hero', 'cabin')!.geo, _a.copy(w0.made).setX(w0.made.x + w0.r)), rim = new THREE.Mesh(soften(helm, 0.75), gear);
+    rim.position.copy(w0.made).negate();
+    this.helm.position.copy(w0.at);
+    this.helm.add(rim);
+    const cushion = inside.getAttribute('position').clone(), from = 0.29, k0 = (CAB.seat.front - from) / (CAB.seat.made - from);
+    for (let i = 0; i < cushion.count; i++) {
+      const x = Math.abs(cushion.getX(i)), z = cushion.getZ(i);
+      if (x > 0.2 && x < 0.885 && cushion.getY(i) < 0.26 && z > from && z < 0.6) cushion.setZ(i, from + (z - from) * k0);
+    }
+    inside.setAttribute('position', cushion);
+    this.cabin.add(new THREE.Mesh(inside, gear), this.helm);
     // Low-poly shadow proxy replaces ~88k high-poly hull/armour/frame/wheel triangles in every shadow pass.
     const shProxy = new THREE.Mesh(
       new Mesher().box(0, 0.22, -0.02, 2.15, 1.05, 4.9, '#fff').box(0, 1.08, -0.78, 1.85, 0.72, 2.75, '#fff').build(),
@@ -307,17 +362,17 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`));
     this.screen.width = this.screen.height = 256;
     this.screenTex = new THREE.CanvasTexture(this.screen);
     this.screenTex.colorSpace = THREE.SRGBColorSpace;
-    const lap = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.24), new THREE.MeshBasicMaterial({ map: this.screenTex }));
-    lap.position.set(0.0, 0.72, 0.72);
-    lap.rotation.set(-0.28, Math.PI, 0, 'YXZ');
-    this.cabin.add(lap);
+    const picture = new THREE.Mesh(new THREE.PlaneGeometry(0.312, 0.196), new THREE.MeshBasicMaterial({ map: this.screenTex }));
+    picture.position.set(0, 0.111, -0.0078);
+    picture.rotation.y = Math.PI;
+    this.lid.add(picture);
 
     this.weed = new Person('weed');
     this.driver = new Person('driver');
     this.weed.setDetail('far');
     this.driver.setDetail('far');
-    for (const [p, x] of [[this.weed, -0.46], [this.driver, 0.46]] as const) {
-      p.root.position.set(x, 0.29, 0.2);
+    for (const [p, side] of [[this.weed, -1], [this.driver, 1]] as const) {
+      p.root.position.set(side * CAB.seat.x, CAB.seat.y, CAB.seat.z);
       p.root.scale.setScalar(0.9);
       this.cabin.add(p.root);
     }
@@ -335,6 +390,12 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`));
     this.backLamp.target.position.set(0, -0.6, -13);
     this.backLamp.visible = false;
     this.body.add(this.backLamp, this.backLamp.target);
+  }
+
+  /** For the cattle job a mattress goes on the roof, and what would stick up through it comes down. */
+  bed(on: boolean) {
+    this.pad.visible = on;
+    this.tall.visible = !on;
   }
 
   private buildWheels(mat: THREE.Material) {
@@ -379,7 +440,8 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`));
     // Weather mast with spinning cups, and a small radar dish.
     const plain = () => new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.5, roughness: 0.4 }), metal = neverThin(plain());
     const pole = new THREE.Mesh(new Mesher().cyl(0.62, 1.95, -1.98, 0.018, 1.0, '#c9cbc5').cyl(-0.62, 2.0, -1.98, 0.008, 1.4, '#222').cyl(-0.4, 1.8, -1.98, 0.006, 1.0, '#222').build(), metal);
-    this.body.add(pole);
+    this.tall.add(pole, this.mast);
+    this.body.add(this.tall);
     this.wreck.add(pole, { fine: 0.3, plain: true });
     const cups = new Mesher();
     for (let i = 0; i < 3; i++) {
@@ -395,7 +457,6 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`));
     };
     this.mast.add(whirling);
     this.mast.position.set(0.62, 2.46, -1.98);
-    this.body.add(this.mast);
     this.wreck.track(this.mast);
     this.dish.add(new THREE.Mesh(new Mesher().cyl(0, 0.05, 0, 0.09, 0.1, '#3a3d3b').box(0, 0.16, 0, 0.62, 0.14, 0.12, '#e8e6dc').build(), metal));
     this.dish.position.set(0, 1.33, -0.35);
@@ -404,16 +465,36 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`));
   }
 
   private buildInterior() {
-    // Things that were never standard: laptop arm, CB, dash cam, coffee, and a bottle-green tree.
-    const m = new Mesher();
-    m.box(0, 0.735, 0.79, 0.37, 0.018, 0.25, '#1b1d1d', [0.12, 0, 0]).tube([[0, 0.25, 0.55], [0, 0.5, 0.66], [0, 0.72, 0.8]], 0.014, '#2b2e2e');
-    m.box(-0.36, 0.76, 0.98, 0.2, 0.07, 0.14, '#111312').box(0.2, 0.75, 1.0, 0.12, 0.05, 0.1, '#111312').cyl(-0.09, 0.43, 0.2, 0.036, 0.11, '#e9e2d0', [0, 0, 0], 0.043, 20);
-    this.cabin.add(new THREE.Mesh(m.build(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 })));
-    const f = new Mesher().cyl(0, -0.06, 0, 0.002, 0.12, '#ddd').cyl(0, -0.16, 0, 0.055, 0.1, '#2f7a4a', [0, 0, 0], 0.002, 4).cyl(0, -0.21, 0, 0.065, 0.1, '#2f7a4a', [0, 0, 0], 0.01, 4);
-    this.freshener.add(new THREE.Mesh(f.build(), new THREE.MeshStandardMaterial({ vertexColors: true })));
+    // Things that were never standard: a laptop on a stand between the seats, a CB, a dash cam, coffee, and a paper tree.
+    const m = new Mesher(), L = CAB.laptop, plain = () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62 });
+    m.box(-0.36, 0.76, 0.98, 0.2, 0.07, 0.14, '#111312').box(0.2, 0.75, 1.0, 0.12, 0.05, 0.1, '#111312');
+    // In the cup holder, and down in it.
+    m.cyl(-0.112, 0.228, 0.495, 0.03, 0.12, '#e9e2d0', [0, 0, 0], 0.038, 24).cyl(-0.112, 0.291, 0.495, 0.0395, 0.012, '#26221e', [0, 0, 0], 0.0395, 24).cyl(-0.112, 0.298, 0.495, 0.034, 0.006, '#26221e', [0, 0, 0], 0.032, 24);
+    // The stand comes up from the floor in front of the console and bends back under the keyboard.
+    m.tube([[L.x + 0.02, 0.2, 0.585], [L.x + 0.02, 0.36, 0.585], [L.x + 0.012, L.y - 0.1, 0.55], [L.x, L.y - 0.03, L.z + 0.03]], 0.013, '#24282a', 10).cyl(L.x + 0.02, 0.222, 0.585, 0.04, 0.012, '#1a1c1d', [0, 0, 0], 0.04, 20).cyl(L.x, L.y - 0.022, L.z + 0.03, 0.05, 0.014, '#1a1c1d', [0, 0, 0], 0.05, 20);
+    this.cabin.add(new THREE.Mesh(m.build(), plain()));
+
+    const lap = new THREE.Group(), base = new Mesher(), lid = new Mesher();
+    base.box(0, 0, 0, 0.345, 0.019, 0.245, '#33373a').box(0, 0.0102, 0.034, 0.305, 0.0016, 0.108, '#15171a').box(0, 0.0102, -0.072, 0.1, 0.0012, 0.062, '#26292c');
+    for (let row = 0; row < 5; row++) for (let c = 0; c < 14; c++) if (row || c > 0) base.box(-0.1415 + c * 0.0218 + (row % 2) * 0.004, 0.0122, -0.0115 + row * 0.0208, 0.0185, 0.003, 0.0172, '#0b0c0d');
+    // Straps that keep it on the stand.
+    for (const s of [-1, 1]) base.box(s * 0.1755, 0.004, -0.04, 0.007, 0.034, 0.05, '#101112');
+    lid.box(0, 0.111, 0, 0.345, 0.232, 0.009, '#2b2f32').box(0, 0.111, -0.0052, 0.33, 0.215, 0.002, '#0a0b0c').cyl(0, -0.004, -0.001, 0.007, 0.3, '#1b1d1f', [0, 0, Math.PI / 2], 0.007, 12);
+    lap.add(new THREE.Mesh(base.build(), plain()), this.lid);
+    this.lid.add(new THREE.Mesh(lid.build(), plain()));
+    this.lid.position.set(0, 0.014, 0.121);
+    this.lid.rotation.x = L.lean;
+    lap.position.set(L.x, L.y, L.z);
+    lap.rotation.y = L.turn;
+    this.cabin.add(lap);
+
+    // A paper tree on a string, tied to the top of the windshield frame.
+    const tree = new THREE.Shape([[0, 0.06], [0.022, 0.03], [0.012, 0.03], [0.03, 0], [0.017, 0], [0.038, -0.034], [0.006, -0.034], [0.006, -0.05], [-0.006, -0.05], [-0.006, -0.034], [-0.038, -0.034], [-0.017, 0], [-0.03, 0], [-0.012, 0.03], [-0.022, 0.03]].map(([a, b]) => new THREE.Vector2(a, b)));
+    const card = new THREE.Mesh(new THREE.ExtrudeGeometry(tree, { depth: 0.0016, bevelEnabled: false }), new THREE.MeshStandardMaterial({ color: '#1f7a3a', roughness: 0.9 }));
+    card.position.set(0, -0.165, -0.0008);
+    this.freshener.add(card, new THREE.Mesh(new Mesher().cyl(0, -0.053, 0, 0.0011, 0.106, '#cfcab8').build(), plain()));
     this.loose.push([this.dish, new THREE.Vector3(0, 0.16, 0), new THREE.Vector3(0.33, 0.09, 0.08)], [this.freshener, new THREE.Vector3(0, -0.13, 0), new THREE.Vector3(0.08, 0.14, 0.08)]);
-    this.freshener.position.set(0, 1.12, 0.68);
-    this.freshener.scale.setScalar(0.8);
+    this.freshener.position.set(0, 1.163, 0.74);
     this.cabin.add(this.freshener);
     this.body.add(this.cabin);
   }
@@ -518,9 +599,20 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`));
     this.swingV.multiplyScalar(Math.exp(-1.4 * dt));
     this.swing.addScaledVector(this.swingV, dt);
     this.freshener.rotation.set(clamp(this.swing.y, -1, 1), 0, clamp(this.swing.x, -1.2, 1.2));
-    this.driver.steer = damp(this.driver.steer, t.steer * 4, 14, dt);
+    this.driver.helm = damp(this.driver.helm, CAB.helm.most * Math.tanh((t.steer * CAB.helm.turns) / CAB.helm.most), 14, dt);
+    this.helm.quaternion.setFromAxisAngle(CAB.helm.face, this.driver.helm);
+    // What the truck does to its passengers. Smoothed, or every pebble would rattle them.
+    if (dt > 0) {
+      _a.copy(t.v).sub(this.wasV).divideScalar(dt).clampLength(0, 40).applyQuaternion(_t.copy(t.q).invert());
+      for (const p of [this.weed, this.driver]) {
+        p.push.x = damp(p.push.x, _a.x, 12, dt);
+        p.push.z = damp(p.push.z, _a.z, 12, dt);
+      }
+    }
+    this.wasV.copy(t.v);
   }
   private lastVy = 0;
+  private readonly wasV = new THREE.Vector3();
 
   /** Sweeping radar picture with the hook echo, truck at the centre. */
   drawRadar(time: number, rel: { x: number; z: number }, strength: number) {

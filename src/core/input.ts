@@ -1,7 +1,7 @@
 import { clamp, hypot, wrapAngle } from './math';
 
-export type Action = 'camera' | 'use' | 'horn' | 'radio' | 'pause' | 'restart' | 'confirm' | 'photo';
-const MAP: Record<string, Action> = { KeyC: 'camera', KeyE: 'use', KeyH: 'horn', KeyM: 'radio', Escape: 'pause', KeyP: 'pause', KeyR: 'restart', Enter: 'confirm', KeyT: 'photo' };
+export type Action = 'camera' | 'centre' | 'use' | 'horn' | 'radio' | 'pause' | 'restart' | 'confirm' | 'photo';
+const MAP: Record<string, Action> = { KeyC: 'camera', KeyV: 'centre', KeyE: 'use', KeyH: 'horn', KeyM: 'radio', Escape: 'pause', KeyP: 'pause', KeyR: 'restart', Enter: 'confirm', KeyT: 'photo' };
 
 /** Keyboard, gamepad and touch folded into one set of controls. */
 export class Input {
@@ -16,11 +16,13 @@ export class Input {
   hand = false;
   anchor = false;
   glance = false;
-  /** Where the player has turned the camera, radians off its usual line: x to the right, y up. */
+  /** Where the player has turned the camera, radians off its usual line: x to the right, y up. It stays there: nothing but the player ever changes it. */
   readonly look = { x: 0, y: 0 };
   /** Follows the mouse without a button held. */
   freeLook = true;
-  private idle = 9;
+  /** On its way back to the usual line, because the player asked for that. */
+  private homing = false;
+  private tapped = { t: -1e9, x: 0, y: 0 };
   private held = new Map<number, { x: number; y: number }>();
   private rate = { x: 0, y: 0 };
   onAction: (a: Action) => void = () => {};
@@ -38,6 +40,13 @@ export class Input {
     addEventListener('blur', () => { this.keys.clear(); this.held.clear(); });
     el.addEventListener('pointerdown', (e) => {
       if (!this.live) return;
+      // The wheel button, or two quick taps in one spot.
+      const t = this.tapped, twice = e.timeStamp - t.t < 320 && hypot(e.clientX - t.x, e.clientY - t.y) < 40;
+      this.tapped = { t: twice || e.pointerType === 'mouse' ? -1e9 : e.timeStamp, x: e.clientX, y: e.clientY };
+      if (twice || e.button === 1) {
+        e.preventDefault();
+        return this.onAction('centre');
+      }
       this.held.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (e.pointerType === 'mouse') this.grab();
       else el.setPointerCapture(e.pointerId);
@@ -77,26 +86,30 @@ export class Input {
   }
   private turn(dx: number, dy: number, k: number) {
     // Some browsers report one huge jump as the mouse is taken.
-    if (Math.abs(dx) > 400 || Math.abs(dy) > 400) return;
+    if (this.homing || Math.abs(dx) > 400 || Math.abs(dy) > 400) return;
     this.look.x += dx * k;
     this.look.y -= dy * k;
-    if (dx || dy) this.idle = 0;
   }
+  /** Straight ahead again, at once. */
   recentre() {
     this.look.x = this.look.y = 0;
-    this.idle = 9;
+    this.homing = false;
   }
-  /** Keeps the view within `side` and `down`..`up`, and brings it back to the storm once you are driving and have stopped looking about. */
-  aim(dt: number, side: number, down: number, up: number, home: boolean) {
+  /** Straight ahead again, in a quick swing. */
+  centre() {
+    this.homing = true;
+  }
+  /** Keeps the view within `side` and `down`..`up`. */
+  aim(dt: number, side: number, down: number, up: number) {
     const l = this.look;
     this.turn(this.rate.x * dt, this.rate.y * dt, 1);
     l.x = side > 3 ? wrapAngle(l.x) : clamp(l.x, -side, side);
     l.y = clamp(l.y, down, up);
-    this.idle = this.held.size ? 0 : this.idle + dt;
-    if (home && this.idle > 1.7) {
-      const k = Math.exp(-dt * 3.2 * Math.min(1, (this.idle - 1.7) * 1.6));
+    if (this.homing) {
+      const k = Math.exp(-dt * 11);
       l.x *= k;
       l.y *= k;
+      if (hypot(l.x, l.y) < 0.003) this.recentre();
     }
     return l;
   }
@@ -123,7 +136,7 @@ export class Input {
       this.hand ||= gp.buttons[1].pressed;
       this.anchor ||= gp.buttons[5].pressed;
       this.glance ||= gp.buttons[4].pressed;
-      const acts: [number, Action][] = [[3, 'camera'], [2, 'use'], [10, 'horn'], [12, 'radio'], [9, 'pause'], [8, 'restart'], [13, 'photo']];
+      const acts: [number, Action][] = [[3, 'camera'], [11, 'centre'], [2, 'use'], [10, 'horn'], [12, 'radio'], [9, 'pause'], [8, 'restart'], [13, 'photo']];
       for (const [b, a] of acts) {
         if (gp.buttons[b]?.pressed && !this.pads[b]) this.onAction(a);
         this.pads[b] = !!gp.buttons[b]?.pressed;

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { AssetName, part } from '../core/assets';
-import { neverThin } from '../render/fine';
+import { ghostly, neverThin } from '../render/fine';
 import { U } from '../storm/shared';
 import { Mesher } from './mesher';
 
@@ -75,7 +75,7 @@ if (vHurt > 0.01) {
       .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += vec3(1.0, 0.92, 0.75) * step(0.5, vColor.g) * step(vHurt, 0.35) * (0.25 + 2.6 * uNightLights) + vec3(1.0, 0.06, 0.03) * tail * (0.12 + 1.5 * uNightLights);');
   };
   m.customProgramCacheKey = () => 'carpaint';
-  return m;
+  return ghostly(m);
 }
 
 /** Gives a tractor the colours of another make, or of one that has stood in the weeds for thirty years. */
@@ -152,5 +152,5 @@ export function carMaterial(night: { value: number }) {
       .replace('#include <common>', '#include <common>\nuniform float uNightLights;')
       .replace('#include <emissivemap_fragment>', 'float lamp = max(vColor.r, max(vColor.g, vColor.b)); if (lamp > 1.5) { diffuseColor.rgb = vColor.rgb / lamp * 0.42; totalEmissiveRadiance += vColor.rgb * (0.045 + 1.1 * uNightLights); }');
   };
-  return neverThin(m);
+  return ghostly(neverThin(m));
 }

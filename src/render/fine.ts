@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { U } from '../storm/shared';
-import { TELL_FRAGMENT, TELL_PIECE, TELL_VERTEX } from './steady';
+import { DITHER, TELL_DOTS, TELL_FRAGMENT, TELL_PIECE, TELL_VERTEX } from './steady';
 
 /** Anything rounder than this is thick enough to look after itself, metres. */
 export const THIN = 0.05;
@@ -46,6 +46,26 @@ export function crisp<T extends THREE.Material>(m: T): T {
     s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uLod;').replace('#include <map_fragment>', THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D( map, vMapUv, uLod * 2.0 )'));
   };
   m.customProgramCacheKey = () => `crisp ${key}`;
+  return m;
+}
+
+/** Whether things in the way are seen through in the picture being drawn. The mirror shows them whole. */
+export const GHOSTS = { value: 1 };
+/**
+ * For what can get between the camera and whatever the player looks at. `userData.gone.value` says how much of it is left out, from 0 to 1: solid things by speckles,
+ * which the pictures of a tenth of a second add up to an even veil, and glass by being clearer.
+ */
+export function ghostly<T extends THREE.Material>(m: T): T {
+  const was = m.onBeforeCompile, key = m.customProgramCacheKey(), gone = { value: 0 };
+  m.userData.gone = gone;
+  m.onBeforeCompile = (s, r) => {
+    was.call(m, s, r);
+    Object.assign(s.uniforms, { uGone: gone, uGhosts: GHOSTS, uTick: U.uTick, uStep: U.uStep });
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nuniform float uGone; uniform float uGhosts; ${m.transparent ? '' : `uniform vec3 uStep; ${DITHER}${TELL_DOTS}`}`)
+      .replace('#include <clipping_planes_fragment>', `float gone = uGone * uGhosts;${m.transparent ? '' : ' if (gone > 0.0 && spk() < gone) discard;'}\n#include <clipping_planes_fragment>`)
+      .replace('#include <dithering_fragment>', `#include <dithering_fragment>\n${m.transparent ? 'gl_FragColor.a *= 1.0 - gone;' : 'if (gone > 0.0) gl_FragColor.a = dots(1.0 - gone);'}`);
+  };
+  m.customProgramCacheKey = () => `ghost ${key}`;
   return m;
 }
 

@@ -10,7 +10,10 @@ export interface Save {
   owned: string[];
   quality: Quality;
   vol: { master: number; sfx: number; music: number; voice: number };
-  shake: boolean;
+  /** Lets hits and the wind shake the camera. Off unless somebody asks for it: the view is the player's. */
+  rattle: boolean;
+  /** The outside camera goes round bends with the truck. Without that it keeps the direction it was left in. */
+  follow: boolean;
   /** Streak the road past at speed. */
   blur: boolean;
   steerByScreen: boolean;
@@ -28,7 +31,7 @@ export interface Save {
 const KEY = 'back-up-save';
 const fresh = (): Save => ({
   v: 1, cash: 0, best: {}, up: { gear: 0, engine: 0, tyres: 0, armor: 0, scream: 0 }, paint: 'gunmetal', owned: ['gunmetal'], quality: 'high',
-  vol: { master: 0.9, sfx: 0.85, music: 0.5, voice: 1 }, shake: true, blur: true, steerByScreen: true, mouse: true, help: 'full', seenHelp: false, runs: {}, place: '', form: '',
+  vol: { master: 0.9, sfx: 0.85, music: 0.5, voice: 1 }, rattle: false, follow: true, blur: true, steerByScreen: true, mouse: true, help: 'full', seenHelp: false, runs: {}, place: '', form: '',
 });
 const num = (v: unknown, a: number, b: number, d: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(b, Math.max(a, v)) : d);
 
@@ -46,7 +49,8 @@ export function load(): Save {
     if (Array.isArray(raw.owned)) s.owned = [...new Set(['gunmetal', ...raw.owned.filter((o) => typeof o === 'string')])];
     if (typeof raw.paint === 'string' && s.owned.includes(raw.paint)) s.paint = raw.paint;
     if (['low', 'medium', 'high', 'ultra'].includes(raw.quality as string)) s.quality = raw.quality as Quality;
-    s.shake = raw.shake !== false;
+    s.rattle = raw.rattle === true;
+    s.follow = raw.follow !== false;
     s.blur = raw.blur !== false;
     if (['full', 'some', 'off'].includes(raw.help as string)) s.help = raw.help as Help;
     s.steerByScreen = raw.steerByScreen !== false;

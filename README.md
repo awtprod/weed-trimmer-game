@@ -12,7 +12,7 @@ Eight places, from the Texas Caprock to the Iowa corn, and six kinds of supercel
 
 ![The eight places, each under a different kind of storm](docs/places.jpg)
 
-The weather changes through a run: rain, downpours, hail from peas to softballs, and now and then the sun. You can look around in all three cameras.
+The weather changes through a run: rain, downpours, hail from peas to softballs, and now and then the sun. You can look around in all three cameras, and nothing but you and the truck ever moves the view.
 
 ![Downpour, softball hail on the windshield, a rainbow, hail bouncing on the road, blowing rain, baseball hail](docs/weather.jpg)
 
@@ -46,7 +46,8 @@ Needs WebGL 2. If it runs slowly it lowers its own resolution; Settings has four
 | `src/world/places.ts` | The eight locations: ground, roads, crops, trees, colours, landmarks |
 | `src/storm/forms.ts` | The kinds of parent storm: plates, tower, clear slot, rain |
 | `src/storm/arcs.ts` | Power flashes: what sets them off, whose turn it is, and the light they throw on everything |
-| `src/vehicle/` | Truck physics and model, traffic, trailer |
+| `src/vehicle/` | Truck physics and model, traffic, trailer. `cab.ts` says where everything in the cab is |
+| `src/chars/` | The people, and how a hand finds and takes hold of a grab bar, a steering wheel or a laptop |
 | `src/audio/` | Engine and storm sound, music, voice director |
 | `tools/art/` | Scripts that build every file in `public/models/` and `public/tex/` |
 | `tools/shoot.sh`, `tools/round.sh` | Stills and gameplay frames, tiled into one sheet for judging the art |
@@ -73,6 +74,10 @@ These drive the real game in Chrome with a GPU. Start the dev server first.
     node tools/play.mjs backup                  # a scripted driver plays a mission; --bot sloppy steers like a keyboard
     node tools/ui.mjs d                         # walks every menu; SIZE=390x844 for a phone
     URL=http://… node tools/careless.mjs        # corrupt save, key mashing, resize, pause, fail, retry
+    node tools/hold.mjs                         # does anything but the player and the truck move the view? every camera, clumsy driving and a crash
+    node tools/look.mjs                         # looking around with the mouse, keys and a finger, and that it stays where it is left
+    node tools/arms.mjs                         # does any part of an arm or leg go through anything in the cab? every pose, and all round the wheel
+    node tools/cab.mjs                          # every pose from the driver's seat, on one sheet; faces.mjs for the live picture
     node tools/perf.mjs high,medium             # real-time frame rate
     node tools/settle.mjs                       # how a slow machine finds the picture size it can hold, and how many frames come late
     node tools/stalls.mjs                       # nothing may still be built once play has begun, or the picture stops for a moment

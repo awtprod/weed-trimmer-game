@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { clamp, damp, hypot, Rng, sat, smooth, spring } from '../core/math';
-import { followed, Gait, room } from '../render/fine';
+import { followed, Gait, ghostly, room } from '../render/fine';
+import { Ghost } from '../render/ghost';
 import { through } from '../render/steady';
 import { U, leanAt } from '../storm/shared';
 import { luck, stance } from '../storm/survey';
@@ -18,6 +19,7 @@ import type { Spot, World } from '../world/world';
 const _w = new THREE.Vector3();
 const _v = new THREE.Vector3();
 const _up = new THREE.Vector3(0, 1, 0);
+const _to = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 const _m = new THREE.Matrix4();
 /** Wind ten metres up for a given wind at a car's height: the surveys count speed the first way. */
@@ -61,6 +63,11 @@ export interface Car {
   wheels: THREE.Object3D[];
   casters: THREE.Mesh[];
   shadow: boolean;
+  /** What is bolted on. */
+  kit: THREE.Mesh | null;
+  /** How much of it is left out of the picture, 0 to 1, because it is between the camera and the truck, and for how many more seconds it is to stay so. */
+  gone: number;
+  clear: number;
   model: CarModel;
   kind: CarKind;
   on: boolean;
@@ -96,6 +103,12 @@ export interface Car {
 
 const PAINT = ['#7d8589', '#b3b6b2', '#5a1512', '#182c44', '#1d1f20', '#d2d0c6', '#6b5a3c', '#1f3b2e', '#8c3f16'];
 
+/** Spots on and round the truck the camera should be able to see: to the side, and up, metres. */
+const WATCH = [[0, 0.2], [-1, -0.2], [1, -0.2], [-0.7, 0.9], [0.7, 0.9], [0, -0.5]];
+/** What the shared parts of a vehicle are made of while it goes from the picture, and the glass one that comes in its place. */
+interface Veil { gear: THREE.Material; glass: THREE.Material; cracked: THREE.Material; ghost: Ghost | null; car: Car | null }
+const GLASS = new THREE.Color(0.02, 0.025, 0.03), HUB = new THREE.Vector3();
+
 /** Car windows that have broken and not fallen out. */
 function shatterproof(m: THREE.MeshStandardMaterial) {
   const c = m.clone();
@@ -107,7 +120,7 @@ function shatterproof(m: THREE.MeshStandardMaterial) {
   float h = gh(id + 7.0).x; diffuseColor = mix(diffuseColor, vec4(0.62, 0.68, 0.66, 0.85), smoothstep(0.08, 0.0, b - a) * step(gh(id + 3.0).y, 0.8)); diffuseColor.a = max(diffuseColor.a, 0.35 + 0.4 * h); }`);
   };
   c.customProgramCacheKey = () => 'broken-pane';
-  return c;
+  return ghostly(c);
 }
 
 export class Traffic {
@@ -117,8 +130,13 @@ export class Traffic {
   onNearMiss: (c: Car) => void = () => {};
   private gear = carMaterial(NIGHT);
   // One pass, not back then front: three.js works the shader out again for each of those, for every car, every frame.
-  private glass = through(new THREE.MeshStandardMaterial({ color: '#0b1012', opacity: 0.72, roughness: 0.04, metalness: 0.2, envMapIntensity: 2.2, side: THREE.DoubleSide, forceSinglePass: true }));
+  private pane = () => ghostly(through(new THREE.MeshStandardMaterial({ color: '#0b1012', opacity: 0.72, roughness: 0.04, metalness: 0.2, envMapIntensity: 2.2, side: THREE.DoubleSide, forceSinglePass: true })));
+  private glass = this.pane();
   private cracked = shatterproof(this.glass);
+  /** Paint is each vehicle's own. The rest they share, so one that is seen through borrows its own set for as long as that lasts. */
+  private veils: Veil[] = Array.from({ length: 5 }, () => { const glass = this.pane(); return { gear: carMaterial(NIGHT), glass, cracked: shatterproof(glass), ghost: null, car: null }; });
+  /** For the scene with the rain. */
+  readonly ghosts = new THREE.Group();
   private rng = new Rng(4);
 
   private ready = false;
@@ -137,6 +155,8 @@ export class Traffic {
     spare.visible = false;
     spare.receiveShadow = true;
     this.group.add(spare);
+    const most = 3 + this.cars.reduce((n, c) => Math.max(n, c.wheels.length), 0);
+    for (const v of this.veils) this.ghosts.add((v.ghost = new Ghost(most, this.cars[0].model.body)).group);
   }
 
   private make(kind: CarKind, paint: string, plain = false): Car {
@@ -155,7 +175,7 @@ export class Traffic {
       return q;
     };
     const shell = add(model.body, model.mat, true)!;
-    add(model.extra, this.gear, true);
+    const kit = add(model.extra, this.gear, true);
     const panes = add(model.glass, this.glass, false);
     const wheels = model.wheels.map(([x, y, z]) => {
       // The wheel is modelled for the left side, so the right side faces the other way.
@@ -177,7 +197,7 @@ export class Traffic {
     // Nearly down to the bottom of the tyres, but clear of the road, or its markings would be carried along by the car.
     box.min.y = 0.07;
     return {
-      mid: box.getCenter(new THREE.Vector3()), half: box.getSize(new THREE.Vector3()).multiplyScalar(0.5).addScalar(0.02), group, sprung, rock: { side: { x: 0, v: 0 }, end: { x: 0, v: 0 } }, shell, panes, paint, wheels, casters, shadow: true, model, kind, on: false, state: 'drive', odds: luck(1500), skid: false, road: null, s: 0, lane: 1, dir: 1, speed: 0, cruise: 20, heading: 0,
+      mid: box.getCenter(new THREE.Vector3()), half: box.getSize(new THREE.Vector3()).multiplyScalar(0.5).addScalar(0.02), group, sprung, rock: { side: { x: 0, v: 0 }, end: { x: 0, v: 0 } }, shell, panes, kit, gone: 0, clear: 0, paint, wheels, casters, shadow: true, model, kind, on: false, state: 'drive', odds: luck(1500), skid: false, road: null, s: 0, lane: 1, dir: 1, speed: 0, cruise: 20, heading: 0,
       p: new THREE.Vector3(), v: new THREE.Vector3(), q: new THREE.Quaternion(), w: new THREE.Vector3(), spin: 0, passed: false, hitT: 0, yaw: 0, fly: null, ride: null, spot: null, men: -1, off: false,
     };
   }
@@ -185,6 +205,7 @@ export class Traffic {
   onCrash: (c: Car) => void = () => {};
   clear() {
     this.gone.clear();
+    this.solid();
     for (const c of this.cars) {
       c.on = false;
       c.fly = c.ride = null;
@@ -196,6 +217,7 @@ export class Traffic {
   }
 
   drop(c: Car) {
+    this.veil(c, (c.clear = 0));
     c.on = false;
     c.fly = c.ride = null;
     c.group.visible = false;
@@ -384,9 +406,50 @@ export class Traffic {
     }
     return t0 <= t1 ? t0 : 2;
   }
-  /** Nothing is ever seen from the inside: whatever still ends up round the camera is not drawn. */
-  clearLens(at: THREE.Vector3) {
-    for (const c of this.cars) if (c.on) c.group.visible = this.through(c, at, at, 0.32) === 2;
+  /**
+   * The camera stays where the player has put it, so a vehicle that gets between it and the truck, whose middle is at `to`, turns to glass. Of one that comes right up to
+   * the lens nothing is drawn at all: nobody is ever to see one from the inside. From the driver's seat there is no `to`, and only that counts.
+   */
+  clearLens(dt: number, at: THREE.Vector3, to: THREE.Vector3 | null) {
+    const far = to ? at.distanceTo(to) : 0, x = to ? (to.z - at.z) / Math.max(far, 1) : 0, z = to ? (at.x - to.x) / Math.max(far, 1) : 0;
+    for (const c of this.cars) {
+      if (!c.on) continue;
+      // Once it is glass it takes a little more for it to turn back, or it would waver.
+      const was = c.clear > 0;
+      let off = 9;
+      c.clear -= dt;
+      if (hypot(c.p.x - at.x, c.p.z - at.z) < far + c.model.len) {
+        const m = c.model, q = _v.copy(at).sub(c.p).applyQuaternion(_q.copy(c.q).invert());
+        off = hypot(Math.max(0, Math.abs(q.x) - m.wid), Math.max(0, q.y - m.hgt, -0.2 - q.y), Math.max(0, Math.abs(q.z) - m.len / 2));
+        if (to ? off < (was ? 1.5 : 1) || WATCH.some(([side, up]) => this.through(c, at, _to.set(to.x + x * side, to.y + up, to.z + z * side), was ? 0.3 : 0.05) < 1) : off < 0.25) c.clear = 0.3;
+      }
+      const k = clamp(c.gone + (c.clear > 0 ? dt : -dt) * 5, 0, 1);
+      if (k || c.gone) this.veil(c, k, smooth(0.2, 1.4, off));
+    }
+  }
+  /** Everything whole again. */
+  solid() {
+    for (const c of this.cars) if (c.gone) this.veil(c, (c.clear = 0));
+  }
+  private veil(c: Car, k: number, plain = 0) {
+    c.gone = k;
+    c.model.mat.userData.gone.value = k;
+    let v = this.veils.find((q) => q.car === c);
+    if (!v && k && (v = this.veils.find((q) => !q.car))) {
+      v.car = c;
+      if (c.kit) c.kit.material = v.gear;
+      const paint = c.model.mat.userData.u.uPaint.value as THREE.Color;
+      v.ghost?.take([{ mesh: c.shell, mid: c.mid, paint }, ...c.wheels.map((m) => ({ mesh: m as THREE.Mesh, mid: HUB, paint: GLASS })), ...(c.kit ? [{ mesh: c.kit, mid: c.mid, paint: null }] : []), ...(c.panes?.visible ? [{ mesh: c.panes, mid: c.mid, paint: GLASS }] : [])]);
+    }
+    // With so many in the way that there is no glass left, one goes altogether.
+    c.group.visible = c.on && (!!v || k < 0.99);
+    if (!v) return;
+    v.ghost?.show(k * plain);
+    for (const m of [v.gear, v.glass, v.cracked]) m.userData.gone.value = k;
+    if (c.panes) { const broken = c.panes.material === this.cracked || c.panes.material === v.cracked; c.panes.material = k ? (broken ? v.cracked : v.glass) : broken ? this.cracked : this.glass; }
+    if (k) return;
+    if (c.kit) c.kit.material = this.gear;
+    v.car = null;
   }
 
   private curbT = 0;

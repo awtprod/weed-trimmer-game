@@ -12,6 +12,7 @@ Work folder (not in git): `$WORK/game-art`, where `WORK` comes from `tools/local
     venv/bin/python $A/people.py dl/rocketbox/get glb [name…]        # Weed, the driver and 16 bystanders
     venv/bin/python $A/clips.py dl/rocketbox/get public/models/clips.bin   # motion capture for all of them
     $A/pack.sh glb gt/node_modules/.bin/gltf-transform  # compress into public/models
+    node $A/mend.mjs gt/node_modules --write $A/../../public/models/{hero,sedan,sedan2,wagon,pickup,pickup2,suv,van,police,tractor,semi}.glb   # paint for slivers the bake left black; without --write it only counts them
 
 Vertex colour is data, not colour. Traffic: red = paint, green = head lamp, blue = tail lamp. Truck armour: red = paint, green = trim, alpha = baked shade. Weed and the driver: baked shade. Their normal maps, and the bystanders', keep shine in the blue channel; the shader works out the third axis.
 

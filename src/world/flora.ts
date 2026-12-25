@@ -5,7 +5,7 @@ import { windAt } from './debris';
 import { Land } from './land';
 import { GLSL_LAND } from './terrain';
 import { shadeByCorner, SUN_R, THIN_SHADOW } from './textures';
-import { TELL_DOTS, TELL_FRAGMENT, TELL_PIECE, TELL_VERTEX } from '../render/steady';
+import { DITHER, TELL_DOTS, TELL_FRAGMENT, TELL_PIECE, TELL_VERTEX } from '../render/steady';
 import { GLSL_BREAK } from './fracture';
 import { forSun, inSun, share, type Lit } from './flock';
 
@@ -239,8 +239,6 @@ const BARK = (leaf: number): [number, number, number] =>
   leaf < 0 ? [0.25, 0.225, 0.195] : leaf === 5 ? [0.21, 0.135, 0.095] : [0.15, 0.128, 0.105];
 const VIEWS = 8;
 const CELL = 256;
-/** Speckled hand-over between the thin mesh and the picture, so trees do not pop as the truck passes. */
-const DITHER = 'uniform float uTick; float spk(){ return fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * uTick, vec2(0.06711056, 0.00583715)))); }';
 /** Leaves of a fallen tree that would be under the road or the field are pressed flat on top of it, a hand's breadth deep. */
 const PRESSED = `
 #ifdef USE_INSTANCING

@@ -25,6 +25,8 @@ float told(){ if (uStep.x <= 0.0) return 1.0; vec2 g = abs(vGo); if (max(g.x, g.
  */
 export const TELL_DOTS = /* glsl */ `
 float dots(float f){ return uStep.x <= 0.0 ? 1.0 : unpackHalf2x16(uint(0x7b70 + int(min(1.0, 5.0 * f * (1.0 - f)) * 31.0 + 0.5))).x; }`;
+/** An even spread of speckles that changes with every picture: whatever is left out by them is seen through. */
+export const DITHER = 'uniform float uTick; float spk(){ return fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * uTick, vec2(0.06711056, 0.00583715)))); }';
 /** How bright a wire is. */
 export const WIRE = 0.008;
 export const GLSL_HEAR = /* glsl */ `

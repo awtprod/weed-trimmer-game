@@ -3,6 +3,7 @@ import { Person } from '../chars/person';
 import { part } from '../core/assets';
 import type { View } from '../render/pipeline';
 import { U } from '../storm/shared';
+import { CAB } from '../vehicle/cab';
 
 const LED = ['#59ff7a', '#ffb23c', '#59ff7a', '#5cc8ff', '#ff4b3a', '#59ff7a'].map((c) => new THREE.Color(c));
 /** The stream's face camera: Weed in the passenger seat, lit by the sky and the dash. */
@@ -18,7 +19,6 @@ export class FaceCam {
   private radar!: THREE.CanvasTexture;
   private tree = new THREE.Group();
   private rim = new THREE.DirectionalLight('#fff', 1);
-  private kick = 0;
   private aim = new THREE.Vector3();
 
   constructor() {
@@ -40,9 +40,8 @@ void main(){
     });
     o.add(new THREE.Mesh(new THREE.SphereGeometry(40, 20, 12), this.sky));
     // The same cabin the truck has, so the seats, pillars and windows behind him are the real ones.
-    const seat = new THREE.Vector3(-0.46, 0.29, 0.2);
     this.weed.setDetail('face');
-    this.weed.root.position.copy(seat);
+    this.weed.root.position.set(-CAB.seat.x, CAB.seat.y, CAB.seat.z);
     this.weed.root.scale.setScalar(0.9);
     o.add(this.weed.root);
     const trimBehind = (geo: THREE.BufferGeometry, maxZ = 1.05) => {
@@ -68,7 +67,7 @@ void main(){
     this.rim.position.set(-4, 1.4, 0.4);
     this.rim.target.position.set(-0.4, 0.8, 0);
     o.add(this.rim, this.rim.target);
-    this.aim.set(-0.43, 5000.955, 0.2);
+    this.aim.set(-0.507, 5000.955, 0.165);
     // Enough of a shadow that the cap shades his eyes and his chin shades his neck.
     this.key.target.position.copy(this.aim).setY(this.aim.y - 5000);
     this.key.position.set(0.55, 2.55, 2.1).add(this.key.target.position);
@@ -147,9 +146,9 @@ void main(){
     w.open = level;
     w.panic = panic;
     w.update(dt, time);
-    this.kick += (level * 0.05 - this.kick) * Math.min(1, dt * 12);
-    const j = (0.004 + shake * 0.02 + panic * 0.006) * 1;
-    this.cam.position.set(-0.27 + Math.sin(time * 23) * j, 5000.95 + Math.sin(time * 29 + 1) * j, 0.93 - this.kick * 1.4);
+    // Bolted to the dash. It only shakes along when the main picture does.
+    const j = shake * 0.02;
+    this.cam.position.set(-0.347 + Math.sin(time * 23) * j, 5000.95 + Math.sin(time * 29 + 1) * j, 0.895);
     this.cam.lookAt(this.aim);
     this.cam.rotateZ(Math.sin(time * 9) * j * 1.4);
     this.key.color.copy(U.uSunCol.value);

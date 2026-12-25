@@ -29,6 +29,10 @@ if want store; then
   (SIZE=1600x900 $G tools/weather.mjs ps1 'drops@classic@night@panhandle:chase:170:7' --hud --flash=slap,120 | grep -i error; jpg ps1-0 night) &
   (SIZE=1600x900 $G tools/weather.mjs ps2 '-@lp@golden@caprock:chase:150:7' --hud --js="bu.game.tornado.morph('trunk');for(const k of Object.keys(bu.game.tornado.shape))if(typeof bu.game.tornado.shape[k]==='number')bu.game.tornado.shape[k]=bu.game.tornado.target[k]" | grep -i error; jpg ps2-0 trunk) &
   ($G tools/cover.mjs classic@supercell@mulch 170 --pick=${COVER:-b} | grep -i error) &
-  wait; mkdir -p release/itch; cp docs/{backup,trunk,bigcone,night}.jpg release/itch/
+  wait
+  (SIZE=1600x900 $G tools/weather.mjs ps3 '-@classic@supercell@flint:chase:170:8' --eye=-4.4,0.7,-8.6,2,4.6,6,56 | grep -i error; jpg ps3-0 truck) &
+  (SIZE=1600x900 $G tools/weather.mjs ps4 '-@classic@supercell@sandhills:chase:210:8' --mission=cows --eye=-4.6,3.9,-7.6,1.1,3.5,3,54 --js="const g=bu.game;g.dropT=1e9;g.win=()=>{};for(let n=0;n<5;n++){const c=g.cattle.spawn(g.truck.p.x,g.truck.p.z);c.state='roof';c.landed=0;c.from.set(0.6,2.3,-1);g.roof.push(c)}for(let k=0;k<360;k++)step()" | grep -i error; jpg ps4-0 cows) &
+  (SIZE=1600x900 $G tools/weather.mjs ps5 '-@classic@supercell@mulch:cab:70:8' --js="bu.input.look.x=0.98;bu.input.look.y=-0.12;Object.defineProperty(bu.voice,'level',{get:()=>0.9,set(){},configurable:true});for(let k=0;k<200;k++)step()" | grep -i error; jpg ps5-0 weed) &
+  wait; mkdir -p release/itch; cp docs/{backup,trunk,bigcone,night,truck,cows,weed}.jpg release/itch/
 fi
 ls -la docs/*.jpg | awk '{print $5, $6, $7, $8, $9}'
