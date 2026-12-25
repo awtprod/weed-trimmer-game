@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { clamp, hypot, Rng } from '../core/math';
+import { clamp, damp, hypot, Rng } from '../core/math';
 import { FX } from '../render/pipeline';
 import { windAt } from '../world/debris';
 import type { World } from '../world/world';
@@ -32,6 +32,8 @@ function quads(n: number, seed: number, sorted = false) {
 
 export type Puff = 'smoke' | 'soot' | 'dust' | 'mud' | 'spark' | 'splash' | 'chip' | 'blue' | 'spray' | 'drops' | 'ice' | 'leaf' | 'drip';
 const MAXP = 700;
+/** Pieces one strike of lightning may be made of. */
+const BOLT = 5000;
 const _air = new THREE.Vector3();
 
 /** Rain, hail, what the wind blows along (blown.ts), orbiting debris, soft particles and lightning. Drawn after the volumetrics. */
@@ -66,6 +68,9 @@ export class Weather {
   private pi = 0;
   private readonly pf = new THREE.Vector3(0, 0, 1);
   private bolt: THREE.Mesh;
+  /** The pieces of the last strike: from where, how thick; to where, how bright. */
+  private boltA = new THREE.InstancedBufferAttribute(new Float32Array(BOLT * 4), 4);
+  private boltB = new THREE.InstancedBufferAttribute(new Float32Array(BOLT * 4), 4);
   private boltT = 0;
   private boltSeq = 0;
   private strokes = [0];
@@ -318,19 +323,30 @@ void main(){
     this.pm.renderOrder = 2;
     this.pm.visible = false;
 
-    this.bolt = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.ShaderMaterial({
+    const bg = new THREE.InstancedBufferGeometry();
+    bg.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, 0, 0, 1, 0, 0, -1, 1, 0, 1, 1, 0]), 3));
+    bg.setIndex([0, 1, 2, 1, 3, 2]);
+    bg.setAttribute('aFrom', this.boltA);
+    bg.setAttribute('aTo', this.boltB);
+    bg.instanceCount = 0;
+    this.bolt = new THREE.Mesh(bg, new THREE.ShaderMaterial({
       uniforms: { ...FX, uK: { value: 0 } }, transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
       // Brightest wins, so overlapping pieces of the channel do not add up into beads.
       blending: THREE.CustomBlending, blendEquation: THREE.MaxEquation, blendEquationAlpha: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
-      vertexShader: `attribute vec3 aTo; attribute vec4 aB; uniform vec2 uRes; varying float vB; varying float vZ; varying vec3 vC; varying vec2 vP; varying float vL;
-void main(){ vec4 a = viewMatrix * vec4(position, 1.0), b = viewMatrix * vec4(aTo, 1.0); vec2 d = b.xy - a.xy; float l = length(d); d /= max(l, 1e-4);
- // The core never gets thinner than a pixel or so, however far off it is.
- float w = max(aB.z, -a.z / projectionMatrix[1][1] * 2.4 / uRes.y), h = w * 7.0; vec2 n = vec2(-d.y, d.x);
- vec4 p = mix(a, b, aB.y); p.xy += n * aB.x * h + d * (aB.y * 2.0 - 1.0) * h; vP = vec2(aB.x * h, mix(-h, l + h, aB.y)); vL = l; vC.x = w;
- vZ = p.z; vB = aB.w; gl_Position = projectionMatrix * p; }`,
-      fragmentShader: `precision highp float; ${PROJ} ${DEPTH} uniform float uK; varying float vB; varying float vZ; varying vec3 vC; varying vec2 vP; varying float vL;
-void main(){ if (vZ < sceneZ()) discard; float d = length(vec2(vP.x, vP.y - clamp(vP.y, 0.0, vL))) / vC.x;
- float core = smoothstep(1.3, 0.5, d), halo = pow(max(0.0, 1.0 - d / 7.0), 2.5) * 0.09; gl_FragColor = vec4((vec3(0.80, 0.86, 1.0) * core * 11.0 + vec3(0.5, 0.58, 1.0) * halo * 8.0) * vB * uK, 0.0); }`,
+      vertexShader: `attribute vec4 aFrom; attribute vec4 aTo; uniform vec2 uRes; varying float vB; varying float vZ; varying float vW; varying vec2 vP; varying float vL;
+void main(){ vec3 a = (viewMatrix * vec4(aFrom.xyz, 1.0)).xyz, b = (viewMatrix * vec4(aTo.xyz, 1.0)).xyz; gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+ // What reaches behind the camera is cut off just in front of it.
+ if (a.z > -1.0 && b.z > -1.0) return;
+ if (a.z > -1.0) a = mix(b, a, (b.z + 1.0) / (b.z - a.z)); else if (b.z > -1.0) b = mix(a, b, (a.z + 1.0) / (a.z - b.z));
+ // Laid out on the screen, in pixels, so that the pieces meet whichever way they run.
+ vec2 px = uRes * 0.5; vec4 ca = projectionMatrix * vec4(a, 1.0), cb = projectionMatrix * vec4(b, 1.0); vec2 A = ca.xy / ca.w * px, B = cb.xy / cb.w * px, d = B - A; float l = length(d); d = l > 0.001 ? d / l : vec2(0.0, 1.0);
+ // Never thinner than about a pixel, however far off; what would be thinner is dimmer instead, though not by as much, for it is far brighter than anything else in sight.
+ float least = uRes.y / 720.0 * mix(0.75, 1.2, smoothstep(0.3, 0.9, aTo.w)); vec2 w = aFrom.w * projectionMatrix[1][1] * px.y / -vec2(a.z, b.z), W = max(w, vec2(least)); float h = max(W.x, W.y) * 7.0; vec2 n = vec2(-d.y, d.x);
+ vec2 p = mix(A, B, position.y) + n * position.x * h + d * (position.y * 2.0 - 1.0) * h; vP = vec2(position.x * h, mix(-h, l + h, position.y)); vL = l; vW = mix(W.x, W.y, position.y);
+ vZ = mix(a.z, b.z, position.y); vB = aTo.w * sqrt(mix(w.x / W.x, w.y / W.y, position.y)); gl_Position = vec4(p / px, 0.0, 1.0); }`,
+      fragmentShader: `precision highp float; ${PROJ} ${DEPTH} uniform float uK; varying float vB; varying float vZ; varying float vW; varying vec2 vP; varying float vL;
+void main(){ if (vZ < sceneZ()) discard; float d = length(vec2(vP.x, vP.y - clamp(vP.y, 0.0, vL))) / vW, e = max(0.0, 1.0 - d / 7.0);
+ float core = smoothstep(1.3, 0.5, d), halo = e * e / (1.0 + d * d) * 0.4; gl_FragColor = vec4((vec3(0.80, 0.86, 1.0) * core * 11.0 + vec3(0.5, 0.58, 1.0) * halo) * vB * uK, 0.0); }`,
     }));
     this.bolt.frustumCulled = false;
     this.bolt.visible = false;
@@ -400,45 +416,35 @@ void main(){ if (vZ < sceneZ()) discard; float d = length(vec2(vP.x, vP.y - clam
     const x0 = cam.x + Math.sin(bearing) * dist;
     const z0 = cam.z + Math.cos(bearing) * dist;
     const g = this.world.land.terrain(clamp(x0, -3000, 3000), clamp(z0, -3000, 3000));
-    const pos: number[] = [], to: number[] = [], b: number[] = [], idx: number[] = [];
-    const R = Math.random;
-    const seg = (p: number[], q: number[], w: number, br: number) => {
-      const n = pos.length / 3;
-      for (const [s, e] of [[-1, 0], [1, 0], [-1, 1], [1, 1]]) {
-        pos.push(...p);
-        to.push(...q);
-        b.push(s, e, w, br);
+    const A = this.boltA.array, B = this.boltB.array, R = Math.random;
+    let n = 0;
+    // Every leg is split and split again, each time kinked by a share of its length, down to what can be told apart from here.
+    const jag = (ax: number, ay: number, az: number, bx: number, by: number, bz: number, w: number, br: number, fine: number) => {
+      const l = hypot(bx - ax, by - ay, bz - az), x = (ax + bx) / 2, y = (ay + by) / 2, z = (az + bz) / 2;
+      if (l > Math.max(0.7, hypot(x - cam.x, y - cam.y, z - cam.z) * 0.012) * fine) {
+        const k = l * 0.21, mx = x + (R() - 0.5) * k, my = y + (R() - 0.5) * k * 0.5, mz = z + (R() - 0.5) * k;
+        jag(ax, ay, az, mx, my, mz, w, br, fine);
+        jag(mx, my, mz, bx, by, bz, w, br, fine);
+      } else if (n < BOLT) {
+        const i = n++ * 4;
+        A[i] = ax; A[i + 1] = ay; A[i + 2] = az; A[i + 3] = w;
+        B[i] = bx; B[i + 1] = by; B[i + 2] = bz; B[i + 3] = br;
       }
-      idx.push(n, n + 1, n + 2, n + 1, n + 3, n + 2);
     };
-    // Every leg is split and split again, each time kinked by a share of its length.
-    const jag = (p: number[], q: number[], w: number, br: number, d: number) => {
-      const l = hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]);
-      if (d === 0 || l < 5) return seg(p, q, w, br);
-      const k = l * 0.21, m = [0, 1, 2].map((i) => (p[i] + q[i]) / 2 + (R() - 0.5) * k * (i === 1 ? 0.5 : 1));
-      jag(p, m, w, br, d - 1);
-      jag(m, q, w, br, d - 1);
-    };
-    // It comes out of the cloud, so the top of the channel fades in.
-    const top = g + 760 + Math.max(0, dist - 700) * 0.35;
-    const walk = (p: number[], dx: number, w: number, br: number, depth: number, left: number) => {
-      while (p[1] > g && left-- > 0 && pos.length < 24000) {
-        const q = [p[0] + (R() - 0.5) * 60 + sx * dx * 44, p[1] - (depth ? 16 + R() * 46 : 34 + R() * 46), p[2] + (R() - 0.5) * 60 + sz * dx * 44];
-        jag(p, q, w, br * Math.min(1, 0.02 + ((top - p[1]) / 330) ** 2), 3);
-        if (depth < 3 && R() < (depth ? 0.24 : 0.42)) walk(q, (R() < 0.5 ? -1 : 1) * (0.6 + R()), w * 0.55, br * (depth ? 0.55 : 0.34), depth + 1, 2 + Math.floor(R() * (depth ? 4 : 8)));
-        p = q;
+    // It comes out of the cloud, so the top of the channel fades in. The branches leave enough pieces for the channel itself to get to the ground.
+    const top = g + 760 + Math.max(0, dist - 700) * 0.35, sx = Math.cos(bearing), sz = -Math.sin(bearing);
+    const walk = (x: number, y: number, z: number, dx: number, w: number, br: number, depth: number, left: number) => {
+      while (y > g && left-- > 0 && n < (depth ? BOLT - 1200 : BOLT)) {
+        const x1 = x + (R() - 0.5) * 60 + sx * dx * 44, y1 = y - (depth ? 16 + R() * 46 : 34 + R() * 46), z1 = z + (R() - 0.5) * 60 + sz * dx * 44;
+        jag(x, y, z, x1, y1, z1, w, br * Math.min(1, 0.02 + ((top - y) / 330) ** 2), depth ? 1.5 : 1);
+        if (depth < 3 && R() < (depth ? 0.24 : 0.42)) walk(x1, y1, z1, (R() < 0.5 ? -1 : 1) * (0.6 + R()), w * 0.55, br * (depth ? 0.55 : 0.34), depth + 1, 2 + Math.floor(R() * (depth ? 4 : 8)));
+        x = x1; y = y1; z = z1;
         if (depth) br *= 0.86;
       }
     };
-    const sx = Math.cos(bearing), sz = -Math.sin(bearing);
-    walk([x0 + (R() - 0.5) * 200, top, z0], 0, Math.max(0.5, dist * 0.0007), 1, 0, 40);
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    geo.setAttribute('aTo', new THREE.Float32BufferAttribute(to, 3));
-    geo.setAttribute('aB', new THREE.Float32BufferAttribute(b, 4));
-    geo.setIndex(idx);
-    this.bolt.geometry.dispose();
-    this.bolt.geometry = geo;
+    walk(x0 + (R() - 0.5) * 200, top, z0, 0, 0.11 + dist * 0.0005, 1, 0, 40);
+    for (const a of [this.boltA, this.boltB]) { a.clearUpdateRanges(); a.addUpdateRange(0, n * 4); a.needsUpdate = true; }
+    (this.bolt.geometry as THREE.InstancedBufferGeometry).instanceCount = n;
     this.boltT = 0.001;
     this.boltSeq = Math.random();
     // Three to five strokes, about 60 ms apart.
@@ -484,9 +490,11 @@ void main(){ if (vZ < sceneZ()) discard; float d = length(vec2(vP.x, vP.y - clam
       // Return strokes down the same channel, the last one often glowing on.
       let f = 0;
       this.strokes.forEach((at, i) => { if (t >= at) f = Math.max(f, Math.exp(-(t - at) * (i === this.strokes.length - 1 && this.boltSeq > 0.7 ? 7 : 20)) * (i ? 0.75 : 1)); });
-      U.uFlash.value = f;
+      // The light of it comes up over two or three pictures. All at once it is a slap in the face, at night most of all.
+      U.uFlash.value = damp(U.uFlash.value, f, 38, dt);
       this.bolt.visible = f > 0.12;
-      (this.bolt.material as THREE.ShaderMaterial).uniforms.uK.value = f;
+      // At night everything is exposed for the dark, and at full strength the channel would drown in its own glow.
+      (this.bolt.material as THREE.ShaderMaterial).uniforms.uK.value = f * clamp(0.3 + (U.uLit.value - 0.04) * 4.5, 0.3, 1);
       if (t > 1.2) {
         this.boltT = 0;
         U.uFlash.value = 0;

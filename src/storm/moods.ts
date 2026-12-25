@@ -144,8 +144,8 @@ export class Lighting {
     U.uStormR.value = this.mood.stormR * f0.anvil;
     U.uRain.value = rain + (1 - rain) * this.veil;
     const f = U.uFlash.value;
-    this.bolt.intensity = f * 1.5;
-    this.hemi.intensity = this.base + f * 0.55;
+    this.bolt.intensity = f * 2.1;
+    this.hemi.intensity = this.base + f * 0.77;
     U.uLit.value = (lum(this.hemi.color) * this.base * 0.8 + lum(this.sun.color) * this.sun.intensity * 0.6) / Math.PI;
   }
 }

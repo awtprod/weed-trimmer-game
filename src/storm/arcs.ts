@@ -119,7 +119,7 @@ void main(){
         at.w = 0;
         return;
       }
-      const beat = (t: number, l: number) => (t < 0 ? 0 : Math.min(1, t / 0.02) * (t < l ? 1 : Math.exp(-(t - l) / 0.055))), n = (f: number) => Math.sin(a.t * f + a.seed) * Math.sin(a.t * f * 0.37 + a.seed * 3), t = a.t;
+      const beat = (t: number, l: number) => (t < 0 ? 0 : Math.min(1, t / 0.05) * (t < l ? 1 : Math.exp(-(t - l) / 0.055))), n = (f: number) => Math.sin(a.t * f + a.seed) * Math.sin(a.t * f * 0.37 + a.seed * 3), t = a.t;
       let l: number;
       if (a.kind === 'can') l = beat(t, 0.12) + 0.75 * Math.min(1, Math.max(0, t - 0.08) / 0.12) * Math.exp(-Math.max(0, t - 0.2) / 0.38);
       else if (a.kind === 'earth') l = beat(t, a.end - 0.1) * (0.72 + 0.28 * n(13));

@@ -1403,7 +1403,7 @@ export class Game {
       if (gap > 300 && this.t > 20 && m.kind !== 'finale') this.voice.say('safe', 1, 22);
       // He never really stops talking. Anything more urgent cuts him off.
       if (gap > 85 && this.t > 16) this.voice.call(34);
-      if (m.mood === 'night') this.voice.say(U.uFlash.value > 0.5 || U.uGlow.value.w > 0.6 ? 'lit' : 'dark', 1, 17);
+      if (m.mood === 'night') this.voice.say(U.uFlash.value > 0.3 || U.uGlow.value.w > 0.36 ? 'lit' : 'dark', 1, 17);
       if (m.kind === 'trailer') {
         // Only true when the truck is not doing it for you.
         if (this.save.help === 'off') this.voice.say('towoff', 1, 90);

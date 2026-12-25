@@ -62,7 +62,7 @@ const SPOTS = 16;
 const RESOLVE = /* glsl */ `
 precision highp float; in vec2 vUv; layout(location = 0) out vec4 outColor; layout(location = 1) out vec4 outZ;
 uniform sampler2D uTex; uniform sampler2D uDepth; uniform sampler2D uOld; uniform sampler2D uOldZ;
-uniform vec2 uIn; uniform vec2 uOut; uniform vec2 uJ; uniform mat4 uInvJ; uniform mat4 uPrev; uniform float uNear; uniform float uFar; uniform float uKeep;
+uniform vec2 uIn; uniform vec2 uOut; uniform vec2 uJ; uniform mat4 uInvJ; uniform mat4 uPrev; uniform float uNear; uniform float uFar; uniform float uKeep; uniform float uCalm;
 uniform int uMoveN; uniform mat4 uMoveBox[${MOST}]; uniform mat4 uMovePrev[${MOST}];
 ${GLSL_SANE}
 ${GLSL_HEAR}
@@ -92,7 +92,7 @@ void main(){
     vec2 e = q / uIn; vec4 w = uInvJ * vec4(e * 2.0 - 1.0, 1.0, 1.0), p = uPrev * (w / w.w); vec2 u = p.xy / p.w * 0.5 + 0.5; bool ok = uKeep > 0.5 && p.w > 0.0 && all(lessThan(abs(u - 0.5), vec2(0.5)));
     // Unless there was a leaf here a moment ago and there still are some close by: then this is only a gap between them.
     if (ok && texture(uOldZ, u).r > 2.0 / uFar){ ok = false; for (int i = 0; i < 12; i++){ ivec2 o = c + RING[i]; float s = texelFetch(uDepth, clamp(o, ivec2(0), hi), 0).r; if (s < z){ z = s; at = o; } } }
-    if (z >= 1.0){ vec3 c1 = texture(uTex, e).rgb; outColor = vec4(sane(ok ? mix(c1, texture(uOld, u).rgb, 0.6) : c1, 32.0), shine(c1)); outZ = vec4(1.0 / uFar, ok ? 3.0 : 1.0, 0.0, 1.0); return; }
+    if (z >= 1.0){ vec3 c1 = texture(uTex, e).rgb; outColor = vec4(sane(ok ? mix(c1, texture(uOld, u).rgb, 0.6 * uCalm) : c1, 32.0), shine(c1)); outZ = vec4(1.0 / uFar, ok ? 3.0 : 1.0, 0.0, 1.0); return; }
   }
   // A wire in front of leaves takes along only what it covers, and leaves no mark on what it has passed. Otherwise there would be a strip of smeared leaves all along it.
   float by = texelFetch(uTex, clamp(at, ivec2(0), hi), 0).a; if (thin(by) || (swings(by) && z0 < 1.0)){ at = c; z = z0; by = texelFetch(uTex, clamp(c, ivec2(0), hi), 0).a; } if (swings(by)) by = -by;
@@ -143,7 +143,7 @@ export class Steady {
     const m = () => Array.from({ length: MOST }, () => new THREE.Matrix4());
     this.pass = new Pass(RESOLVE, {
       uTex: { value: null }, uDepth: { value: null }, uOld: { value: null }, uOldZ: { value: null }, uIn: { value: new THREE.Vector2() }, uOut: { value: new THREE.Vector2() }, uJ: { value: this.spot },
-      uInvJ: { value: null }, uPrev: { value: null }, uNear: { value: 1 }, uFar: { value: 1 }, uKeep: { value: 0 }, uMoveN: { value: 0 }, uMoveBox: { value: m() }, uMovePrev: { value: m() },
+      uInvJ: { value: null }, uPrev: { value: null }, uNear: { value: 1 }, uFar: { value: 1 }, uKeep: { value: 0 }, uCalm: { value: 1 }, uMoveN: { value: 0 }, uMoveBox: { value: m() }, uMovePrev: { value: m() },
     });
   }
   /** The picture, and in its last channel how much of the light there glows. */
@@ -189,6 +189,11 @@ export class Steady {
     k.at = this.at;
     this.moving.push(k);
   }
+  /**
+   * From 1, for light that holds still, to 0 when it has just jumped, as it does under lightning. Then open sky forgets the last picture. All that stands before it takes to the new light at once,
+   * and with the sky behind still on its way there would be a pale line round every tree.
+   */
+  calm = 1;
   /** The view has jumped, so the last picture is of no use. */
   cut() { this.past = false; }
 
@@ -212,6 +217,7 @@ export class Steady {
     u.uNear.value = near;
     u.uFar.value = far;
     u.uKeep.value = this.past ? 1 : 0;
+    u.uCalm.value = this.calm;
     const n = Math.min(MOST, this.moving.length);
     u.uMoveN.value = n;
     for (let i = 0; i < n; i++) {

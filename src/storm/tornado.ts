@@ -363,6 +363,7 @@ export class Tornado {
       f.t = f.n > 0 ? 0.05 + Math.random() * 0.16 : this.flicker * (0.4 + Math.random() * 1.3);
     }
     f.k *= Math.exp(-9 * dt);
-    U.uGlow.value.w = f.k < 0.01 ? 0 : f.k;
+    const w = damp(U.uGlow.value.w, f.k * 1.25, 40, dt);
+    U.uGlow.value.w = w < 0.01 && f.k < 0.01 ? 0 : w;
   }
 }

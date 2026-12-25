@@ -83,6 +83,7 @@ How far things go over (the top of a tree by up to a third of its height, a powe
 | How far you can see | 1.4, 0.9, 0.6 and 0.46 km in 25, 50, 100 and 150 mm/h of rain, so a tornado 170 m off keeps a third to a quarter of its contrast in the last two | In a downpour the veil of rain leaves it half, and the streaks in front take a part of that. It comes and goes behind sheets of rain | worked out from the usual (Marshall-Palmer) drop counts, not from a measurement |
 | Hail | 8.39 D^0.67 m/s with D in cm: 17.5 at 3 cm, 31 at 7 cm | Same formula, 3 to 7 cm stones | [14] formula second-hand |
 | Lightning | Three to five strokes a flash, about 60 ms apart | Same | [15] abstract for the gap, count second-hand |
+| Kinks in the channel | It turns by about 17° from one stretch to the next [30], and looks as jagged close up as from afar | 14 to 17° as seen from the side, in pieces from under a metre close by to some 25 m on the horizon | Hill (1968) as quoted in [30] |
 | Thunder | Sound travels 343 m/s | Arrives after distance / 343 seconds | textbook |
 
 ## Power lines
@@ -146,3 +147,4 @@ The twelve shapes follow footage of real ones, mainly "Every Type of Tornado Exp
 27. NOAA National Severe Storms Laboratory, "Severe Weather 101: Tornadoes". https://www.nssl.noaa.gov/education/svrwx101/tornadoes/
 28. Wikipedia, "Rear flank downdraft". https://en.wikipedia.org/wiki/Rear_flank_downdraft
 29. NOAA Storm Prediction Center, "What are power flashes?", The Online Tornado FAQ. https://www.spc.noaa.gov/faq/tornado/pwrflash.htm
+30. Cooray, "Origin of the Fine Scale Tortuosity in Sparks and Lightning Channels", Atmosphere 9 (2018) 205. https://www.mdpi.com/2073-4433/9/6/205

@@ -271,6 +271,8 @@ async function main() {
   let anew = false;
   const own = [new THREE.Matrix4(), new THREE.Matrix4()], last3 = new THREE.Vector3();
   const near: Car[] = [];
+  /** How bright whatever flashes was in the last picture. */
+  let lit = 0;
   let rPip = { x: 0, y: 0, w: 1, h: 1 };
   let rFace = { x: 0, y: 0, w: 1, h: 1 };
   /** Changes the size of the main picture and nothing else. Touching the page here would show as a hitch, and so does a new canvas, so that is made only for a big step, or if this is the time for it. */
@@ -334,6 +336,9 @@ async function main() {
     if (view.steady) {
       const st = view.steady, c = game.cam.position;
       st.begin();
+      const now = U.uFlash.value + U.uGlow.value.w + (U.uArc.value[0].w + U.uArc.value[1].w + U.uArc.value[2].w) / 500;
+      st.calm = Math.max(0, 1 - Math.abs(now - lit) * 5);
+      lit = now;
       if (last3.distanceToSquared(c) >= 12) st.cut();
       for (const [o, mid, half] of game.hero.loose) st.follow(o, mid, half);
       st.follow(game.hero.root, TRUCK_MID, TRUCK_HALF);
