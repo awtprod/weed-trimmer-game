@@ -5,6 +5,8 @@ import { windAt } from './debris';
 import type { Forest, Tree } from './flora';
 import type { Land } from './land';
 import type { Surfaces } from './textures';
+import { followed } from '../render/fine';
+import { Flock, type Lit } from './flock';
 import { settle } from '../render/pose';
 import { clear, deepest, near, nearest, type Block } from './clash';
 import { BOUGH, bough, measure, pit, ringAt, rootPlate, splinters, stub, tornMaterial, wood, type Ring, type Trunk } from './fracture';
@@ -45,12 +47,14 @@ interface Log {
 export interface Around { tree: (x: number, z: number, r: number, f: (t: Tree) => void) => void; block: (x: number, z: number, r: number, f: (b: Block) => void) => void }
 export interface Body { x: number; y: number; z: number; s: number; c: number; vx: number; vz: number }
 
+// Only for what is told to the picture: it is told in the middle of working out a fall, where all the others are in use.
+const _go = new THREE.Vector3(), _at = new THREE.Vector3();
 const _r = new THREE.Vector3(), _n = new THREE.Vector3(), _u = new THREE.Vector3(), _w = new THREE.Vector3(), _t = new THREE.Vector3(), _a = new THREE.Vector3(), _p = new THREE.Vector3(), _s = new THREE.Vector3();
 const _a0 = new THREE.Vector3(), _a1 = new THREE.Vector3(), _b0 = new THREE.Vector3(), _b1 = new THREE.Vector3(), _c = new THREE.Vector3(), _d = new THREE.Vector3(), _f = new THREE.Vector3(), _rb = new THREE.Vector3(), _ub = new THREE.Vector3();
 const _g: Ring = { x: 0, z: 0, r: 0 };
 const _q = new THREE.Quaternion(), _m = new THREE.Matrix4(), _m2 = new THREE.Matrix4(), _k = new THREE.Vector3(), _e = new THREE.Euler();
 const WOOD = { pale: new THREE.Color(0.62, 0.46, 0.27), pine: new THREE.Color(0.7, 0.47, 0.25), dead: new THREE.Color(0.4, 0.35, 0.29), limb: new THREE.Color(0.66, 0.52, 0.32) }, WHITE = new THREE.Color(1, 1, 1);
-interface Kind { mesh: THREE.InstancedMesh; cut: THREE.InstancedBufferAttribute; logs: Log[]; next: number; h: number; r: number; trunk: number; low: number; model: number; limb: boolean }
+interface Kind { flock: Flock; logs: Log[]; next: number; h: number; r: number; trunk: number; low: number; model: number; limb: boolean }
 /** Metres from the balance point of the place `f` of the way along what there is of the trunk. */
 const along = (L: Log, f: number) => L.base + f * (L.H - L.base) - L.c;
 
@@ -69,9 +73,9 @@ export class Timber {
   private stubNext = 0;
   private plateNext = 0;
   private plateOf: (Log | null)[] = [];
-  private ends: THREE.InstancedMesh;
-  private plates: THREE.InstancedMesh;
-  private pits: THREE.InstancedMesh;
+  private ends: Flock;
+  private plates: Flock;
+  private pits: Flock;
   private endNext = 0;
   private falling: { L: Log; k: number; n: number }[] = [];
   /** Wood giving way: where, how hard, and what sort of tree (its leaf, below 0 for a dead one). */
@@ -83,25 +87,23 @@ export class Timber {
   private moving: Log[] = [];
 
   constructor(private land: Land, private forest: Forest, surf: Surfaces, private around: Around) {
-    const add = (src: THREE.BufferGeometry, k: number, h: number, r: number, trunk: number, low: number, limb: boolean) => {
-      // The same mesh as the standing ones, plus where each one broke.
-      const g = new THREE.BufferGeometry(), f = forest.fallen(k), cut = new THREE.InstancedBufferAttribute(new Float32Array(EACH * 4).fill(WHOLE), 4);
-      for (const [n, a] of Object.entries(src.attributes)) g.setAttribute(n, a);
-      g.setIndex(src.index);
-      g.setAttribute('aCut', cut);
-      const mesh = new THREE.InstancedMesh(g, f.mat, EACH);
-      mesh.customDepthMaterial = f.depth;
-      this.lay(mesh);
-      this.kinds.push({ mesh, cut, logs: [], next: 0, h, r, trunk, low, model: k, limb });
-    };
-    forest.nearGeo.forEach((g, k) => { const m = forest.size(k); add(g, k, m.h, m.r, m.trunk, m.h > 16 ? 0.45 : 0.22, false); this.trunks.push(measure(g, m.h, m.trunk)); });
-    forest.nearGeo.forEach((g, k) => { if (forest.size(k).h < 3) return; this.limbOf[k] = this.kinds.length; add(bough(g, 40 + k), k, BOUGH.h, BOUGH.r, BOUGH.trunk, 0.3, true); });
-    const torn = tornMaterial(surf);
-    this.lay((this.ends = new THREE.InstancedMesh(splinters(), torn, ENDS)));
-    this.lay((this.plates = new THREE.InstancedMesh(rootPlate(), torn, PLATES)));
-    this.lay((this.pits = new THREE.InstancedMesh(pit(), torn, PLATES)));
-    this.pits.castShadow = false;
-    for (const m of [this.ends, this.plates, this.pits]) for (let i = 0; i < m.instanceMatrix.count; i++) m.setColorAt(i, WHITE);
+    const near = forest.swap(0);
+    forest.nearGeo.forEach((g, k) => {
+      const m = forest.size(k), f = forest.fallen(k);
+      this.kinds.push({ flock: new Flock(this.group, EACH, forest.full[k], forest.farGeo[k], f.mat, { swap: forest.swap(k), end: 1e9, r: m.h, own: 'cut', shadow: true, depth: f.depth }), logs: [], next: 0, h: m.h, r: m.r, trunk: m.trunk, low: m.h > 16 ? 0.45 : 0.22, model: k, limb: false });
+      this.trunks.push(measure(g, m.h, m.trunk));
+    });
+    forest.nearGeo.forEach((g, k) => {
+      if (forest.size(k).h < 3) return;
+      const f = forest.fallen(k);
+      this.limbOf[k] = this.kinds.length;
+      this.kinds.push({ flock: new Flock(this.group, EACH, bough(g, 40 + k), bough(g, 40 + k, true), f.mat, { swap: near, end: 400, r: BOUGH.h, own: 'cut', shadow: true, depth: f.depth }), logs: [], next: 0, h: BOUGH.h, r: BOUGH.r, trunk: BOUGH.trunk, low: 0.3, model: k, limb: true });
+    });
+    const torn = followed(tornMaterial(surf));
+    this.ends = new Flock(this.group, ENDS, splinters(), splinters(true), torn, { swap: near, end: 300, r: 2.5, own: 'tint', shadow: true });
+    this.plates = new Flock(this.group, PLATES, rootPlate(), rootPlate(true), torn, { swap: near * 1.5, end: 600, r: 2, own: 'tint', shadow: true });
+    this.pits = new Flock(this.group, PLATES, pit(), pit(true), torn, { swap: near * 1.5, end: 250, r: 2, own: 'tint', shadow: false });
+    for (const q of [this.plates, this.pits]) for (let i = 0; i < PLATES; i++) q.tint(i, WHITE);
     const mats = forest.nearGeo.map((_, k) => forest.stub(k)), none = stub(forest.nearGeo[0], new THREE.Vector4(0, 0, forest.size(0).trunk, 0.4));
     for (let i = 0; i < STUBS; i++) {
       const mesh = new THREE.Mesh(none, mats[0].mat);
@@ -113,20 +115,10 @@ export class Timber {
     }
     settle(this.group);
   }
-  private lay(mesh: THREE.InstancedMesh) {
-    mesh.frustumCulled = false;
-    mesh.castShadow = mesh.receiveShadow = true;
-    mesh.count = 0;
-    mesh.visible = false;
-    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.group.add(mesh);
-  }
-  private show(mesh: THREE.InstancedMesh, i: number, m: THREE.Matrix4, c?: THREE.Color) {
-    mesh.setMatrixAt(i, m);
-    mesh.instanceMatrix.needsUpdate = true;
-    if (c) { mesh.setColorAt(i, c); mesh.instanceColor!.needsUpdate = true; }
-    if (i >= mesh.count) mesh.count = i + 1;
-    mesh.visible = true;
+  /** Puts a piece where it is and says how fast it moves, so that the picture can follow it: with the tree it belongs to, or not at all. */
+  private show(q: Flock, i: number, m: THREE.Matrix4, L?: Log) {
+    if (!L || L.asleep) { q.put(i, m); return; }
+    q.put(i, m, _go.crossVectors(L.w, _at.setFromMatrixPosition(m).sub(L.p)).add(L.v), L.w);
   }
   private woodOf(k: Kind) {
     const l = this.forest.size(k.model).leaf;
@@ -146,8 +138,7 @@ export class Timber {
     L.hard = share.map((f, i) => Math.max(K.trunk * s * (1 - 0.75 * f), crown[i] * 0.24));
     L.soft = crown.map((v) => v * 0.8);
     L.cut.set(tr.x, tr.z, tr.r, whole ? WHOLE : cut);
-    K.cut.setXYZW(slot, L.cut.x, L.cut.y, L.cut.z, L.cut.w);
-    K.cut.needsUpdate = true;
+    K.flock.cut(slot, L.cut);
     if (plate) {
       const i = this.plateNext++ % PLATES;
       const was = this.plateOf[i];
@@ -160,10 +151,7 @@ export class Timber {
     L.v.set(0, 0, 0);
     L.w.set(0, 0, 0);
     for (const a of [L.posts, L.blocks, L.logs, L.on1, L.tall, L.on2, L.on3, L.old]) a.length = 0;
-    K.mesh.count = Math.max(K.mesh.count, slot + 1);
-    K.mesh.visible = true;
-    this.ends.setColorAt(L.end, this.woodOf(K));
-    if (this.ends.instanceColor) this.ends.instanceColor.needsUpdate = true;
+    this.ends.tint(L.end, this.woodOf(K));
     this.write(L);
     this.busy++;
     return L;
@@ -186,7 +174,8 @@ export class Timber {
     const l = hypot(dx, dz) || 1, to = Math.atan2(-dz / l, dx / l) - t.rot;
     _m2.compose(_p.set(tr.x, cut, tr.z), _q.setFromAxisAngle(_a.set(0, 1, 0), to), _s.set(tr.r * 0.98, tr.r * (0.9 + Math.random() * 0.7), tr.r * 0.98));
     _m2.multiply(_m.set(1, 0.14, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1));
-    this.show(this.ends, S.end, _m.multiplyMatrices(m.matrixWorld, _m2), this.woodOf(this.kinds[t.model]));
+    this.ends.tint(S.end, this.woodOf(this.kinds[t.model]));
+    this.show(this.ends, S.end, _m.multiplyMatrices(m.matrixWorld, _m2));
   }
   /** A broken stem is hit again and goes altogether. */
   shatter(t: Tree, vx: number, vz: number) {
@@ -194,7 +183,7 @@ export class Timber {
     if (!S) return;
     S.mesh.visible = false;
     S.tree = null;
-    this.show(this.ends, S.end, _m.makeScale(0, 0, 0));
+    this.ends.hide(S.end);
     this.stand(t, Math.min(0.4 / t.s, this.trunks[t.model].limb * 0.5), vx, vz);
   }
 
@@ -250,22 +239,22 @@ export class Timber {
     this.busy = 0;
     for (const k of this.kinds) {
       for (const l of k.logs) if (l) l.on = false;
-      k.next = k.mesh.count = 0;
-      k.mesh.visible = false;
+      k.next = 0;
+      k.flock.clear();
     }
     for (const q of this.stubs) { q.mesh.visible = false; if (q.tree) q.tree.stub = 0; q.tree = null; }
-    for (const m of [this.ends, this.plates, this.pits]) { for (let i = 0; i < m.count; i++) m.setMatrixAt(i, _m.makeScale(0, 0, 0)); m.count = 0; m.visible = false; }
+    for (const q of [this.ends, this.plates, this.pits]) q.clear();
     this.plateOf = [];
     this.falling = [];
   }
 
   update(dt: number, b: Body) {
-    if (!this.busy && !this.kinds.some((k) => k.mesh.visible)) return;
+    if (!this.busy && !this.kinds.some((k) => k.flock.n)) return;
     const n = Math.max(1, Math.ceil(dt * 100)), h = dt / n, tp = U.uTPos.value, reach = U.uTR.value.x * 1.6 + 25;
     this.busy = 0;
     this.moving.length = 0;
     for (const K of this.kinds) {
-      if (!K.mesh.visible) continue;
+      if (!K.flock.n) continue;
       for (const L of K.logs) {
         if (!L?.on) continue;
         if (L.asleep) {
@@ -287,6 +276,19 @@ export class Timber {
     for (const L of M) this.write(L);
     // Two a frame at most, so a line of trees coming down together does not stall it.
     for (let i = 0; i < 2 && this.falling.length; i++) this.shed(this.falling.shift()!);
+  }
+
+  /** Sorts what is down by how far off it is, for the next picture. */
+  arrange(cam: THREE.Vector3, lit?: Lit) {
+    for (const k of this.kinds) k.flock.arrange(cam, lit);
+    this.ends.arrange(cam, lit);
+    this.plates.arrange(cam, lit);
+    this.pits.arrange(cam, lit);
+  }
+
+  /** The holes nearest to the view: where, and the square of how far no grass grows. */
+  holes(cam: THREE.Vector3, out: THREE.Vector3[]) {
+    this.pits.nearest(cam, out);
   }
 
   private close(L: Log, b: Body) {
@@ -313,7 +315,7 @@ export class Timber {
     this.around.block(x, z, r, (b) => { if (b.c.distanceToSquared(L.p) < (r + b.r) ** 2) L.blocks.push(b); });
     // Loose limbs lie through one another; there are too many for it to show.
     for (const K of this.kinds) {
-      if (!K.mesh.visible || (L.limb && K.limb)) continue;
+      if (!K.flock.n || (L.limb && K.limb)) continue;
       for (const o of K.logs) if (o?.on && o !== L && (o.asleep || o.limb || (!L.limb && o.turn > L.turn)) && o.p.distanceToSquared(L.p) < (r + o.H * 0.6 + 0.6) ** 2) L.logs.push(o);
     }
   }
@@ -575,17 +577,15 @@ export class Timber {
   }
 
   private write(L: Log) {
-    const mesh = this.kinds[L.model].mesh;
     // The model stands on its own foot, below the balance point.
     _p.set(0, -L.c, 0).applyQuaternion(L.q).add(L.p);
-    mesh.setMatrixAt(L.slot, _m.compose(_p, L.q, _s.set(L.s, L.s, L.s)));
-    mesh.instanceMatrix.needsUpdate = true;
+    this.show(this.kinds[L.model].flock, L.slot, _m.compose(_p, L.q, _s.set(L.s, L.s, L.s)), L);
     if (L.cut.w > 0) {
       const R = L.cut.z;
       _m2.compose(_p.set(L.cut.x, L.cut.w, L.cut.y), _q.setFromEuler(_e.set(Math.PI, L.spin, 0)), _s.set(R * 0.98, R * (0.8 + 0.12 * L.spin), R * 0.98));
-      this.show(this.ends, L.end, _m2.premultiply(_m));
-    } else if (L.end < this.ends.count) this.show(this.ends, L.end, _m2.makeScale(0, 0, 0));
-    if (L.plateAt >= 0) this.show(this.plates, L.plateAt, _m2.compose(_p.set(0, 0, 0), _q.identity(), _s.setScalar(L.plate / L.s)).premultiply(_m));
+      this.show(this.ends, L.end, _m2.premultiply(_m), L);
+    } else this.ends.hide(L.end);
+    if (L.plateAt >= 0) this.show(this.plates, L.plateAt, _m2.compose(_p.set(0, 0, 0), _q.identity(), _s.setScalar(L.plate / L.s)).premultiply(_m), L);
   }
 
   /** For tests: the wood itself, as places along it (x, y, z, thickness). */

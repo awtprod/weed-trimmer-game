@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { AssetName, part } from '../core/assets';
+import { neverThin } from '../render/fine';
 import { U } from '../storm/shared';
 import { Mesher } from './mesher';
 
@@ -39,14 +40,17 @@ function raw(name: AssetName): Raw {
 /** Painted bodywork: vertex red takes the paint, green glows as head lamps, blue as tail lamps. Road dirt climbs from the sills. */
 function carPaint(src: THREE.MeshStandardMaterial, paint: string, night: { value: number }) {
   const m = new THREE.MeshPhysicalMaterial({ map: src.map, roughnessMap: src.roughnessMap, metalnessMap: src.metalnessMap, roughness: 1, metalness: 1, vertexColors: true, clearcoat: 0.45, clearcoatRoughness: 0.42, envMapIntensity: 1.5 });
-  const u = { uPaint: { value: new THREE.Color(paint) }, uDirtK: { value: 0.25 + ((paint.charCodeAt(2) * 7) % 10) * 0.05 } };
+  const u = { uPaint: { value: new THREE.Color(paint) }, uDirtK: { value: 0.25 + ((paint.charCodeAt(2) * 7) % 10) * 0.05 }, uFarm: { value: new THREE.Vector4() }, uRim: { value: new THREE.Color() } };
+  m.userData.u = u;
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, u, { uNightLights: night, uNoise3: U.uNoise3 });
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vL; attribute float aHurt; varying float vHurt;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvL = position; vHurt = aHurt;');
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', '#include <common>\nprecision highp sampler3D; varying float vHurt; uniform mat3 normalMatrix; uniform sampler3D uNoise3; uniform vec3 uPaint; uniform float uDirtK; uniform float uNightLights; varying vec3 vL; float gD;')
+      .replace('#include <common>', '#include <common>\nprecision highp sampler3D; varying float vHurt; uniform mat3 normalMatrix; uniform sampler3D uNoise3; uniform vec3 uPaint; uniform vec4 uFarm; uniform vec3 uRim; uniform float uDirtK; uniform float uNightLights; varying vec3 vL; float gD;')
       .replace('#include <color_fragment>', `
 diffuseColor.rgb *= mix(vec3(1.0), uPaint, step(0.5, vColor.r));
+// The tractor was modelled in green with yellow wheels. Other makes have other colours, and an old one has mostly rust.
+if (uFarm.a > 0.0) { vec3 k = diffuseColor.rgb; float top = max(k.r, max(k.g, k.b)) + 1e-4, green = smoothstep(0.1, 0.4, (k.g - max(k.r, k.b)) / top), yellow = smoothstep(0.5, 0.7, (min(k.r, k.g) - k.b) / top) * (1.0 - green); diffuseColor.rgb = mix(mix(k, uFarm.rgb * k.g / 0.156, green * uFarm.a), uRim * k.r / 0.42, yellow * uFarm.a); }
 float tail = step(0.5, vColor.b);
 // Lamps on the nose are turn signals, never brake lights.
 if (tail > 0.5 && vL.z > 0.0) { diffuseColor.rgb = vec3(0.55, 0.23, 0.05) * (0.35 + dot(diffuseColor.rgb, vec3(0.8))); tail = 0.0; }
@@ -72,6 +76,15 @@ if (vHurt > 0.01) {
   };
   m.customProgramCacheKey = () => 'carpaint';
   return m;
+}
+
+/** Gives a tractor the colours of another make, or of one that has stood in the weeds for thirty years. */
+export function farmPaint(m: CarModel, paint: string, rim: string, dead: boolean) {
+  const u = m.mat.userData.u as { uFarm: { value: THREE.Vector4 }; uRim: { value: THREE.Color }; uDirtK: { value: number } }, c = new THREE.Color(paint);
+  // Green ones are green already.
+  u.uFarm.value.set(c.r, c.g, c.b, dead ? 0.9 : c.g > c.r && c.g > c.b ? 0 : 1);
+  u.uRim.value.set(rim);
+  u.uDirtK.value = dead ? 0.75 : 0.45;
 }
 
 const seen = new Map<CarKind, number>();
@@ -137,7 +150,7 @@ export function carMaterial(night: { value: number }) {
     s.uniforms.uNightLights = night;
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform float uNightLights;')
-      .replace('#include <emissivemap_fragment>', 'if (max(vColor.r, max(vColor.g, vColor.b)) > 1.5) { diffuseColor.rgb = vec3(0.0); totalEmissiveRadiance += vColor.rgb * (0.13 + 1.1 * uNightLights); }');
+      .replace('#include <emissivemap_fragment>', 'float lamp = max(vColor.r, max(vColor.g, vColor.b)); if (lamp > 1.5) { diffuseColor.rgb = vColor.rgb / lamp * 0.42; totalEmissiveRadiance += vColor.rgb * (0.045 + 1.1 * uNightLights); }');
   };
-  return m;
+  return neverThin(m);
 }

@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { hypot, noise2, Rng } from '../core/math';
+import { TELL_FRAGMENT, TELL_VERTEX } from '../render/steady';
 import { GLSL_STORM, linkStorm } from '../storm/shared';
 import type { Land } from './land';
-import type { RoadSample } from './roads';
+import { paved, type RoadSample } from './roads';
 import { wornAt, trackAt } from './terrain';
 import { shadeByCorner } from './textures';
 
@@ -92,15 +93,15 @@ export class Verge {
         linkStorm(s);
         s.uniforms.uReach = uReach;
         shadeByCorner(s);
-        s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\n${GLSL_STORM}\nuniform vec2 uReach;`).replace('#include <begin_vertex>', `#include <begin_vertex>
+        s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\n${GLSL_STORM}\n${TELL_VERTEX}\nuniform vec2 uReach;`).replace('#include <begin_vertex>', `#include <begin_vertex>
 { vec2 ip = instanceMatrix[3].xz; float ds = distance(ip, cameraPosition.xz), k = smoothstep(uReach.x, uReach.y, ds);
  // Nothing is left standing where the tornado has its foot.
  k *= smoothstep(0.8, 1.2, distance(ip, uTPos.xz) / (uTR.x * 1.5 + 14.0) + 1.0 - uTR.w); transformed *= k;
- ${stone ? '' : `vec2 w = stormWind(ip); float sp = length(w), b = (1.0 - exp(-sp * 0.03)) * (0.55 + 0.45 * sin(uTime * (3.0 + sp * 0.11) + ip.x * 1.7 + ip.y * 1.3)), y = position.y;
+ vec3 went = vec3(0.0); ${stone ? '' : `vec2 w = stormWind(ip); float sp = length(w), st = 1.0 - exp(-sp * 0.03), y = position.y; vec2 vs = shake(3.5, 8.0, ip.x * 1.7 + ip.y * 1.3, sp); float b = st * (0.55 + 0.45 * vs.x), db = st * 0.45 * vs.y * uStep.x;
  vec3 ax = normalize(instanceMatrix[0].xyz), az = normalize(instanceMatrix[2].xyz), wd = vec3(w.x, 0.0, w.y) / (sp + 0.01);
- transformed += vec3(dot(wd, ax), -b * y * 0.35, dot(wd, az)) * b * y * y * 0.9 * k;`} }`);
+ transformed += vec3(dot(wd, ax), -b * y * 0.35, dot(wd, az)) * b * y * y * 0.9 * k; went = vec3(dot(wd, ax), -b * y * 0.7, dot(wd, az)) * db * y * y * 0.9 * k;`} tell((instanceMatrix * vec4(transformed, 1.0)).xyz, mat3(instanceMatrix) * went); }`);
         if (!stone) s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', 'vec3 normal = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz); vec3 nonPerturbedNormal = normal; float faceDirection = 1.0;');
-        s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uWet;').replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= 1.0 - 0.3 * uWet;');
+        s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\n${TELL_FRAGMENT}\nuniform float uWet;`).replace('#include <dithering_fragment>', '#include <dithering_fragment>\ngl_FragColor.a = told();').replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= 1.0 - 0.3 * uWet;');
       };
       m.customProgramCacheKey = () => (stone ? 'verge-stone' : 'verge-foliage');
       const mesh = new THREE.InstancedMesh(build(k), m, Math.max(1, Math.round(CAP[k] * Math.min(1.5, density))));
@@ -122,6 +123,7 @@ export class Verge {
     const next = q.road.samples[q.i + 1];
     const put = (k: Kind, off: number, size: number, c: number[], on: boolean, tall = 1) => {
       const a = r.range(-2, 2), x = q.x + q.tx * a - q.tz * off, z = q.z + q.tz * a + q.tx * off, s = q.s + a;
+      if (!on && paved(x, z)) return;
       const y = on ? q.y + (next ? ((next.y - q.y) * a) / 4 : 0) + 0.1 + (dirt ? wornAt(off, s) : 0) - (off / half) ** 2 * 0.05 : L.terrain(x, z);
       const stone = k === 'stone';
       p.set(x, y + (stone ? size * 0.22 : -0.02), z);

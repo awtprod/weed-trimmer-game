@@ -13,6 +13,12 @@ float hailOn(vec2 p, float px, float patchy){
 
 export const U = {
   uTime: { value: 0 },
+  /** x seconds since the last picture, or 0 when nobody wants to know how far leaves and grass have swayed; y and z the size of the picture. See render/steady.ts. */
+  uStep: { value: new THREE.Vector3() },
+  /** Counts 0 to 7 from picture to picture where they are gathered, so that speckled patterns turn and even out. Nothing but 0 anywhere else. */
+  uTick: { value: 0 },
+  /** How many steps finer pictures on things are read than the size they are drawn at asks for, because what ends up on screen is finer. 0 or less. */
+  uLod: { value: 0 },
   uNoise3: { value: null as THREE.Texture | null },
   /** The tornado's finer noise, see noise.ts. */
   uStormN: { value: null as THREE.Texture | null },
@@ -129,12 +135,18 @@ vec2 stormWind(vec2 p){
   }
   return uWind + uGust + w * uTR.w;
 }
+// How a plant sways: x from -1 to 1, y how fast that changes. A harder wind shakes it faster, but a rate that follows the wind cannot be multiplied by the time since the
+// start: after ten minutes of play the least change of the wind would throw everything about. So there is a slow and a fast shake, and the wind says how much of each.
+vec2 shake(float slow, float fast, float at, float sp){
+  float k = smoothstep(8.0, 45.0, sp), a = uTime * slow + at, b = uTime * fast + at * 1.7;
+  return vec2(mix(sin(a), sin(b), k), mix(cos(a) * slow, cos(b) * fast, k));
+}
 `;
 
 /** Adds the storm uniforms to a built-in material's shader. */
 export function linkStorm(shader: { uniforms: Record<string, THREE.IUniform> }) {
   Object.assign(shader.uniforms, {
-    uHailG: U.uHailG,
+    uHailG: U.uHailG, uStep: U.uStep, uTick: U.uTick, uLod: U.uLod,
     uTime: U.uTime, uTPos: U.uTPos, uTTop: U.uTTop, uTR: U.uTR, uTShape: U.uTShape, uTRot: U.uTRot, uTV: U.uTV, uSub: U.uSub, uEye: U.uEye, uWind: U.uWind, uGust: U.uGust, uTMove: U.uTMove, uWet: U.uWet, uPal: U.uPal, uGrow: U.uGrow, uVeg: U.uVeg,
   });
 }
@@ -172,14 +184,23 @@ void main(){
   outColor = vec4(clamp(v * 0.62 + w * 0.42, 0.0, 1.0), clamp(worley(p, 12), 0.0, 1.0), 0.0, 1.0);
 }`;
 
-/** Tiling 64^3 noise baked on the graphics card: R = billowy fbm, G = fine worley. */
+/**
+ * That noise for whatever lies on the ground, with `k` how often it repeats in a metre. Far off, one point of the picture covers many metres of ground, and picking one spot of
+ * grain out of all those would make field edges, road edges and tones crawl as the view moves. So `grainFor` works out once how much ground a point covers, and finer grain than that is left out.
+ */
+export const GLSL_GRAIN = /* glsl */ `
+float grainLod = 0.0;
+void grainFor(vec2 p){ grainLod = log2(max(max(length(dFdx(p)), length(dFdy(p))), 1e-4) * 64.0) - 1.0; }
+vec4 grainN(vec2 p, float k, float z){ return textureLod(uNoise3, vec3(p * k, z), grainLod + log2(k)); }`;
+
+/** Tiling 64^3 noise baked on the graphics card: R = billowy fbm, G = fine worley. With smaller copies of itself for the ground; the sky reads the full one, `airN` in atmos.glsl.ts. */
 export function buildNoise3(r: THREE.WebGLRenderer) {
   const N = 64;
   const rt = new THREE.WebGL3DRenderTarget(N, N, N, {
     type: THREE.UnsignedByteType,
     format: THREE.RGFormat,
     depthBuffer: false,
-    minFilter: THREE.LinearFilter,
+    minFilter: THREE.LinearMipmapLinearFilter,
     magFilter: THREE.LinearFilter,
     generateMipmaps: false,
   });
@@ -198,11 +219,14 @@ export function buildNoise3(r: THREE.WebGLRenderer) {
   mesh.frustumCulled = false;
   const scene = new THREE.Scene().add(mesh);
   for (let z = 0; z < N; z++) {
+    // The smaller copies are made once, after the last slice.
+    if (z === N - 1) rt.texture.generateMipmaps = true;
     mat.uniforms.uZ.value = (z + 0.5) / N;
     r.setRenderTarget(rt, z);
     r.render(scene, cam);
   }
   r.setRenderTarget(null);
+  rt.texture.generateMipmaps = false;
   mat.dispose();
   geo.dispose();
   U.uNoise3.value = rt.texture;

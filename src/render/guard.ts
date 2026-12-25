@@ -9,6 +9,14 @@ export const GLSL_SANE = /* glsl */ `
 vec3 sane(vec3 c, float top){ uvec3 e = floatBitsToUint(c) & 0x7f800000u; return clamp(vec3(e.x == 0x7f800000u ? 0.0 : c.x, e.y == 0x7f800000u ? 0.0 : c.y, e.z == 0x7f800000u ? 0.0 : c.z), 0.0, top); }
 `;
 
+/**
+ * Which pixel of the drawn picture a cell of a coarser one looks at. Whoever needs to know has to work it out in just this way: where a cell looks right between two
+ * pixels, one would take it to have seen a wire and the other the sky beside it, and the wire would have holes.
+ */
+export const GLSL_SPOT = /* glsl */ `
+ivec2 spotOf(vec2 cell, vec2 px, vec2 shift, vec2 size){ return clamp(ivec2(floor((cell * px + shift) * size + 0.002)), ivec2(0), ivec2(size) - 1); }
+`;
+
 /** Puts limits into every built-in material. Runs before any of them is compiled. */
 export function guardMaterials() {
   const C = THREE.ShaderChunk as Record<string, string>;

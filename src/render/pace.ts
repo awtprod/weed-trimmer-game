@@ -9,10 +9,12 @@ const mid = (a: Float32Array, n: number, k: number, tmp: Float32Array) => {
 };
 const N = 48;
 const KEY = 'back-up-pace';
+/** How small the picture may get before more is left out, and at the end of it. */
+export const FLOOR = [0.6, 0.5, 0.4];
 
 export class Pace {
-  /** Size of the picture against the window, each way. */
-  scale = 1;
+  /** Size of the picture against the window, each way. It starts a little small: going up is not seen, but a late start is. */
+  scale = 0.8;
   /** 0 draws everything, 1 and 2 leave out more. */
   trim = 0;
   /** Screen refreshes to each frame. */
@@ -46,7 +48,8 @@ export class Pace {
     // Start where it ended up last time, instead of finding out again in the first minute of play.
     try {
       const s = JSON.parse(localStorage.getItem(KEY) ?? 'null');
-      if (s?.id === id) { this.scale = Math.min(1, Math.max(0.5, +s.scale || 1)); this.trim = Math.min(2, Math.max(0, s.trim | 0)); }
+      // What was saved before pictures were gathered over time was for a cheaper frame.
+      if (s?.id === id) { this.scale = Math.min(1, Math.max(FLOOR[2], (+s.scale || 1) * (s.v === 2 ? 1 : 0.85))); this.trim = Math.min(2, Math.max(0, s.trim | 0)); }
     } catch { /* A fresh start is fine. */ }
   }
 
@@ -125,9 +128,11 @@ export class Pace {
       // Going up did not last, so think longer before trying again.
       if (this.looks - this.raised < 12) this.wait = Math.min(60, this.wait * 2);
       if (fast && goal < 14) this.every++;
-      else if (gpu > goal * 0.8 && this.scale > (this.trim ? 0.5 : 0.7)) {
-        // A slightly softer picture first, then less grass and a shorter view, and only then a blurry one.
-        this.scale = Math.max(this.trim ? 0.5 : 0.7, Math.min(this.scale - 0.05, Math.floor(this.scale * Math.sqrt((0.74 * goal) / gpu) * 20) / 20));
+      else if (gpu > goal * 0.8 && this.scale > FLOOR[this.trim]) {
+        // A slightly softer picture first, then less grass and a shorter view, and only then a blurry one. Far too slow, and it takes both at once.
+        const fit = Math.min(this.scale - 0.05, Math.floor(this.scale * Math.sqrt((0.74 * goal) / gpu) * 20) / 20);
+        this.scale = Math.max(FLOOR[this.trim], fit);
+        if (this.trim < 2 && fit < FLOOR[this.trim] - 0.04) this.trim++;
       } else if (this.trim < 2) this.trim++;
       // As a last resort an even 30, because a frame that lands early or late at random is worse.
       else if (this.bad > 5 && late > 0.35 && goal < 20) this.every++;
@@ -138,13 +143,13 @@ export class Pace {
         this.good = 0;
         this.raised = this.looks;
         if (this.every > 1 && heavy < this.period * (this.every - 1) * 0.62) this.every--;
-        else if (this.trim > 0 && this.scale >= 0.7) this.trim--;
+        else if (this.trim > 0 && this.scale >= FLOOR[0]) this.trim--;
         else if (this.scale < 1) this.scale = Math.min(1, Math.round((this.scale + 0.1) * 20) / 20);
       } else if (heavy >= goal * room) this.good = 0;
     }
     if (was === `${this.scale} ${this.trim} ${this.every}`) return;
     this.n = this.g = 0;
     this.change();
-    try { localStorage.setItem(KEY, JSON.stringify({ id: this.id, scale: this.scale, trim: this.trim })); } catch { /* Private windows. */ }
+    try { localStorage.setItem(KEY, JSON.stringify({ v: 2, id: this.id, scale: this.scale, trim: this.trim })); } catch { /* Private windows. */ }
   }
 }

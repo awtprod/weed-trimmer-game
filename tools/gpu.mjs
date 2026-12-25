@@ -1,10 +1,10 @@
 // GPU time of every pass in a frame, from the card's own clock, plus which shaders turn up late and what makes garbage.
-// node tools/gpu.mjs [mission] [quality]   ALLOC=1 also samples allocations
+// node tools/gpu.mjs [mission] [quality]   SIZE=1400x700x2 (page, and pixels to a point)   Q=0.85 (picture size)
 import { chromium } from 'playwright-core';
 const [mission = 'town', quality = 'high'] = process.argv.slice(2);
 const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox', '--ignore-gpu-blocklist', '--use-angle=vulkan', '--enable-features=Vulkan', '--enable-webgl-developer-extensions', '--enable-privileged-webgl-extension'] });
-const [width, height] = (process.env.SIZE || '1280x720').split('x').map(Number);
-const p = await b.newPage({ viewport: { width, height } });
+const [width, height, dpr = 1] = (process.env.SIZE || '1280x720').split('x').map(Number);
+const p = await b.newPage({ viewport: { width, height }, deviceScaleFactor: dpr });
 p.on('pageerror', (e) => console.log('ERROR', e.message));
 await p.addInitScript((q) => localStorage.setItem('back-up-save', JSON.stringify({ v: 1, seenHelp: true, quality: q })), quality);
 await p.goto((process.env.URL || 'http://127.0.0.1:5199/') + '?manual');
@@ -21,7 +21,7 @@ const res = await p.evaluate(async () => {
   const g = bu.game, r = bu.r, gl = r.getContext(), ext = gl.getExtension('EXT_disjoint_timer_query_webgl2');
   if (!ext) return { err: 'no timer' };
   const N = 300, T = {}, open = [];
-  const name = new Map(); const mark = (v, pre) => { for (const k of ['pAtmos', 'pComp', 'pAo', 'pHist', 'pDown', 'pUp', 'pFinal', 'pBack']) if (v[k]) name.set(v[k].scene, pre + k.slice(1)); };
+  const name = new Map(); const mark = (v, pre) => { for (const k of ['pAtmos', 'pComp', 'pAo', 'pHist', 'pDown', 'pUp', 'pFinal', 'pBack']) if (v[k]) name.set(v[k].scene, pre + k.slice(1)); if (v.steady) name.set(v.steady.pass.scene, pre + 'Gather'); };
   const real = r.render.bind(r); let frame = 0;
   r.render = (s, c) => {
     if (r.shadowMap.busy) return real(s, c);

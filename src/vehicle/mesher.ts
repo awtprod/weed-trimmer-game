@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { rod, THIN } from '../render/fine';
 
 type V = [number, number, number];
+const _r = new THREE.Matrix3();
 /** Builds coloured, panelled geometry out of hexahedra, tubes and lathes, merged into a single mesh. */
 export class Mesher {
   private g: THREE.BufferGeometry[] = [];
@@ -18,6 +20,8 @@ export class Mesher {
     out.setAttribute('position', q.getAttribute('position'));
     out.setAttribute('normal', q.getAttribute('normal'));
     out.setAttribute('color', new THREE.BufferAttribute(a, 3));
+    const core = q.getAttribute('aCore') as THREE.BufferAttribute | undefined;
+    if (core) out.setAttribute('aCore', m ? core.applyMatrix3(_r.setFromMatrix4(m)) : core);
     this.g.push(out);
     return this;
   }
@@ -52,21 +56,28 @@ export class Mesher {
     return this.push(new THREE.BoxGeometry(w, h, d), color, new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(...r)), new THREE.Vector3(1, 1, 1)));
   }
   cyl(x: number, y: number, z: number, r: number, h: number, color: THREE.ColorRepresentation, rot: V = [0, 0, 0], r2 = r, seg = 16) {
-    return this.push(new THREE.CylinderGeometry(r2, r, h, seg), color, new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(...rot)), new THREE.Vector3(1, 1, 1)));
+    const g = new THREE.CylinderGeometry(r2, r, h, seg);
+    return this.push(Math.max(r, r2) < THIN ? rod(g) : g, color, new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(...rot)), new THREE.Vector3(1, 1, 1)));
   }
   ball(x: number, y: number, z: number, rx: number, ry: number, rz: number, color: THREE.ColorRepresentation, seg = 14) {
-    return this.push(new THREE.SphereGeometry(1, seg, Math.round(seg * 0.7)), color, new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion(), new THREE.Vector3(rx, ry, rz)));
+    const g = new THREE.SphereGeometry(1, seg, Math.round(seg * 0.7));
+    if (Math.max(rx, ry, rz) < THIN) g.setAttribute('aCore', g.getAttribute('position').clone());
+    return this.push(g, color, new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion(), new THREE.Vector3(rx, ry, rz)));
   }
   tube(pts: V[], r: number, color: THREE.ColorRepresentation, seg = 8, tension = 0.2) {
     const c = new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p)), false, 'catmullrom', tension);
-    return this.push(new THREE.TubeGeometry(c, pts.length * 6, r, seg), color);
+    const g = new THREE.TubeGeometry(c, pts.length * 6, r, seg);
+    if (r < THIN) g.setAttribute('aCore', new THREE.BufferAttribute((g.getAttribute('normal').array as Float32Array).map((v) => v * r), 3));
+    return this.push(g, color);
   }
   /** Square-section bar between two points. */
   beam(a: V, b: V, w: number, h: number, color: THREE.ColorRepresentation) {
     const A = new THREE.Vector3(...a), B = new THREE.Vector3(...b);
     const m = new THREE.Matrix4().lookAt(A, B, new THREE.Vector3(0, 1, 0.001));
     m.setPosition(A.clone().lerp(B, 0.5));
-    return this.push(new THREE.BoxGeometry(w, h, A.distanceTo(B)), color, m);
+    const g = new THREE.BoxGeometry(w, h, A.distanceTo(B));
+    if (Math.max(w, h) < THIN * 2) g.setAttribute('aCore', new THREE.BufferAttribute((g.getAttribute('position').array as Float32Array).map((v, i) => (i % 3 === 2 ? 0 : v)), 3));
+    return this.push(g, color, m);
   }
   torus(x: number, y: number, z: number, R: number, r: number, color: THREE.ColorRepresentation, rot: V = [0, 0, 0], arc = Math.PI * 2) {
     return this.push(new THREE.TorusGeometry(R, r, 8, 28, arc), color, new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(...rot)), new THREE.Vector3(1, 1, 1)));
@@ -79,6 +90,7 @@ export class Mesher {
     return this;
   }
   build() {
+    if (this.g.some((g) => g.hasAttribute('aCore'))) for (const g of this.g) if (!g.hasAttribute('aCore')) g.setAttribute('aCore', new THREE.BufferAttribute(new Float32Array(g.getAttribute('position').count * 3), 3));
     const g = mergeGeometries(this.g);
     this.g = [];
     return g;

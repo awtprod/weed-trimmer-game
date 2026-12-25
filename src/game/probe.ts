@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clamp, lerp, sat } from '../core/math';
+import { blinks, followed, neverThin, room } from '../render/fine';
 import { U, leanAt, snakeAt } from '../storm/shared';
 import { Mesher } from '../vehicle/mesher';
 
@@ -8,10 +9,10 @@ export const THROW = 1.05;
 const BALLS = 120;
 const MAST = 3.6;
 const rnd = (i: number, k: number) => { const v = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453; return v - Math.floor(v); };
-const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3();
+const _m = new THREE.Matrix4(), _m2 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3();
 
 let body: THREE.BufferGeometry | null = null;
-const shell = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.15 });
+const shell = neverThin(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.15 }));
 /** The drum itself, shared by the rack on the roof and the ones on the road. */
 export function drum() {
   if (body) return body;
@@ -35,9 +36,11 @@ export class Probe {
   /** Closest the storm has come. */
   min = 1e9;
   done = false;
-  private drum = new THREE.Mesh(drum(), shell);
+  readonly drum = new THREE.Mesh(drum(), shell);
   private mast: THREE.Mesh;
   private lamp: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+  private blink: { value: number };
+  private lit = false;
   private balls: THREE.InstancedMesh | null = null;
   private t = 0;
   private up = -1;
@@ -50,6 +53,7 @@ export class Probe {
     this.mast = new THREE.Mesh(m.build(), shell);
     this.mast.scale.y = 0.01;
     this.lamp = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 10), new THREE.MeshBasicMaterial());
+    this.blink = blinks(this.lamp.material);
     this.drum.castShadow = this.mast.castShadow = true;
     this.mesh.add(this.drum, this.mast, this.lamp);
     this.mesh.position.copy(from);
@@ -60,6 +64,10 @@ export class Probe {
   }
   get landed() {
     return this.t >= THROW;
+  }
+  /** Whether the drum is flying, bouncing or going up. */
+  get loose() {
+    return this.mesh.visible && (this.up >= 0 || this.t < THROW + 1.2);
   }
 
   update(dt: number, cam: THREE.Vector3) {
@@ -86,6 +94,8 @@ export class Probe {
     if (this.drum.castShadow !== sh) this.drum.castShadow = this.mast.castShadow = sh;
     this.lamp.position.y = 0.5 + (MAST - 0.4) * this.mast.scale.y;
     this.lamp.scale.setScalar(Math.max(0.17, d * 0.0062) * (on ? 1 : 0.55));
+    this.blink.value = on === this.lit ? 0 : 1;
+    this.lit = on;
     if (this.done) this.lamp.material.color.setRGB(0.12, 0.1, 0.1);
     else if (on) this.lamp.material.color.setRGB(9, 2.1, 0.25);
     else this.lamp.material.color.setRGB(0.6, 0.12, 0.02);
@@ -96,7 +106,8 @@ export class Probe {
     this.done = true;
     this.up = 0;
     this.mast.visible = this.lamp.visible = false;
-    this.balls = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 10, 8), new THREE.MeshBasicMaterial(), BALLS);
+    this.balls = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 10, 8), followed(new THREE.MeshBasicMaterial()), BALLS);
+    room(this.balls.geometry, BALLS);
     this.balls.frustumCulled = false;
     const c = new THREE.Color();
     for (let i = 0; i < BALLS; i++) this.balls.setColorAt(i, i % 3 ? c.setRGB(2.6, 0.85, 0.12) : c.setRGB(2.4, 2.2, 1.6));
@@ -115,14 +126,18 @@ export class Probe {
     this.mesh.visible = this.up < 6;
     const b = this.balls;
     if (!b) return;
+    const go = b.geometry.getAttribute('aGo');
     for (let i = 0; i < BALLS; i++) {
       const k = rnd(i, 2), life = this.up - k * 1.6, h = 3 + 14 * rnd(i, 4) * sat(life) + Math.max(0, life) * (9 + 30 * rnd(i, 3));
       g(i, h, 1.4 + 1.3 * rnd(i, 5), 1.05 + 0.5 * rnd(i, 6));
       const d = _p.distanceTo(cam);
       _m.compose(_p, _q, _s.setScalar(life < 0 ? 0 : Math.max(0.3, d * 0.0024) * sat((7 - this.up) / 1.2)));
+      // They have been somewhere before, or it is their first moment.
+      b.getMatrixAt(i, _m2);
+      if (_m2.elements[13] && dt > 0) { _p.sub(_s.setFromMatrixPosition(_m2)).divideScalar(dt); go.setXYZ(i, _p.x, _p.y, _p.z); }
       b.setMatrixAt(i, _m);
     }
-    b.instanceMatrix.needsUpdate = true;
+    b.instanceMatrix.needsUpdate = go.needsUpdate = true;
     if (this.up > 7) this.drop();
   }
   private drop() {

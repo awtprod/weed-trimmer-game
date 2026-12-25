@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { hypot } from '../core/math';
-import { GLSL_HAIL, GLSL_STORM, linkStorm, U } from '../storm/shared';
+import { GLSL_GRAIN, GLSL_HAIL, GLSL_STORM, linkStorm, U } from '../storm/shared';
 import { CELL, GRID, Land } from './land';
 import { GLSL_SURF, Surfaces, Tex } from './textures';
 import { HALF, Road, RoadSample, WORLD } from './roads';
@@ -15,29 +15,37 @@ vec2 heightAt(vec2 p){ return heightAt4(p).rg; }
 vec4 landAt(vec2 p){ return texture(uLand, (p + ${HALF.toFixed(1)}) / ${WORLD.toFixed(1)}); }
 `;
 
+/** Cells across one ring, and slices round it. */
+const N = 96, SLICES = 48;
+/** Half the width of the middle of the finest grid, which is always drawn, in cells. */
+const CORE = 14;
+const _c = new THREE.Vector3();
 /** Nested grids that follow the camera, each ring twice as coarse, with heights read from a texture. */
 export class TerrainMesh {
   readonly group = new THREE.Group();
-  private rings: { mesh: THREE.Mesh; cell: number }[] = [];
+  private rings: { mesh: THREE.Mesh; cell: number; /** Where each slice starts among the triangles, twice round. */ from: number[] }[] = [];
 
   constructor(land: Land, surf: Surfaces) {
-    const N = 96;
     const levels = 6;
     for (let l = 0; l < levels; l++) {
       const cell = CELL * 2 ** l;
-      const geo = TerrainMesh.ring(N, l > 0);
       const mat = this.material(land, surf, cell, N);
-      const m = new THREE.Mesh(geo, mat);
-      m.frustumCulled = false;
-      m.receiveShadow = true;
-      m.renderOrder = 5; // last, so everything standing on it hides it first
+      const from: number[] = [];
+      const m = new THREE.Mesh(TerrainMesh.ring(l > 0, from), mat);
+      if (!l) m.add(new THREE.Mesh(TerrainMesh.ring(false), mat));
+      for (const o of [m, ...(m.children as THREE.Mesh[])]) {
+        o.frustumCulled = false;
+        o.receiveShadow = true;
+        o.renderOrder = 5; // last, so everything standing on it hides it first
+      }
       m.scale.set(cell, 1, cell);
-      this.rings.push({ mesh: m, cell });
+      this.rings.push({ mesh: m, cell, from });
       this.group.add(m);
     }
   }
 
-  private static ring(N: number, hole: boolean) {
+  /** One grid, cut into slices like a cake if `from` is given, so that only the slices ahead need drawing. Otherwise only its middle, where the camera is and slices are no use. */
+  private static ring(hole: boolean, from?: number[]) {
     const pos = new Float32Array((N + 1) * (N + 1) * 3);
     const nor = new Float32Array((N + 1) * (N + 1) * 3);
     let k = 0;
@@ -48,14 +56,22 @@ export class TerrainMesh {
         nor[k + 1] = 1;
         k += 3;
       }
-    const idx: number[] = [];
-    const q = N / 4;
+    const slices: number[][] = Array.from({ length: SLICES }, () => []);
+    const q = hole ? N / 4 : N / 2 - CORE;
     for (let j = 0; j < N; j++)
       for (let i = 0; i < N; i++) {
-        if (hole && i >= q + 1 && i < N - q - 1 && j >= q + 1 && j < N - q - 1) continue;
-        const a = j * (N + 1) + i;
-        idx.push(a, a + N + 1, a + 1, a + 1, a + N + 1, a + N + 2);
+        const inside = hole ? i >= q + 1 && i < N - q - 1 && j >= q + 1 && j < N - q - 1 : i >= q && i < N - q && j >= q && j < N - q;
+        if (inside === !!from) continue;
+        const a = j * (N + 1) + i, turn = Math.atan2(j + 0.5 - N / 2, i + 0.5 - N / 2) / (Math.PI * 2);
+        slices[Math.floor((turn < 0 ? turn + 1 : turn) * SLICES) % SLICES].push(a, a + N + 1, a + 1, a + 1, a + N + 1, a + N + 2);
       }
+    const idx: number[] = [];
+    // Twice round, so that whatever is ahead is always in one piece.
+    for (const s of from ? [...slices, ...slices] : slices) {
+      from?.push(idx.length);
+      for (const v of s) idx.push(v);
+    }
+    from?.push(idx.length);
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
@@ -93,7 +109,8 @@ vW = vec3(wp.x, hr.x, wp.y); vRoad = hr.y;`);
       s.fragmentShader = s.fragmentShader
         .replace('#include <common>', `#include <common>\nprecision highp sampler3D;\n${GLSL_LAND}\n${GLSL_STORM}\n${GLSL_SURF}
 ${GLSL_HAIL}
-uniform sampler3D uNoise3; uniform float uWet; uniform vec3 uPal[23]; uniform vec4 uVeg; varying vec3 vW; varying float vRoad; float gRough; float gPud; vec3 gN;
+uniform sampler3D uNoise3; ${GLSL_GRAIN}
+ uniform float uWet; uniform vec3 uPal[23]; uniform vec4 uVeg; varying vec3 vW; varying float vRoad; float gRough; float gPud; vec3 gN;
 vec2 gdx, gdy; const mat2 TURN = mat2(0.79, 0.61, -0.61, 0.79);
 // Two rotated samples at unrelated scales break up the repeat. Only fetched where the layer shows.
 void lay(vec2 p, float L, float sc, float k, bool dual, out vec3 c, out vec4 nr){
@@ -114,18 +131,18 @@ vec3 fieldCol(int t, vec2 p, float dir, float n, float n2, float fine, float dis
 }`)
         .replace('#include <map_fragment>', `
 float dist = length(vViewPosition);
-vec2 p = vW.xz;
-float n = texture(uNoise3, vec3(p * 0.0061, 0.1)).r;
-float n2 = texture(uNoise3, vec3(p * 0.00093, 0.6)).r;
-float fine = texture(uNoise3, vec3(p * 0.13, 0.3)).r;
+vec2 p = vW.xz; grainFor(p);
+float n = grainN(p, 0.0061, 0.1).r;
+float n2 = grainN(p, 0.00093, 0.6).r;
+float fine = grainN(p, 0.13, 0.3).r;
 float vfine = 0.5;
 if (dist < 60.0) {
-  vfine = texture(uNoise3, vec3(p * 0.71, 0.8)).g;
+  vfine = grainN(p, 0.71, 0.8).g;
   fine = mix(fine, vfine, 0.4 * (1.0 - dist / 60.0));
 }
-vec2 wob = (vec2(n, texture(uNoise3, vec3(p * 0.031, 0.45)).r) - 0.5) * 11.0;
+vec2 wob = (vec2(n, grainN(p, 0.031, 0.45).r) - 0.5) * 11.0;
 // Fields meet in a ragged fringe, not along a line.
-wob += (vec2(vfine, texture(uNoise3, vec3(p * 0.37, 0.05)).r) - 0.5) * 4.6 * clamp(1.4 - dist / 160.0, 0.0, 1.0);
+wob += (vec2(vfine, grainN(p, 0.37, 0.05).r) - 0.5) * 4.6 * clamp(1.4 - dist / 160.0, 0.0, 1.0);
 vec4 ld = landAt(p + wob);
 int ty = int(ld.r * 255.0 + 0.5);
 vec3 col = fieldCol(ty, p, ld.a, n, n2, mix(0.5, fine, 0.35), dist);
@@ -133,7 +150,7 @@ vec3 col = fieldCol(ty, p, ld.a, n, n2, mix(0.5, fine, 0.35), dist);
 float LA = ty == 1 || ty == 3 || ty == 4 ? ${Tex.Soil}.0 : ty == 2 ? ${Tex.Dirt}.0 : ty == 0 ? ${Tex.Weeds}.0 : ${Tex.Grass}.0;
 float LB = ty == 1 || ty == 4 ? ${Tex.Dirt}.0 : ty == 3 ? ${Tex.Dirt}.0 : ty == 0 ? ${Tex.Grass}.0 : ${Tex.Weeds}.0;
 gdx = dFdx(p); gdy = dFdy(p); bool det = dist < 140.0; bool dual = dist < 65.0;
-float k1 = dual ? texture(uNoise3, vec3(p * 0.047, 0.22)).r : 0.5;
+float k1 = dual ? grainN(p, 0.047, 0.22).r : 0.5;
 vec3 pc = vec3(1.0), t3; vec4 pn = vec4(0.0, 0.0, 0.6, 0.5), t4;
 if (det) { lay(p, LA, 2.7, k1, dual, pc, pn); float m0 = fine * 0.55 + n * 0.45; if (m0 > 0.36) { lay(p + 7.3, LB, 2.3, k1, dual, t3, t4); float mb = smoothstep(0.42, 0.6, m0 + (t4.w - pn.w) * 0.22); pc = mix(pc, t3, mb); pn = mix(pn, t4, mb); } float df = smoothstep(95.0, 140.0, dist); pc = mix(pc, vec3(1.0), df); }
 // No two fields are quite the same colour, even with the same thing growing in them.
@@ -141,7 +158,7 @@ if (ty != 5) col *= mix(vec3(0.76, 0.84, 0.78), vec3(1.2, 1.08, 0.96), mod(ld.a 
 // Wheels have gone the same way through the wheat every time it was sprayed.
 if (ty == 1) { float rw = ld.a > 0.5 ? p.x : p.y, fw = max(length(gdx), length(gdy)) + 0.05, t = abs(abs(mod(rw, 21.0) - 10.5) - 1.0); col = mix(col, uPal[13] * 0.8, (1.0 - smoothstep(0.32 - fw, 0.32 + fw, t)) * min(1.0, 0.5 / fw) * 0.8); }
 // Cattle walk in single file.
-if (ty == 0 && dist > 30.0) { float tr = abs(texture(uNoise3, vec3(p * 0.0057, 0.37)).r - 0.5); col = mix(col, mix(uPal[13], uPal[14], fine) * 0.85, smoothstep(0.0075, 0.003, tr) * smoothstep(30.0, 80.0, dist) * smoothstep(700.0, 300.0, dist) * 0.75 * smoothstep(0.4, 0.55, n)); }
+if (ty == 0 && dist > 30.0) { float tr = abs(grainN(p, 0.0057, 0.37).r - 0.5); col = mix(col, mix(uPal[13], uPal[14], fine) * 0.85, smoothstep(0.0075, 0.003, tr) * smoothstep(30.0, 80.0, dist) * smoothstep(700.0, 300.0, dist) * 0.75 * smoothstep(0.4, 0.55, n)); }
 col *= mix(vec3(1.0), pc, 0.9);
 float lawn = ty == 5 ? smoothstep(0.05, 0.1, ld.g) * (1.0 - smoothstep(0.2, 0.3, ld.g)) * smoothstep(2.0, 4.0, vRoad) : 0.0;
 // Between standing plants the ground is in their shade. Further off, ground and grass are one colour.
@@ -170,11 +187,11 @@ float scour = (1.0 - smoothstep(0.5, 1.25, length(p - uTPos.xz) / (uTR.x * 1.5 +
 col = mix(col, dirtC * 0.7, scour * 0.85); pn = mix(pn, dn, scour);
 float low = smoothstep(0.62, 0.3, n) ;
 col = mix(vec3(dot(col, vec3(0.3, 0.6, 0.1))), col, ty == 5 ? 0.7 : 0.84);
-float tuft = texture(uNoise3, vec3(p * 0.024, 0.52)).r, clump = texture(uNoise3, vec3(p * 0.09, 0.13)).r;
+float tuft = grainN(p, 0.024, 0.52).r, clump = grainN(p, 0.09, 0.13).r;
 col *= 0.62 + 0.42 * smoothstep(0.3, 0.68, tuft) + 0.36 * smoothstep(0.3, 0.7, clump) * (1.0 - 0.6 * sh);
-col = mix(col, col * vec3(1.22, 1.06, 0.78), smoothstep(0.45, 0.7, texture(uNoise3, vec3(p * 0.0031, 0.9)).r) * 0.7);
+col = mix(col, col * vec3(1.22, 1.06, 0.78), smoothstep(0.45, 0.7, grainN(p, 0.0031, 0.9).r) * 0.7);
 // Rain stands in the ditch, and it is damp there on any day.
-float dit = vRoad > 5.0 && vRoad < 12.0 && max(abs(p.x), abs(p.y)) > 290.0 ? smoothstep(5.0, 7.2, vRoad) * smoothstep(12.0, 8.6, vRoad) * smoothstep(0.44, 0.56, texture(uNoise3, vec3(p * 0.0071, 0.28)).r) : 0.0;
+float dit = vRoad > 5.0 && vRoad < 12.0 && max(abs(p.x), abs(p.y)) > 290.0 ? smoothstep(5.0, 7.2, vRoad) * smoothstep(12.0, 8.6, vRoad) * smoothstep(0.44, 0.56, grainN(p, 0.0071, 0.28).r) : 0.0;
 col *= 1.0 - 0.35 * dit;
 float puddle = uWet * low * smoothstep(0.75, 0.55, fine + (pn.w - 0.45) * 0.35); puddle = max(puddle, dit * smoothstep(0.62, 0.44, fine * 0.7 + clump * 0.3 - 0.12 * uWet) * clamp(uWet * 1.25 - 0.1, 0.0, 1.0)); gPud = puddle; gN = vec3(pn.x, 0.0, pn.y);
 col *= 1.0 - 0.38 * uWet;
@@ -195,11 +212,30 @@ vec3 normal = normalize((viewMatrix * vec4(wn, 0.0)).xyz); vec3 nonPerturbedNorm
     return m;
   }
 
-  update(cam: THREE.Vector3) {
+  update(cam: THREE.Vector3, frustum?: THREE.Frustum) {
+    const ahead = frustum && this.ahead(frustum);
     for (const r of this.rings) {
       const s = r.cell * 2;
       r.mesh.position.set(Math.round(cam.x / s) * s, 0, Math.round(cam.z / s) * s);
+      const [i, n] = ahead || [0, SLICES];
+      r.mesh.geometry.setDrawRange(r.from[i], r.from[i + n] - r.from[i]);
     }
+  }
+  /** Which slices can be in view: the first one and how many. Nothing if the ground right below or the sky right above is in view, because then it is all of them. */
+  private ahead({ planes: p }: THREE.Frustum): [number, number] | undefined {
+    if ([1, -1].some((up) => p.slice(0, 4).every((q) => q.normal.y * up >= 0))) return;
+    // The four corners of the view, by the compass. The right side is 0, the left 1, the bottom 2 and the top 3.
+    const corners = [0, 1].flatMap((a) => [2, 3].map((b) => { _c.crossVectors(p[a].normal, p[b].normal); return _c.dot(p[1 - a].normal) < 0 ? [-_c.x, -_c.z] : [_c.x, _c.z]; }));
+    const mid = Math.atan2(corners.reduce((s, c) => s + c[1] / hypot(c[0], c[1]), 0), corners.reduce((s, c) => s + c[0] / hypot(c[0], c[1]), 0));
+    let lo = 0, hi = 0;
+    for (const [x, z] of corners) {
+      const d = Math.atan2(Math.sin(Math.atan2(z, x) - mid), Math.cos(Math.atan2(z, x) - mid));
+      lo = Math.min(lo, d);
+      hi = Math.max(hi, d);
+    }
+    // The camera is up to a cell and a half off the middle, and points slide over by a cell where one ring hands over to the next: at the hole's edge that is 9 degrees.
+    const step = (Math.PI * 2) / SLICES, a = Math.floor((mid + lo - 0.16) / step), n = Math.ceil((mid + hi + 0.16) / step) - a;
+    return n >= SLICES ? undefined : [((a % SLICES) + SLICES) % SLICES, n];
   }
 }
 
@@ -239,7 +275,8 @@ export function buildRoads(land: Land, surf: Surfaces) {
       .replace('#include <common>', '#include <common>\nattribute vec4 aRoad; attribute vec2 aTan; varying vec4 vRoad; varying vec3 vW; varying vec2 vTan;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRoad = aRoad; vW = position; vTan = aTan;');
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', `#include <common>\nprecision highp sampler3D; uniform sampler3D uNoise3; uniform float uWet; uniform vec3 uPal[23]; varying vec4 vRoad; varying vec3 vW; varying vec2 vTan; float gR; float gPud; vec2 gNx; uniform vec3 uSunDir;
+      .replace('#include <common>', `#include <common>\nprecision highp sampler3D; uniform sampler3D uNoise3; ${GLSL_GRAIN}
+ uniform float uWet; uniform vec3 uPal[23]; varying vec4 vRoad; varying vec3 vW; varying vec2 vTan; float gR; float gPud; vec2 gNx; uniform vec3 uSunDir;
 ${GLSL_SURF}
 ${GLSL_HAIL}
 ${GLSL_WORN}
@@ -251,18 +288,18 @@ float aaL(float d, float w){ float f = fwidth(d) + 1e-4; return 1.0 - smoothstep
       .replace('#include <map_fragment>', `
 float x = vRoad.x, s = vRoad.y; int kind = int(floor(vRoad.z + 0.5)); float cr = vRoad.w;
 float hw = kind == 0 ? 4.6 : 3.6;
-vec2 p = vW.xz;
-float m = texture(uNoise3, vec3(p * 0.16, 0.9)).r;
-float edge = smoothstep(hw + 0.55, hw - 0.12, abs(x) + (m - 0.5) * (kind == 1 ? 1.5 : 0.8) + (kind == 1 ? (texture(uNoise3, vec3(p * 0.7, 0.3)).r - 0.5) * 0.7 : 0.0));
+vec2 p = vW.xz; grainFor(p);
+float m = grainN(p, 0.16, 0.9).r;
+float edge = smoothstep(hw + 0.55, hw - 0.12, abs(x) + (m - 0.5) * (kind == 1 ? 1.5 : 0.8) + (kind == 1 ? (grainN(p, 0.7, 0.3).r - 0.5) * 0.7 : 0.0));
 if (edge < 0.5) discard;
 float rdist = length(vViewPosition);
-float n = texture(uNoise3, vec3(p * 0.021, 0.2)).r, g = texture(uNoise3, vec3(p * 1.9, 0.6)).g;
+float n = grainN(p, 0.021, 0.2).r, g = grainN(p, 1.9, 0.6).g;
 vec3 col; float L0 = kind == 1 ? ${Tex.Dirt}.0 : ${Tex.Asphalt}.0; float ts = kind == 1 ? 2.9 : 2.3;
 vec2 q2 = mat2(0.79, 0.61, -0.61, 0.79) * p / (ts * 1.41); float tw = smoothstep(0.4, 0.6, m);
 vec3 tc = mix(sCol(p / ts, L0), sCol(q2, L0), tw); vec4 tn = mix(sNrm(p / ts, L0), sNrm(q2, L0), tw); gNx = tn.xy * (kind == 1 ? 1.0 : 0.7);
 float low = 0.0;
 if (kind == 1) {
-  float big = texture(uNoise3, vec3(p * 0.0083, 0.37)).r, mid = texture(uNoise3, vec3(p * 0.055, 0.66)).r, bad = smoothstep(0.42, 0.6, big + (mid - 0.5) * 0.4), bare, hole, t2 = abs(x - trackAt(s));
+  float big = grainN(p, 0.0083, 0.37).r, mid = grainN(p, 0.055, 0.66).r, bad = smoothstep(0.42, 0.6, big + (mid - 0.5) * 0.4), bare, hole, t2 = abs(x - trackAt(s));
   float crown = exp(-sq(t2 * 1.9)), bank = exp(-sq((abs(x) - 3.25) * 1.7));
   // How loose it is: thick in the middle and at the sides, scattered elsewhere, swept clean by tyres.
   float close = smoothstep(50.0, 10.0, rdist), h0 = 0.0; bare = exp(-sq((t2 - 0.95) * 2.7)); hole = 0.0;
@@ -287,7 +324,7 @@ if (kind == 1) {
   col = mix(col, mix(vec3(0.33, 0.27, 0.22), clay * 1.2, 0.35) * gv, st * 0.9); gNx = mix(gNx, gn.xy * 1.7 + gNx * 0.6, st);
   // Hollows gather shade and fine dark silt; the lips of ruts and holes are dusty.
   col *= 1.0 - 0.42 * hole - 0.16 * bare * (1.0 - smoothstep(0.35, 0.65, mid)) - 0.22 * exp(-sq((t2 - 0.62) * 7.0)) * close - 0.18 * exp(-sq((t2 - 1.3) * 7.0)) * close;
-  col *= 0.86 + 0.28 * smoothstep(0.35, 0.65, texture(uNoise3, vec3(p * 0.33, 0.12)).r);
+  col *= 0.86 + 0.28 * smoothstep(0.35, 0.65, grainN(p, 0.33, 0.12).r);
   // Even flat grey light has a side it comes from.
   { float sl = dot(-slopeW * close, normalize(uSunDir.xz)); col *= clamp(1.0 + 1.7 * sl, 0.55, 1.5); }
   // Straw and dead weeds caught on the crown and along the banks.
@@ -302,13 +339,14 @@ if (kind == 1) {
   col *= 1.0 - 0.22 * exp(-pow((abs(x) - 2.1) * 1.6, 2.0));
   float ck = 0.0;
   if (rdist < 50.0) {
-    vec2 wp = p + (vec2(m, texture(uNoise3, vec3(p * 0.16, 0.4)).r) - 0.5) * 1.6;
-    float bad = smoothstep(0.52, 0.66, texture(uNoise3, vec3(p * 0.012, 0.55)).r + (m - 0.5) * 0.25);
+    vec2 wp = p + (vec2(m, grainN(p, 0.16, 0.4).r) - 0.5) * 1.6;
+    float bad = smoothstep(0.52, 0.66, grainN(p, 0.012, 0.55).r + (m - 0.5) * 0.25);
     float w1 = smoothstep(0.25, 0.8, worn) * bad * 0.7;
     if (w1 > 0.01) ck += crk(wp * 2.1, 0.012) * w1;
     if (n >= 0.45) ck += crk(wp * 0.13, 0.004);
   }
-  float jt = abs(fract(s / 13.7 + 0.012 * sin(x * 2.3 + s)) - 0.5) * 13.7; ck = max(ck, 1.0 - smoothstep(0.012, 0.03, abs(jt - 6.8)));
+  float jt = abs(fract(s / 13.7 + 0.012 * sin(x * 2.3 + s)) - 0.5) * 13.7, jd = abs(jt - 6.8), jw = fwidth(s) + 0.4 * fwidth(x) + 0.018; // thinner than a pixel from a few cars' lengths on, and then its share of one
+  ck = max(ck, clamp((min(jd + 0.5 * jw, 0.021) - max(jd - 0.5 * jw, -0.021)) / jw, 0.0, 1.0));
   col *= 1.0 - 0.5 * clamp(ck, 0.0, 1.0) * clamp(1.0 - rdist / 60.0, 0.25, 1.0);
   vec2 pc = floor(vec2(x / 2.3, s / 7.0)); float ph = fract(sin(dot(pc, vec2(12.9, 78.2))) * 43758.5); if (ph > 0.93) col *= 0.66;
   float paintWear = smoothstep(0.2, 0.5, tn.w * 0.35 + g * 0.3 + m * 0.42) * (1.0 - 0.6 * clamp(ck, 0.0, 1.0));
@@ -322,7 +360,7 @@ if (kind == 1) {
   col = mix(col, lc, lines * paintWear * (1.0 - cr) * 0.92);
   gR = 0.72 + 0.25 * tn.z;
 }
-float dip = uWet > 0.01 ? texture(uNoise3, vec3(p * 0.035, 0.75)).r : 0.5;
+float dip = uWet > 0.01 ? grainN(p, 0.035, 0.75).r : 0.5;
 gPud = uWet * smoothstep(0.50, 0.40, dip - (kind == 1 ? low * 0.16 : 0.0)) * (kind == 1 ? 1.0 : 0.85);
 col *= 1.0 - uWet * 0.42 - gPud * 0.25;
 gR = mix(mix(gR, 0.42, uWet * 0.8), 0.045, gPud);
@@ -359,11 +397,15 @@ diffuseColor.rgb = col;`)
           tan.push(q.tx, q.tz);
           att.push(off, q.s, kindId[road.kind], q.cross);
         }
-        if (i < end) {
-          const w = across.length;
-          const b = (i - c) * w;
-          for (let k = 0; k < w - 1; k++) idx.push(b + k, b + k + 1, b + k + w, b + k + 1, b + k + w + 1, b + k + w);
+      }
+      // Three goes at the same strip, one after the other: with all its ruts for close by, and twice more with fewer pieces.
+      const w = across.length, last = end - c, from = [0];
+      for (const [skip, step] of [[1, 1], [dirt ? 3 : 2, 1], [dirt ? 6 : 3, 2]]) {
+        for (let i = 0; i < last; i += step) {
+          const a = i * w, b = Math.min(last, i + step) * w;
+          for (let k = 0; k < w - 1; k += skip) idx.push(a + k, a + k + skip, b + k, a + k + skip, b + k + skip, b + k);
         }
+        from.push(idx.length);
       }
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -371,9 +413,14 @@ diffuseColor.rgb = col;`)
       g.setAttribute('aTan', new THREE.Float32BufferAttribute(tan, 2));
       g.setAttribute('aRoad', new THREE.Float32BufferAttribute(att, 4));
       g.setIndex(idx);
-      const m = new THREE.Mesh(g, mat);
+      g.computeBoundingSphere();
+      const m = new THREE.Mesh(g, mat), { center: mid, radius } = g.boundingSphere!;
       m.receiveShadow = true;
       m.renderOrder = -20 + road.order;
+      m.onBeforeRender = (_r, _s, cam) => {
+        const e = cam.matrixWorld.elements, d = hypot(e[12] - mid.x, e[14] - mid.z) - radius, l = d < 170 ? 0 : d < 500 ? 1 : 2;
+        g.setDrawRange(from[l], from[l + 1] - from[l]);
+      };
       group.add(m);
     }
   }

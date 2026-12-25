@@ -116,6 +116,14 @@ export const BROKEN = {
     if (Math.abs(p.y) > 0.49 && hypot(p.x, p.z) > 0.1) p.y -= Math.sign(p.y) * r(1) * 0.12;
     p.x += 0.25 * Math.sin(p.y * 3 + seed);
   }),
+  /** A bale, a barrel or a small tank: still round, but out of true and worn at the rims. */
+  drum: (seed: number) => deform(new THREE.CylinderGeometry(0.5, 0.5, 1, 22, 3), seed, (p, r) => {
+    const a = Math.atan2(p.z, p.x), rim = Math.abs(p.y) > 0.49;
+    if (hypot(p.x, p.z) < 0.1) return;
+    const k = 1 + 0.035 * Math.sin(a * 2 + seed) + 0.018 * Math.sin(a * 5 + p.y * 4) - (rim ? 0.05 + 0.03 * r(1) : 0);
+    p.x *= k; p.z *= k;
+    if (!rim) p.y += (r(2) - 0.5) * 0.04;
+  }, false),
   /** Domes, tanks and round bushes: stove in and lumpy. */
   ball: (seed: number) => deform(new THREE.IcosahedronGeometry(0.5, 2), seed, (p, r) => {
     const a = 0.5 + 0.5 * Math.sin(p.x * 7 + seed) * Math.sin(p.y * 6 + 1) * Math.sin(p.z * 8 + 2);

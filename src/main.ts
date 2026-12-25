@@ -8,8 +8,9 @@ import { firstVisit, load, Quality, store } from './core/save';
 import { FaceCam } from './game/facecam';
 import { ALL, MISSIONS } from './game/missions';
 import { Game, Phase } from './game/game';
+import type { Car } from './game/population';
 import { guardMaterials } from './render/guard';
-import { Pace } from './render/pace';
+import { FLOOR, Pace } from './render/pace';
 import { View, ViewOpts } from './render/pipeline';
 import { pose } from './render/pose';
 import { warm } from './render/warm';
@@ -26,16 +27,19 @@ import { PLACE_IDS, PlaceId, PLACES } from './world/places';
 import { WIRE_VIEW } from './world/parts';
 import { World } from './world/world';
 
-interface Tier { tex: number; trees: number; grass: number; shadow: number; fx: number; dist: number; ratio: number; main: ViewOpts; pip: ViewOpts }
+/** `ratio` is how finely the scene is drawn against the page, `out` how finely the picture gathered from it is shown. */
+interface Tier { tex: number; trees: number; grass: number; shadow: number; fx: number; dist: number; ratio: number; out: number; main: ViewOpts; pip: ViewOpts }
 const TIERS: Record<Quality, Tier> = {
-  low: { tex: 512, trees: 0.5, grass: 0.3, shadow: 1024, fx: 0.4, dist: 1100, ratio: 0.8, main: { ao: 0, ssr: false, samples: 0, skySteps: 8, funnelSteps: 22, atmosScale: 0.35, bloomLevels: 3 }, pip: { samples: 0, skySteps: 5, funnelSteps: 12, atmosScale: 0.35, bloomLevels: 0 } },
-  medium: { tex: 1024, trees: 0.8, grass: 0.6, shadow: 2048, fx: 0.7, dist: 1700, ratio: 1, main: { ao: 6, ssr: true, samples: 0, skySteps: 11, funnelSteps: 28, atmosScale: 0.4, bloomLevels: 4 }, pip: { samples: 0, skySteps: 6, funnelSteps: 12, atmosScale: 0.35, bloomLevels: 0 } },
-  high: { tex: 1024, trees: 1, grass: 1, shadow: 2048, fx: 1, dist: 2600, ratio: 1, main: { ao: 8, ssr: true, samples: 0, skySteps: 14, funnelSteps: 34, atmosScale: 0.42, bloomLevels: 4 }, pip: { samples: 0, skySteps: 6, funnelSteps: 14, atmosScale: 0.35, bloomLevels: 0 } },
-  ultra: { tex: 1024, trees: 1.6, grass: 1.5, shadow: 4096, fx: 1.4, dist: 3600, ratio: 1.5, main: { ao: 12, ssr: true, samples: 2, skySteps: 20, funnelSteps: 52, atmosScale: 0.55, bloomLevels: 5 }, pip: { samples: 0, skySteps: 8, funnelSteps: 20, atmosScale: 0.42, bloomLevels: 0 } },
+  low: { tex: 512, trees: 0.5, grass: 0.3, shadow: 1024, fx: 0.4, dist: 1100, ratio: 0.8, out: 0.9, main: { steady: true, ao: 0, ssr: false, samples: 0, skySteps: 8, funnelSteps: 22, atmosScale: 0.35, rays: 0.5, bloomLevels: 3 }, pip: { samples: 0, skySteps: 5, funnelSteps: 12, atmosScale: 0.35, bloomLevels: 0 } },
+  medium: { tex: 1024, trees: 0.8, grass: 0.6, shadow: 2048, fx: 0.7, dist: 1700, ratio: 1, out: 1.25, main: { steady: true, ao: 6, ssr: true, samples: 0, skySteps: 11, funnelSteps: 28, atmosScale: 0.4, rays: 0.5, bloomLevels: 4 }, pip: { samples: 4, skySteps: 6, funnelSteps: 12, atmosScale: 0.35, bloomLevels: 0 } },
+  high: { tex: 1024, trees: 1, grass: 1, shadow: 2048, fx: 1, dist: 2600, ratio: 1, out: 1.5, main: { steady: true, ao: 8, ssr: true, samples: 0, skySteps: 14, funnelSteps: 34, atmosScale: 0.42, rays: 0.5, bloomLevels: 4 }, pip: { samples: 4, skySteps: 6, funnelSteps: 14, atmosScale: 0.35, bloomLevels: 0 } },
+  ultra: { tex: 1024, trees: 1.6, grass: 1.5, shadow: 4096, fx: 1.4, dist: 3600, ratio: 1.5, out: 2, main: { steady: true, ao: 12, ssr: true, samples: 0, skySteps: 20, funnelSteps: 52, atmosScale: 0.55, bloomLevels: 5 }, pip: { samples: 4, skySteps: 8, funnelSteps: 20, atmosScale: 0.42, bloomLevels: 0 } },
 };
 
 /** Middles of the truck and the trailer, from their own origins. */
 const BOX = [new THREE.Matrix4().makeTranslation(0, 0.9, 0), new THREE.Matrix4().makeTranslation(0, 1.6, 0)];
+/** What the truck fills, crew, masts and a cow on the roof included, and what the trailer does. They end a hand's breadth above the road, or its markings would hang about under the bumper. */
+const TRUCK_MID = new THREE.Vector3(0, 1.11, -0.05), TRUCK_HALF = new THREE.Vector3(1.45, 2.08, 3.05), TOW_MID = new THREE.Vector3(0, 2.25, 1.4), TOW_HALF = new THREE.Vector3(1.4, 2.19, 3.95), DISH_MID = new THREE.Vector3(0, 0.78, 0.4), DISH_HALF = new THREE.Vector3(1.32, 1.2, 0.9), DRUM_MID = new THREE.Vector3(0, 0.24, 0), DRUM_HALF = new THREE.Vector3(0.88, 0.3, 0.88);
 const $ = (id: string) => document.getElementById(id)!;
 const boot = async (msg: string, k: number) => {
   $('boot-msg').textContent = msg;
@@ -104,6 +108,7 @@ async function main() {
   const world = new World(r, tier.grass, tier.tex, tier.trees, at);
   await boot('Starting the truck', 0.75);
   const light = new Lighting(world.scene, tier.shadow);
+  world.lit = { at: light.sun.target.position, from: light.from };
   const wx = new Weather(world, tier.fx);
   const input = new Input(canvas);
   input.freeLook = save.mouse;
@@ -117,7 +122,7 @@ async function main() {
   game.vary = !manual;
   const view = new View(r, { ...tier.main });
   const pip = new View(r, tier.pip);
-  const cam2 = new View(r, { direct: true, samples: 0, skySteps: 0, funnelSteps: 0, atmosScale: 0, bloomLevels: 0 });
+  const cam2 = new View(r, { direct: true, samples: tier.pip.samples, skySteps: 0, funnelSteps: 0, atmosScale: 0, bloomLevels: 0 });
   let held: Phase = 'play';
   let last = performance.now();
 
@@ -136,6 +141,8 @@ async function main() {
         game.initActors();
       }
       const go = game.plan(m, stay);
+      // What belonged to the old place goes with it, and nothing of the new one has been drawn yet.
+      if (go.place !== world.place.id) ready.clear();
       if (go.place !== world.place.id && !manual) {
         // Building a place holds everything up for a second or two, so put the sign up first.
         $('boot').classList.remove('gone');
@@ -185,8 +192,9 @@ async function main() {
     shoot(full) {
       const small = pace.scale < 1;
       if (full && small) { whole = true; size(); }
-      for (let i = full ? 0 : 1; i < 2; i++) draw(0);
-      if (full && small) { whole = false; restore = true; }
+      // The picture builds up over several, and at a new size it starts from nothing.
+      for (let i = full ? 18 : 1; i > 0; i--) draw(0);
+      if (full && small) { whole = false; anew = true; }
     },
     leave() {
       game.outside(false);
@@ -256,29 +264,32 @@ async function main() {
     return t;
   };
 
-  const pace = new Pace(r.getContext() as WebGL2RenderingContext, `${save.quality} ${innerWidth}x${innerHeight}`, () => { size(); world.lush = [1, 0.65, 0.4][pace.trim]; });
+  const pace = new Pace(r.getContext() as WebGL2RenderingContext, `${save.quality} ${innerWidth}x${innerHeight}`, () => { anew = true; world.lush = [1, 0.65, 0.4][pace.trim]; });
   /** Full size for a picture, whatever the game is running at. */
   let whole = false;
-  /** Drop back to the working resolution after a full-size picture. */
-  let restore = false;
+  /** The next picture is to be of another size. Changing it any sooner would wipe the one on screen. */
+  let anew = false;
   const own = [new THREE.Matrix4(), new THREE.Matrix4()], last3 = new THREE.Vector3();
+  const near: Car[] = [];
   let rPip = { x: 0, y: 0, w: 1, h: 1 };
   let rFace = { x: 0, y: 0, w: 1, h: 1 };
-  /** Changes the size of the main picture and nothing else. Touching the canvas or the page here would show as a hitch. */
-  const size = () => {
+  /** Changes the size of the main picture and nothing else. Touching the page here would show as a hitch, and so does a new canvas, so that is made only for a big step, or if this is the time for it. */
+  const size = (exact = false) => {
     const pr = Math.min(devicePixelRatio, tier.ratio), k = whole ? 1 : pace.scale;
-    view.resize(innerWidth * pr * k, innerHeight * pr * k);
+    // A machine that has to draw a smaller picture should not have to work at showing it finer either, nor at the sky: what does not get smaller leaves too little to save.
+    const least = Math.min(1, tier.out) * Math.min(1, Math.max(0.8, 0.3 + k)), had = r.getPixelRatio(), want = Math.min(devicePixelRatio, Math.max(pr * k, least + (tier.out - least) * Math.min(1, Math.max(0, (k - 0.7) / 0.25))));
+    const out = !exact && k > FLOOR[2] && Math.abs(want - had) < 0.16 ? had : want;
+    if (had !== out) r.setPixelRatio(out);
+    view.resize(innerWidth * pr * k, innerHeight * pr * k, innerWidth * out, innerHeight * out, innerWidth * pr * Math.max(k, 0.85 * Math.min(1, k / 0.75)));
     WIRE_VIEW.value.set(view.w, view.h);
   };
   const layout = () => {
     const w = innerWidth, h = innerHeight;
-    const pr = Math.min(devicePixelRatio, tier.ratio);
-    r.setPixelRatio(pr);
     r.setSize(w, h, false);
-    size();
+    size(true);
     const p = hud.pip.getBoundingClientRect();
     const f = hud.face.getBoundingClientRect();
-    const subPr = Math.min(pr, 1);
+    const subPr = Math.min(devicePixelRatio, tier.ratio, 1);
     if (p.width) {
       rPip = { x: p.x, y: p.y, w: p.width, h: p.height };
       pip.resize(p.width * subPr, p.height * subPr);
@@ -303,6 +314,7 @@ async function main() {
   const projView = new THREE.Matrix4();
   const look2 = () => ({ ...light.mood.look, bloom: 0 });
   const draw = (dt: number) => {
+    if (anew) { anew = false; size(); }
     const m = light.mood, still = frame === 0 || dt === 0;
     world.scene.environment = env(m);
     world.scene.environmentIntensity = m.look.night ? 0.5 : 0.38;
@@ -319,6 +331,21 @@ async function main() {
     r.shadowMap.needsUpdate = true;
     pose(world.scene);
     pose(wx.scene);
+    if (view.steady) {
+      const st = view.steady, c = game.cam.position;
+      st.begin();
+      if (last3.distanceToSquared(c) >= 12) st.cut();
+      for (const [o, mid, half] of game.hero.loose) st.follow(o, mid, half);
+      st.follow(game.hero.root, TRUCK_MID, TRUCK_HALF);
+      if (game.trailer.on) st.follow(game.trailer.dish, DISH_MID, DISH_HALF), st.follow(game.trailer.group, TOW_MID, TOW_HALF);
+      for (const q of game.probes) if (q.loose) st.follow(q.drum, DRUM_MID, DRUM_HALF);
+      near.length = 0;
+      for (const q of game.traffic.cars) if (q.on && q.p.distanceToSquared(c) < 4900) near.push(q);
+      near.sort((a, b) => a.p.distanceToSquared(c) - b.p.distanceToSquared(c));
+      for (let i = 0; i < Math.min(6, near.length); i++) st.follow(near[i].group, near[i].mid, near[i].half);
+    }
+    view.step = dt;
+    view.care = whole ? 1 : [1, 0.86, 0.72][pace.trim];
     view.wantBack = game.shield.see(game.cam.position);
     view.render(world.scene, wx.scene, game.cam);
     const u = view.pFinal.u;
@@ -350,7 +377,10 @@ async function main() {
         h.cabin.visible = h.weed.root.visible = h.driver.root.visible = game.crowd.group.visible = false;
         world.setPipDetail(false);
         try {
+          // Wires and posts are at least one pixel wide, and here that is one of the mirror's.
+          WIRE_VIEW.value.set(pip.w, pip.h);
           pip.render(world.scene, null, game.pipCam);
+          WIRE_VIEW.value.set(view.w, view.h);
         } finally {
           h.cabin.visible = wasCab;
           h.weed.root.visible = wasWeed;
@@ -382,7 +412,7 @@ async function main() {
     layout();
     game.hero.weed.setDetail('full');
     frame = 0;
-    warm(r, [{ scene: world.scene, cam: game.cam, target: view.scene }, { scene: wx.scene, cam: game.cam, target: view.comp }], [world.debris.group, game.traffic.group, game.cattle.group, game.crowd.group, game.trailer.group], () => draw(1 / 60));
+    warm(r, [{ scene: world.scene, cam: game.cam, target: view.scene }, { scene: wx.scene, cam: game.cam, target: view.front }, { scene: world.scene, cam: game.pipCam, target: pip.scene }], [world.debris.group, game.traffic.group, game.cattle.group, game.crowd.group, game.trailer.group], () => draw(1 / 60));
     game.hero.weed.setDetail(near);
     game.cine = cine;
   };
@@ -420,7 +450,6 @@ async function main() {
     last = now;
     const dt = Math.min(0.05, pace.step(raw)), t0 = performance.now();
     menu.poll();
-    if (restore && !(restore = false)) size();
     if (photo.on) photo.update(dt);
     game.update(dt);
     U.uTime.value += game.phase === 'paused' ? 0 : dt;
@@ -429,7 +458,7 @@ async function main() {
     pace.end();
     if (!photo.on && game.phase !== 'paused') pace.note(raw, performance.now() - t0);
   };
-  if (import.meta.env.DEV) Object.assign(window, { bu: { missions: ALL, game, world, wx, view, r, menu, photo, save, draw, tick, U, input, snd, voice, light, THREE, pace, get scale() { return pace.scale; }, set scale(v: number) { pace.lock(v); } } });
+  if (import.meta.env.DEV) Object.assign(window, { bu: { missions: ALL, game, world, wx, view, r, menu, photo, save, draw, tick, U, input, snd, voice, light, THREE, pace, get scale() { return pace.scale; }, set scale(v: number) { pace.lock(v); size(); } } });
   document.title = 'Back up!';
   if (!manual) requestAnimationFrame(tick);
 }

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { U } from './shared';
 import type { Look } from '../render/pipeline';
 import { NIGHT } from '../world/parts';
+import { SUN_R } from '../world/textures';
 
 export interface Mood {
   horizon: string; zenith: string; dark: string; light: string; dust: string;
@@ -80,7 +81,7 @@ export class Lighting {
   /** The local dirt against the red dirt at home. It is what the dust is made of. */
   readonly soil = new THREE.Color(1, 1, 1);
   /** Where the main light comes from, which is not where the sun is when cloud is in the way. */
-  private from = new THREE.Vector3(0, 1, 0);
+  readonly from = new THREE.Vector3(0, 1, 0);
 
   constructor(scene: THREE.Scene, shadow: number) {
     scene.add(this.hemi, this.sun, this.sun.target, this.bolt, this.bolt.target);
@@ -88,12 +89,15 @@ export class Lighting {
       this.sun.castShadow = true;
       this.sun.shadow.mapSize.set(shadow, shadow);
       const c = this.sun.shadow.camera;
-      c.left = c.bottom = -62;
-      c.right = c.top = 62;
+      c.left = c.bottom = -SUN_R;
+      c.right = c.top = SUN_R;
       c.near = 1;
       c.far = 420;
       this.sun.shadow.normalBias = 0.05;
       this.sun.shadow.bias = -0.0004;
+      // The radius carries the turn of the pattern in its last few bits, see textures.ts.
+      let soft = 1;
+      Object.defineProperty(this.sun.shadow, 'radius', { get: () => soft + U.uTick.value / 1024, set: (v: number) => { soft = Math.round(v * 64) / 64; } });
     }
   }
 
@@ -126,7 +130,7 @@ export class Lighting {
 
   update(focus: THREE.Vector3) {
     // The shadow picture moves in steps of exactly one of its own pixels, across and up as the light sees it, so shadow edges stand still as the truck moves.
-    const t = this.sun.target.position, z = this.from, x = _x.set(z.z, 0, -z.x).normalize(), y = _y.crossVectors(z, x), px = 124 / this.sun.shadow.mapSize.x;
+    const t = this.sun.target.position, z = this.from, x = _x.set(z.z, 0, -z.x).normalize(), y = _y.crossVectors(z, x), px = (2 * SUN_R) / this.sun.shadow.mapSize.x;
     const a = Math.round(focus.dot(x) / px) * px, b = Math.round(focus.dot(y) / px) * px, c = Math.round(focus.dot(z) / 4) * 4;
     t.set(0, 0, 0).addScaledVector(x, a).addScaledVector(y, b).addScaledVector(z, c);
     this.sun.position.copy(t).addScaledVector(z, 200);

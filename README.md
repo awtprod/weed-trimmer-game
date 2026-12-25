@@ -31,6 +31,7 @@ Needs WebGL 2. If it runs slowly it lowers its own resolution; Settings has four
 |---|---|
 | `src/game/game.ts` | Rules, scoring, camera, what Weed reacts to |
 | `src/game/missions.ts` | The eight missions, endless and open chase: goals, storm, traffic, medal scores |
+| `src/render/` | How a frame is put together; `steady.ts` gathers it over several, so wires, aerials and leaves hold still |
 | `src/storm/` | Tornado movement, cloud and funnel ray-marcher, rain, hail, lightning, light moods |
 | `src/world/` | Terrain, roads, buildings, crops, trees, wires, and how they break |
 | `src/world/country.ts` | Gates, tractors, pylons, ponds, old barns and the rest of the countryside |
@@ -65,6 +66,8 @@ These drive the real game in Chrome with a GPU. Start the dev server first.
     node tools/ui.mjs d                         # walks every menu; SIZE=390x844 for a phone
     URL=http://… node tools/careless.mjs        # corrupt save, key mashing, resize, pause, fail, retry
     node tools/perf.mjs high,medium             # real-time frame rate
+    node tools/settle.mjs                       # how a slow machine finds the picture size it can hold, and how many frames come late
+    node tools/stalls.mjs                       # nothing may still be built once play has begun, or the picture stops for a moment
     node tools/human.mjs backup 60 full,off ok  # late, clumsy key presses: share of time on the road per steering help
     node tools/wind.mjs 160                     # measures the wind and what it does to parked cars, against the papers
     node tools/speed.mjs                        # speed and storm distance for each pedal
@@ -73,6 +76,7 @@ These drive the real game in Chrome with a GPU. Start the dev server first.
     node tools/look-deal.mjs events            # pictures of the surprises, or skies
     node tools/forward.mjs                      # the forward gear in every mission, and that it is still a bad way to escape
     node tools/mirror.mjs out.png               # flicker in the mirror over a long drive
+    node tools/flicker.mjs now title,drive      # how much the picture shimmers, against a very fine drawing of the same moments
     node tools/sky.mjs sky backup:300:low       # stills of the storm at a set distance
     node tools/film.mjs storm backup 8          # films the storm and measures how much it moves; --every 6 for a time lapse of its life
     node tools/road.mjs road backup cone,multi  # each tornado shape from the driver's view

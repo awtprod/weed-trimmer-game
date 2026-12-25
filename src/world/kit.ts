@@ -121,10 +121,10 @@ export function farmhouse(f: PartField, r: Rng, x: number, y: number, z: number,
   // Porch
   b.box(0, 0.35, d / 2 + 1.2, w * 0.8, 0.25, 2.3, Tex.BarnWood, '#9a8a76', { hold: 60 });
   b.box(0, 3.25, d / 2 + 1.25, w * 0.86, 0.12, 2.7, Tex.Shingle, roof, { rx: 0.13, hold: 32 });
-  for (let i = 0; i < 4; i++) b.box(-w * 0.37 + (i * w * 0.74) / 3, 1.8, d / 2 + 2.2, 0.15, 2.8, 0.15, Tex.Plain, TRIM);
+  for (let i = 0; i < 4; i++) b.box(-w * 0.37 + (i * w * 0.74) / 3, 1.74, d / 2 + 2.2, 0.15, 2.68, 0.15, Tex.Plain, TRIM);
   b.box(0, 3.0, d / 2 + 2.2, w * 0.8, 0.22, 0.14, Tex.Plain, TRIM, { hold: 34 });
   for (const s of [-1, 1]) {
-    b.box(s * w * 0.37, 3.12, d / 2 + 1.15, 0.12, 0.2, 2.2, Tex.Plain, TRIM, { hold: 34 });
+    b.box(s * w * 0.37, 3.11, d / 2 + 1.15, 0.12, 0.2, 2.2, Tex.Plain, TRIM, { rx: 0.13, hold: 34 });
     for (const ry of [1.32, 0.62]) b.box(s * w * 0.247, ry, d / 2 + 2.2, w * 0.247, 0.07, 0.09, Tex.Plain, TRIM);
     for (let i = 0; i < 9; i++) b.box(s * (w * 0.135 + ((i + 0.5) / 9) * w * 0.225), 0.97, d / 2 + 2.2, 0.045, 0.66, 0.045, Tex.Plain, TRIM, { hold: 30 });
     b.box(s * w * 0.37, 0.8, d / 2 + 2.2, 0.21, 0.7, 0.21, Tex.Plain, TRIM);
@@ -221,9 +221,17 @@ export function barn(f: PartField, r: Rng, x: number, y: number, z: number, rot:
       b.box(s * (w / 2 - lw / 2 + 0.12), h + lh / 2, zz, 0.12, hypot(lw, lh) + 0.5, (d + 0.8) / n, Tex.Corrugated, red ? '#b9bcb8' : '#7f3a30', { rz: s * Math.atan2(lw, lh), hold: 34 });
       b.box(s * (uw / 2), h + lh + uh / 2, zz, hypot(uw, uh) + 0.1, 0.12, (d + 0.8) / n, Tex.Corrugated, red ? '#c4c7c2' : '#8a4034', { rz: -s * Math.atan2(uh, uw), hold: 31 });
     }
+  // The ends under it: upright boards sawn off in steps below the steep slope, and painted boards along the roof line to hide the steps.
+  const ls = hypot(lw, lh), us = hypot(uw, uh), cut = 6;
   for (const s of [-1, 1]) {
-    b.box(0, h + lh / 2, s * (d / 2 - 0.05), w - lw, lh, 0.14, Tex.BarnWood, col, { hold: 40 });
-    b.add('prism', 0, h + lh + uh / 2, s * (d / 2 - 0.05), uw * 2, uh, 0.14, Tex.BarnWood, col, { hold: 38 });
+    const z = s * (d / 2 - 0.05), trim = s * (d / 2 + 0.08);
+    b.box(0, h + lh / 2, z, uw * 2, lh, 0.14, Tex.BarnWood, col, { hold: 40 });
+    b.add('prism', 0, h + lh + uh / 2, z, uw * 2, uh, 0.14, Tex.BarnWood, col, { hold: 38 });
+    for (const q of [-1, 1]) {
+      for (let i = 1; i < cut; i++) b.box(q * (w / 2 - ((i + 0.5) / cut) * lw), h + (i / cut) * lh * 0.5, z, lw / cut, (i / cut) * lh, 0.14, Tex.BarnWood, col, { hold: 37 });
+      b.box(q * (w / 2 - lw / 2 - (lh / ls) * 0.125), h + lh / 2 - (lw / ls) * 0.125, trim, 0.39, ls + 0.15, 0.07, Tex.Plain, TRIM, { rz: q * Math.atan2(lw, lh), hold: 33 });
+      b.box(q * (uw / 2 - (uh / us) * 0.1), h + lh + uh / 2 - (uw / us) * 0.1, trim, us + 0.05, 0.22, 0.07, Tex.Plain, TRIM, { rz: -q * Math.atan2(uh, uw), hold: 32 });
+    }
   }
   b.box(0, h + lh + uh + 0.6, 0, 1.5, 1.2, 1.5, Tex.BarnWood, TRIM, { hold: 32 });
   b.add('cone', 0, h + lh + uh + 1.7, 0, 2.1, 1, 2.1, Tex.Corrugated, '#8d9490', { hold: 30 });
@@ -250,11 +258,16 @@ export function shed(f: PartField, r: Rng, x: number, y: number, z: number, rot:
   const w = r.range(5, 8);
   const d = r.range(5, 9);
   const c = r.pick(['#8c9a96', '#b3a78f', '#7a8a78', '#a59a8c']);
-  wall(b, -w / 2, -d / 2, w / 2, -d / 2, 0, 3, Tex.Corrugated, c);
-  wall(b, -w / 2, -d / 2, -w / 2, d / 2, 0, 3, Tex.Corrugated, c);
-  wall(b, w / 2, -d / 2, w / 2, d / 2, 0, 3, Tex.Corrugated, c);
+  // One roof falling towards the door, so the back wall stands taller and the sides are filled up to the slope.
+  const lean = 0.08, rise = Math.tan(lean) * d, low = 2.95, under = low + rise / 2 + 0.01, fill = rise + 0.12;
+  wall(b, -w / 2, -d / 2, w / 2, -d / 2, 0, low + rise, Tex.Corrugated, c);
+  for (const s of [-1, 1]) {
+    wall(b, (s * w) / 2, -d / 2, (s * w) / 2, d / 2, 0, low, Tex.Corrugated, c);
+    b.box((s * w) / 2, under - fill / 2, 0, 0.2, fill, d + 0.16, Tex.Corrugated, c, { rx: lean, hold: 33 });
+    b.box(s * w * 0.425, low / 2, d / 2, w * 0.15, low, 0.18, Tex.Corrugated, c);
+  }
   b.box(0, 1.5, d / 2, w * 0.7, 2.9, 0.12, Tex.GarageDoor, '#d8d5cb', { hold: 32 });
-  b.box(0, 3.3, 0, w + 0.7, 0.12, d + 0.7, Tex.Corrugated, '#a5aaa6', { rx: 0.08, hold: 30 });
+  b.box(0, under + 0.06, 0, w + 0.7, 0.12, d + 0.7, Tex.Corrugated, '#a5aaa6', { rx: lean, hold: 30 });
   b.collide(0, 0, w / 2, d / 2, 3.4, 1e6);
   return b.st;
 }
@@ -271,9 +284,18 @@ export function mobileHome(f: PartField, r: Rng, x: number, y: number, z: number
   for (const q of [-1, 1]) b.box(0, 1.15, q * 2, 14.05, 0.3, 0.05, Tex.Plain, s, { hold: 30 });
   for (let i = 0; i < 4; i++) b.box(-5.4 + i * 3.6, 3.2, 0, 3.6, 0.14, 4.2, Tex.Corrugated, '#cfd2cc', { hold: 36 });
   for (const q of [-5, -2, 4.6]) win(b, q, 2.05, 2.01, 1.2, 0.95, 'z', r.chance(0.7));
+  // At the back a bedroom, the bathroom and the kitchen.
+  for (const [q, w, y0] of [[-4.6, 1.2, 2.05], [-0.6, 0.6, 2.25], [3.4, 1.2, 2.05]]) win(b, q, y0, -2.01, w, w > 1 ? 0.95 : 0.55, 'z', q > 0);
   b.box(1.2, 1.7, 2, 0.95, 2.05, 0.08, Tex.Door, s, { hold: 30 });
   b.box(1.2, 0.35, 2.9, 1.7, 0.5, 1.5, Tex.BarnWood, '#8f7d68', { hold: 32 });
-  b.add('cyl', -7.9, 0.9, 0.4, 0.75, 1.7, 0.75, Tex.Plain, '#e6e6e0', { rz: Math.PI / 2 });
+  // Gas bottle on its blocks at the end, piped in through the wall.
+  b.add('cyl', -7.72, 0.86, 0.4, 0.75, 1.3, 0.75, Tex.Plain, '#e6e6e0', { rx: Math.PI / 2, hold: 42 });
+  for (const q of [-1, 1]) {
+    b.add('ball', -7.72, 0.86, 0.4 + q * 0.65, 0.75, 0.75, 0.5, Tex.Plain, '#e6e6e0', { hold: 42 });
+    b.box(-7.72, 0.26, 0.4 + q * 0.42, 0.62, 0.52, 0.2, Tex.Concrete, '#a7a297', { hold: 90 });
+  }
+  b.add('cyl', -7.72, 1.28, 0.4, 0.16, 0.16, 0.16, Tex.Plain, '#7d8280', { hold: 40 });
+  b.box(-7.4, 1.32, 0.4, 0.64, 0.04, 0.04, Tex.Plain, '#8b6a45', { hold: 40 });
   if (r.chance(0.6)) {
     // Porch flamingo
     b.box(3.4, 0.5, 3.6, 0.04, 0.9, 0.04, Tex.Plain, '#444444', { hold: 24 });
@@ -299,6 +321,7 @@ export function windmill(f: PartField, x: number, y: number, z: number, rot: num
   }
   b.box(0, H + 0.4, -1, 0.04, 0.9, 1.6, Tex.Corrugated, '#a83a2c', { hold: 27 });
   b.add('cyl', 2.6, 0.4, 0, 2.6, 0.8, 2.6, Tex.Corrugated, '#a3a8a4', { hold: 50 });
+  b.add('cyl', 2.6, 0.76, 0, 2.46, 0.1, 2.46, Tex.Plain, '#26322f', { hold: 50 });
   b.collide(0, 0, 0.9, 0, H, 900);
   return b.st;
 }
@@ -320,6 +343,17 @@ export function shop(f: PartField, r: Rng, x: number, y: number, z: number, rot:
     if (i === door) {
       b.box(cx, 1.35, d / 2 - 0.35, 1.2, 2.6, 0.1, Tex.Door, r.pick(AWN), { hold: 44 });
       b.box(cx, 3, d / 2 - 0.3, bw - 0.4, 0.7, 0.1, Tex.Window, '#ffffff', { hold: 40, emis: 0.7 });
+      // The doorway stands back from the street: a pane either side of the door, brick returns, a ceiling and a step.
+      const side = (bw - 1.2) / 2;
+      for (const s of [-1, 1]) {
+        b.box(cx + s * (0.6 + side / 2), 1.75, d / 2 - 0.35, side, 1.9, 0.08, Tex.Window, '#ffffff', { hold: 38, emis: 0.7 });
+        b.box(cx + s * (0.6 + side / 2), 0.4, d / 2 - 0.34, side, 0.8, 0.12, Tex.BarnWood, '#4b3a32');
+        b.box(cx + s * 0.64, 1.35, d / 2 - 0.32, 0.09, 2.62, 0.14, Tex.BarnWood, '#4b3a32', { hold: 43 });
+        b.box(cx + s * (bw / 2 - 0.08), 1.75, d / 2 - 0.24, 0.16, 3.5, 0.34, Tex.Brick, col);
+      }
+      b.box(cx, 2.68, d / 2 - 0.31, bw - 0.3, 0.1, 0.16, Tex.BarnWood, '#4b3a32', { hold: 41 });
+      b.box(cx, 3.42, d / 2 - 0.22, bw - 0.1, 0.1, 0.42, Tex.Plain, '#cfc8b5', { hold: 42 });
+      b.box(cx, 0.1, d / 2 - 0.12, bw - 0.36, 0.24, 0.5, Tex.Concrete, '#a29d92', { hold: 200 });
     } else {
       b.box(cx, 0.35, d / 2, bw - 0.35, 0.7, 0.24, Tex.BarnWood, '#4b3a32');
       b.box(cx, 2, d / 2, bw - 0.35, 2.6, 0.12, Tex.Storefront, '#ffffff', { hold: 38, emis: r.chance(0.7) ? 0.8 : 0 });
@@ -364,6 +398,7 @@ export function gasStation(f: PartField, x: number, y: number, z: number, rot: n
     for (const s of [-1, 1]) b.box(-6.75 + i * 4.5, 5.45, 5 + s * 4.85, 4.5, 0.85, 0.12, Tex.Plain, i % 2 ? '#e0a92e' : '#b3372b', { hold: 32, emis: 0.35 });
     b.box(-6.75 + i * 4.5, 5.12, 5, 1.5, 0.06, 0.6, Tex.Plain, '#fff6df', { hold: 33, emis: 2 });
   }
+  for (const s of [-1, 1]) b.box(s * 9.06, 5.45, 5, 0.12, 0.85, 9.82, Tex.Plain, s > 0 ? '#e0a92e' : '#b3372b', { hold: 32, emis: 0.35 });
   for (const px of [-6, 0, 6]) {
     b.box(px, 0.2, 5, 1.3, 0.3, 4, Tex.Concrete, '#d2cdbf', { hold: 90 });
     for (const s of [-1, 1]) {
@@ -452,7 +487,9 @@ export function hayBale(f: PartField, x: number, y: number, z: number, rot: numb
 export function mailbox(f: PartField, r: Rng, x: number, y: number, z: number, rot: number): Structure {
   const b = new Builder(f, 'mailbox', x, y, z, rot, 0.6);
   b.box(0, 0.55, 0, 0.1, 1.2, 0.1, Tex.BarnWood, '#8a7a66', { hold: 34 });
-  b.box(0, 1.2, 0, 0.24, 0.26, 0.52, Tex.Plain, r.pick(['#2d2f30', '#c8ccc9', '#7b2f29', '#2c4f6b']), { hold: 30 });
+  const tin = r.pick(['#2d2f30', '#c8ccc9', '#7b2f29', '#2c4f6b']);
+  b.box(0, 1.16, 0, 0.24, 0.17, 0.52, Tex.Plain, tin, { hold: 30 });
+  b.add('cyl', 0, 1.245, 0, 0.24, 0.52, 0.24, Tex.Plain, tin, { rx: Math.PI / 2, hold: 30 });
   b.box(0.14, 1.32, 0.1, 0.03, 0.22, 0.05, Tex.Plain, '#d0342c', { hold: 30 });
   b.collide(0, 0, 0.2, 0, 1.3, 25);
   return b.st;
@@ -470,15 +507,19 @@ export function propane(f: PartField, x: number, y: number, z: number, rot: numb
   return b.st;
 }
 
-export function guardrail(f: PartField, x: number, y: number, z: number, rot: number, bridge: boolean): Structure {
+/** One length of rail or parapet, `len` long and tilted by `dip` with the road. */
+export function guardrail(f: PartField, x: number, y: number, z: number, rot: number, bridge: boolean, len = 4.1, dip = 0): Structure {
   const b = new Builder(f, 'rail', x, y, z, rot, 2.2);
   if (bridge) {
-    b.box(0, 0.5, 0, 0.35, 1, 4.1, Tex.Concrete, '#b9b4a7', { hold: 95 });
-    b.box(0, 1.15, 0, 0.12, 0.12, 4.1, Tex.Plain, '#8d918d', { hold: 80 });
+    b.box(0, 0.5, 0, 0.35, 1, len, Tex.Concrete, '#b9b4a7', { rx: dip, hold: 95 });
+    b.box(0, 1.15, 0, 0.12, 0.12, len, Tex.Plain, '#8d918d', { rx: dip, hold: 80 });
+    b.box(0, 1.05, 0, 0.1, 0.2, 0.1, Tex.Plain, '#8d918d', { hold: 80 });
     b.collide(0, 0, 0.18, 2.05, 1.2, 1e6);
   } else {
     b.box(0, 0.4, 1.6, 0.14, 0.95, 0.14, Tex.BarnWood, '#7f6f5c', { hold: 70 });
-    b.box(0.08, 0.68, 0, 0.07, 0.32, 4.1, Tex.Corrugated, '#c9cdc9', { hold: 60 });
+    // Pressed steel: two rolls along the rail with a valley between.
+    b.box(0.08, 0.68, 0, 0.03, 0.3, len, Tex.Plain, '#aeb3af', { rx: dip, hold: 60 });
+    for (const q of [-1, 1]) b.add('cyl', 0.1, 0.68 + q * 0.085, 0, 0.09, len, 0.13, Tex.Plain, '#bfc4c0', { rx: Math.PI / 2 + dip, hold: 60 });
     b.collide(0, 0, 0.12, 2.05, 0.9, 1500);
   }
   return b.st;
@@ -556,7 +597,8 @@ export function meter(f: PartField, x: number, y: number, z: number, rot: number
   const b = new Builder(f, 'bench', x, y, z, rot, 0.4);
   b.add('cyl', 0, 0.55, 0, 0.06, 1.1, 0.06, Tex.Plain, '#6f7572', { hold: 55 });
   b.box(0, 1.2, 0, 0.17, 0.28, 0.13, Tex.Plain, '#3c4442', { hold: 50 });
-  b.add('cyl', 0, 1.35, 0, 0.17, 0.13, 0.17, Tex.Plain, '#aab0ac', { rx: Math.PI / 2, hold: 50 });
+  b.add('cyl', 0, 1.34, 0, 0.17, 0.15, 0.17, Tex.Plain, '#aab0ac', { rx: Math.PI / 2, hold: 50 });
+  b.box(0, 1.36, 0, 0.11, 0.05, 0.156, Tex.Plain, '#20282a', { hold: 50 });
   b.collide(0, 0, 0.06, 0.06, 1.3, 25);
   return b.st;
 }

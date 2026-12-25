@@ -46,28 +46,30 @@ void main(){ vP = aFlat; vec4 mv = modelViewMatrix * vec4(position, 1.0); vZ = m
   vAx = vec4(normalize((modelViewMatrix * vec4(1.0, 0.0, 0.0, 0.0)).xy + 1e-5), normalize((modelViewMatrix * vec4(0.0, ${(RISE / TALL).toFixed(4)}, ${(-RUN / TALL).toFixed(4)}, 0.0)).xy + 1e-5));
   gl_Position = projectionMatrix * mv; }`,
       fragmentShader: `precision highp float;
-uniform mat4 projectionMatrix; uniform sampler2D uDepthTex; uniform sampler2D uBack; uniform vec2 uRes;
+uniform mat4 projectionMatrix; uniform sampler2D uDepthTex; uniform sampler2D uBack; uniform vec2 uRes; uniform float uFlat;
 uniform vec4 uAt[${MAX}]; uniform int uN; uniform float uWetGlass; uniform vec2 uWipe; uniform float uDry; uniform float uTime; uniform vec3 uHorizon; uniform vec3 uCloudLight; uniform float uFlash;
 varying vec2 vP; varying float vZ; varying vec4 vAx;
 float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 vec2 h2(vec2 p){ return fract(sin(vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)))) * 43758.5453); }
+// A line as wide as it is, or a pixel each way and that much fainter. Its shape adds up to the same wherever it falls between the pixels, so it does not crawl as the truck shakes.
+float line(float d, float w, float px){ float r = max(w, px); return max(0.0, 1.0 - abs(d) / r) * min(1.0, 1.5 * w / r + 0.12); }
 // x light caught by the break, y dark edge beside it, z crushed glass.
 vec3 crack(vec2 p, vec4 c, float px){
   vec2 d = p - c.xy; float r = length(d), R = c.z; if (r > R) return vec3(0.0);
-  float sd = c.w, n = floor(6.0 + 5.0 * h(vec2(sd, 1.0)) + min(R, 0.8) * 9.0), w = 0.0005 + px * 0.7;
+  float sd = c.w, n = floor(6.0 + 5.0 * h(vec2(sd, 1.0)) + min(R, 0.8) * 9.0), w = 0.0013;
   float a = atan(d.y, d.x) / 6.28318 + 0.5; a += (sin(r * 31.0 + sd) * 0.55 + sin(r * 83.0 + sd * 3.0) * 0.25 + sin(r * 211.0 + sd * 7.0) * 0.12) * 0.011 / (0.35 + r * 3.0);
   float s = fract(a) * n, id = floor(s), j = 0.25 + 0.5 * h(vec2(id, sd)), da = (s - id - j) / n * 6.28318 * r;
   float len = R * (0.28 + 0.72 * h(vec2(id, sd + 3.0))), g = 0.35 + 0.65 * h(vec2(id + floor(r * 26.0 + 3.0 * h(vec2(id, sd))), sd + 5.0));
-  float on = smoothstep(len, len * 0.9, r), k = smoothstep(w, w * 0.25, abs(da)) * on * g, dk = smoothstep(w * 2.2, w * 0.6, abs(da - w * 1.6)) * on;
+  float on = smoothstep(len, len * 0.9, r), k = line(da, w, px) * on * g, dk = line(da - 1.2 * max(w, px), w, px) * on;
   // Farther out the long ones fork.
   float s2 = fract(a + 0.013 * (r / max(R, 0.01))) * n * 2.0, i2 = floor(s2), d2 = (s2 - i2 - 0.25 - 0.5 * h(vec2(i2, sd + 9.0))) / n * 3.14159 * r;
   float o2 = smoothstep(R * 0.22, R * 0.27, r) * step(r, R * (0.3 + 0.5 * h(vec2(i2, sd + 11.0)))) * step(0.45, h(vec2(i2, sd + 13.0)));
-  k = max(k, smoothstep(w * 0.8, w * 0.2, abs(d2)) * o2 * 0.7);
+  k = max(k, line(d2, w * 0.8, px) * o2 * 0.7);
   // Rings run straight from one ray to the next, so they are a web and not circles.
   float s3 = s - j, side = floor(s3), f3 = fract(s3) - 0.5, rr = r * (1.0 - 1.6 * f3 * f3 / n), q = pow(rr / (R * 0.55), 0.62) * 5.0 + 0.35 * h(vec2(side, sd)), ri = floor(q + 0.5);
   float grow = 0.62 * 5.0 * pow(max(rr, 1e-4) / (R * 0.55), -0.38) / (R * 0.55);
-  k = max(k, smoothstep(w, w * 0.25, abs(q - ri) / grow) * step(ri, 5.0) * step(0.5, ri) * step(0.3 + 0.09 * ri, h(vec2(side * 3.0 + ri, sd + 17.0))) * (0.3 + 0.7 * h(vec2(side, ri + sd))));
-  float core = 0.004 + 0.018 * min(R, 1.0), pw = smoothstep(core, core * 0.35, r * (0.75 + 0.5 * h(floor(p * 900.0) + sd)));
+  k = max(k, line((q - ri) / grow, w, px) * step(ri, 5.0) * step(0.5, ri) * step(0.3 + 0.09 * ri, h(vec2(side * 3.0 + ri, sd + 17.0))) * (0.3 + 0.7 * h(vec2(side, ri + sd))));
+  float core = 0.004 + 0.018 * min(R, 1.0), pw = smoothstep(core + px * 0.5, core * 0.35, r * mix(1.0, 0.75 + 0.5 * h(floor(p * 900.0) + sd), clamp(1.5 - px * 900.0, 0.0, 1.0)));
   return vec3(k, dk * 0.5, pw);
 }
 // How long since a blade last passed, in strokes; -1 beyond its reach. z is the distance to the blade.
@@ -78,41 +80,48 @@ vec3 wipe(vec2 p, float x){
   if (r > ${ARM} || r < 0.1 || k < 0.0 || k > 1.0) return vec3(-1.0, bl, arm);
   float t = acos(1.0 - 2.0 * k) / 6.28318; return vec3(min(fract(uWipe.x - t), fract(uWipe.x + t)), bl, arm);
 }
-// Water: xy which way it bends the view, z how much of it there is.
-vec3 water(vec2 p, float age){
-  vec3 o = vec3(0.0); float fill = clamp(age, 0.0, 1.0);
-  for (int l = 0; l < 3; l++){
-    float s = l == 0 ? 210.0 : l == 1 ? 95.0 : 46.0; vec2 g = p * s + float(l) * 7.3, id = floor(g), f = fract(g) - 0.5, r = h2(id);
+// Water: xy which way it bends the view, z how much of it there is, w how big a pixel is beside the drop. A drop smaller than a dot of the picture is as faint as it is small, or the glass would sparkle.
+vec4 water(vec2 p, float age, float px){
+  vec4 o = vec4(0.0); float fill = clamp(age, 0.0, 1.0);
+  for (int l = 0; l < 4; l++){
+    float s = l == 0 ? 215.0 : l == 1 ? 128.0 : l == 2 ? 78.0 : 44.0; if (px * s > 1.6) continue;
+    // Every size lies on a grid of its own, turned and bent a different way, or the drops would stand in rows.
+    float t = 0.55 + float(l) * 1.1; mat2 turn = mat2(cos(t), sin(t), -sin(t), cos(t)); vec2 g = turn * p * s + float(l) * 7.3; g += 0.55 * sin(g.yx * 0.71 + float(l)) + 0.16 * sin(g.yx * 1.9 + 1.3);
+    vec2 id = floor(g), f = fract(g) - 0.5, r = h2(id);
     float life = floor(uTime * 0.21 + r.x * 9.0); r = h2(id + life * 3.1);
-    float born = r.y * (l == 0 ? 0.8 : 1.25); if (r.x > (l == 0 ? 0.8 : l == 1 ? 0.5 : 0.24) * (0.4 + uWetGlass) || fill < born) continue;
-    float rad = (0.16 + 0.24 * r.x * 2.0) * min(1.0, 0.5 + (fill - born) * 6.0); vec2 d = f - (h2(id + 5.0) - 0.5) * (1.0 - 2.0 * rad) * 0.9; d.y *= 0.82 + 0.2 * r.y; float q = length(d) / rad;
-    if (q < 1.0) o = vec3(d / rad * (0.4 + 0.6 * q), smoothstep(1.0, 0.75, q));
+    float most = (l == 0 ? 0.8 : l == 1 ? 0.62 : l == 2 ? 0.42 : 0.24) * (0.4 + uWetGlass), born = r.y * (l == 0 ? 0.8 : 1.25); if (r.x > most || fill < born) continue;
+    float size = fract(r.x * 17.3), rad = (0.13 + 0.27 * size * size + 0.06 * r.y) * min(1.0, 0.5 + (fill - born) * 6.0); vec2 d = (f - (h2(id + 5.0 + life) - 0.5) * (1.0 - 2.0 * rad)) * turn; d.y *= 0.82 + 0.2 * r.y;
+    float q = length(d) / rad, e = px * s / rad, m = smoothstep(1.0 + 0.45 * e, 1.0 - max(0.25, 0.55 * e), q) * min(1.0, 1.5 / (e * e + 0.5));
+    if (m > o.z) o = vec4(d / rad * (0.4 + 0.6 * min(q, 1.0)), m, e);
   }
   // Drops grown heavy enough to run, each leaving a wet trail.
   { vec2 g = vec2(p.x * 34.0, p.y); float id = floor(g.x), r = h(vec2(id, 2.0)), sp = 0.10 + 0.22 * h(vec2(id, 4.0)), t = uTime * sp + r * 9.0, y = 0.72 - fract(t) * 0.8;
-    float on = step(h(vec2(id, floor(t))), uWetGlass * 0.42), x = fract(g.x) - 0.5 - 0.22 * sin(p.y * 40.0 + r * 20.0) - 0.1 * sin(p.y * 97.0 + r * 9.0); vec2 d = vec2(x / 34.0, p.y - y); d.y *= d.y > 0.0 ? 0.45 : 1.0; float q = length(d) / 0.0052;
-    if (on > 0.5 && fill > 0.1){ float tr = smoothstep(0.0019, 0.0012, abs(d.x)) * step(0.0, d.y) * smoothstep(0.16, 0.0, p.y - y); if (q < 1.0) o = vec3(d / 0.0052 * vec2(1.0, 1.0), smoothstep(1.0, 0.75, q)); else if (tr > o.z) o = vec3(d.x / 0.0019 * 0.6, 0.0, tr * 0.8); } }
+    float on = step(h(vec2(id, floor(t))), uWetGlass * 0.42), x = fract(g.x) - 0.5 - 0.22 * sin(p.y * 40.0 + r * 20.0) - 0.1 * sin(p.y * 97.0 + r * 9.0); vec2 d = vec2(x / 34.0, p.y - y); d.y *= d.y > 0.0 ? 0.45 : 1.0; float q = length(d) / 0.0052, e = px / 0.0052;
+    if (on > 0.5 && fill > 0.1 && e < 2.0){ float wt = max(0.0016, px * 0.5), tr = smoothstep(wt + max(0.0003, px * 0.4), wt - max(0.0004, px * 0.4), abs(d.x)) * min(1.0, 0.0016 / wt) * step(0.0, d.y) * smoothstep(0.16, 0.0, p.y - y), m = smoothstep(1.0 + 0.45 * e, 1.0 - max(0.25, 0.55 * e), q) * min(1.0, 1.5 / (e * e + 0.5));
+      if (m > o.z) o = vec4(d / 0.0052, m, e); else if (tr > o.z) o = vec4(d.x / 0.0019 * 0.6, 0.0, tr * 0.8, 9.0); } }
   return o;
 }
 void main(){
-  vec2 uv = gl_FragCoord.xy / uRes; float zs = -projectionMatrix[3][2] / (texture2D(uDepthTex, uv).r * 2.0 - 1.0 + projectionMatrix[2][2]); if (vZ < zs - 0.004) discard;
+  vec2 uv = gl_FragCoord.xy / uRes; float ds = texture2D(uDepthTex, uv).r, zs = uFlat > 0.5 ? -1.0 / max(ds, 1e-5) : -projectionMatrix[3][2] / (ds * 2.0 - 1.0 + projectionMatrix[2][2]); if (vZ < zs - 0.001 + 0.0008 * vZ) discard;
   vec2 p = vP; float px = max(length(dFdx(p)), length(dFdy(p))); vec3 sky = uCloudLight * 1.3 + uHorizon * 0.65 + uFlash * 0.5; vec4 o = vec4(0.0);
   vec3 a = wipe(p, ${PIV[0].toFixed(3)}), b = wipe(p, ${PIV[1].toFixed(3)});
   if (uWetGlass > 0.01){
     float age = a.x < 0.0 && b.x < 0.0 ? 1.5 : min(a.x < 0.0 ? 9.0 : a.x, b.x < 0.0 ? 9.0 : b.x) * uWipe.y * (0.45 + uWetGlass * 1.1); age = mix(age, 1.5, uDry);
-    vec3 w = water(p, age); vec2 n = w.x * vAx.xy + w.y * vAx.zw;
+    vec4 w = water(p, age, px); vec2 n = w.x * vAx.xy + w.y * vAx.zw;
     // Water left standing at the edges, out of the blades' reach, blurs what is behind it.
     float film = smoothstep(0.35, 1.4, age) * uWetGlass * 0.55, l = length(w.xy);
-    vec2 wav = (h2(floor(p * 70.0)) - 0.5) * 0.004;
+    vec2 wav = (h2(floor(p * 70.0)) - 0.5) * 0.004 * clamp(1.5 - px * 100.0, 0.0, 1.0);
     o = vec4(texture2D(uBack, uv + wav + vec2(0.0, 0.006)).rgb * 0.94, film);
-    vec3 dr = texture2D(uBack, clamp(uv - n * 0.13, 0.003, 0.997)).rgb * (1.12 - 0.55 * l * l * l) + sky * 0.35 * smoothstep(0.35, 0.0, length(w.xy - vec2(-0.25, 0.5))) * step(0.5, w.z);
+    // The glint on a drop is a third of its width. Too small to see, it is spread over a pixel and as much fainter, or it would blink on and off.
+    float gr = max(0.35, w.w * 0.9), glint = smoothstep(gr, 0.0, length(w.xy - vec2(-0.25, 0.5))) * 0.1225 / (gr * gr);
+    vec3 dr = texture2D(uBack, clamp(uv - n * 0.13, 0.003, 0.997)).rgb * (1.12 - 0.55 * l * l * l) + sky * 0.35 * glint;
     o = mix(o, vec4(dr, 1.0), w.z * 0.92);
   }
   vec3 c = vec3(0.0); for (int i = 0; i < ${MAX}; i++){ if (i >= uN) break; c = max(c, crack(p, uAt[i], px)); }
   o = mix(o, vec4(vec3(0.015), 1.0), c.y * 0.6);
   o = mix(o, vec4(sky * 0.85, 1.0), clamp(c.x * 0.95, 0.0, 1.0)); o = mix(o, vec4(sky * 0.72, 1.0), c.z * 0.85);
   float bl = min(a.y, b.y), ar = min(a.z, b.z);
-  float k = max(smoothstep(0.0075, 0.0055, bl), smoothstep(0.0075, 0.0055, ar)); o = mix(o, vec4(vec3(0.012) + sky * 0.05 * smoothstep(0.004, 0.0, abs(bl - 0.003)), 1.0), k);
+  float wb = max(0.0065, px * 0.6), eb = max(0.001, px * 0.5), k = max(smoothstep(wb + eb, wb - eb, bl), smoothstep(wb + eb, wb - eb, ar)) * min(1.0, 0.0065 / wb); o = mix(o, vec4(vec3(0.012) + sky * 0.05 * smoothstep(0.004, 0.0, abs(bl - 0.003)), 1.0), k);
   if (o.a < 0.004) discard; gl_FragColor = o;
 }`,
       transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,

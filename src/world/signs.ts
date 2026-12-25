@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Rng } from '../core/math';
+import { U } from '../storm/shared';
 
 export interface Sign { id: number; x: number; y: number; z: number; w: number; h: number; rot: number; alive: boolean }
 interface Cell { u: number; v: number; w: number; h: number }
@@ -164,6 +165,36 @@ export class Signs {
     return this.put(c, x, y, z, w, (w * 60) / 384, rot);
   }
 
+  /** The town's name painted round its water tower: a band that follows the ball, `a` wide and `h` high (half sizes), three times about. */
+  belt(name: string, a: number, h: number) {
+    const cv = document.createElement('canvas'), g = cv.getContext('2d')!, W = (cv.width = 2048), H = (cv.height = 128);
+    g.fillStyle = '#e8ece4';
+    g.fillRect(0, 0, W, H);
+    g.fillStyle = '#9c2f26';
+    for (const y of [0, H - 9]) g.fillRect(0, y, W, 9);
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    for (let i = 0; i < 3; i++) {
+      Signs.fit(g, name, W / 3 - 130, 92, 900);
+      g.fillText(name, ((i + 0.5) * W) / 3, H / 2 + 5);
+      g.beginPath();
+      g.arc((i * W) / 3, H / 2, 15, 0, 7);
+      if (!i) g.arc(W, H / 2, 15, 0, 7);
+      g.fill();
+    }
+    const tex = new THREE.CanvasTexture(cv), mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55 }), wide = (2 * Math.PI * a * H) / W / h / 2;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 8;
+    mat.onBeforeCompile = (s) => {
+      s.uniforms.uLod = U.uLod;
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uLod;').replace('#include <map_fragment>', 'diffuseColor *= texture2D(map, vMapUv, uLod);');
+    };
+    const m = new THREE.Mesh(new THREE.SphereGeometry(1, 64, 6, 0, Math.PI * 2, Math.PI / 2 - wide, wide * 2), mat);
+    m.scale.set(a + 0.03, h + 0.03, a + 0.03);
+    m.receiveShadow = true;
+    return m;
+  }
+
   tex!: THREE.Texture;
   build() {
     const tex = (this.tex = new THREE.CanvasTexture(this.canvas));
@@ -173,12 +204,13 @@ export class Signs {
     const rect = new Float32Array(this.list.length * 4);
     const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55 });
     mat.onBeforeCompile = (s) => {
+      s.uniforms.uLod = U.uLod;
       s.vertexShader = s.vertexShader
         .replace('#include <common>', '#include <common>\nattribute vec4 aRect; varying float vFace;')
         .replace('#include <uv_vertex>', '#include <uv_vertex>\nvMapUv = aRect.xy + uv * aRect.zw; vFace = normal.z;');
       s.fragmentShader = s.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying float vFace;')
-        .replace('#include <map_fragment>', 'if (vFace > 0.5) diffuseColor *= texture2D(map, vMapUv); else diffuseColor.rgb = vec3(0.32, 0.33, 0.33);')
+        .replace('#include <common>', '#include <common>\nvarying float vFace; uniform float uLod;')
+        .replace('#include <map_fragment>', 'if (vFace > 0.5) diffuseColor *= texture2D(map, vMapUv, uLod * 2.0); else diffuseColor.rgb = vec3(0.32, 0.33, 0.33);')
         .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += diffuseColor.rgb * 0.06;');
     };
     this.mesh = new THREE.InstancedMesh(geo, mat, this.list.length);
@@ -218,4 +250,9 @@ export const SHOPS = [
   ['Shear Delight Hair', '#5a3a63', '#ffe6f2'], ['Sod and Stuff', '#6e5a2a', '#fff4d0'], ['Dirt Cheap Records', '#2a2a2c', '#f2b632'], ['Leaf Me Alone Books', '#28434f', '#f1ead6'],
   ['Turf Wars Paintball', '#4a5a20', '#ffffff'], ['Mulch Municipal Court', '#c9c2b0', '#3a3a38'], ['Edge Lord Lawn Care', '#1f1f22', '#e8493a'], ['Pull Cord Saloon', '#59331d', '#ffdf9c'],
   ['Clippings: The Mulch Daily', '#e7e0ce', '#23231f'], ['Two Stroke Gym', '#a33b22', '#fff2dc'], ['Spool and Line Fabrics', '#3f5f78', '#fff7e6'], ['Compost Office', '#27406b', '#ffffff'],
+  ['Mower Better Blues Bar', '#1d2c4d', '#f0c75a'], ['Lawn Order Legal', '#4d4a42', '#f4efe0'], ['Weed It and Reap Seed', '#6b7a2c', '#fff9dc'], ['The Hot Air Cafe', '#b4532a', '#fff1d6'],
+  ['Wind Chime Emporium', '#4f7f86', '#fdf7e4'], ['Gone With It Antiques', '#6a3b2e', '#f7dfb0'], ['Trim and Proper Barber', '#23423f', '#f5ead0'], ['Dew Point Laundry', '#cfd9d6', '#26444d'],
+  ['Hail No Auto Glass', '#7d1f22', '#ffffff'], ['Funnel Cake Bakery', '#d9a9a0', '#4a2320'], ['Mulch Ado Theater', '#35203f', '#f3cf6b'], ['Sirens Beauty Supply', '#8c4668', '#fff0f4'],
+  ['Storm Door and Window', '#d4ccb6', '#3c3326'], ['Grass Roots Realty', '#2d5a37', '#fbf6df'], ['Cold Front Ice Cream', '#a9cdd6', '#1f3f55'], ['Rake and Bake Pizza', '#93281d', '#ffe9b8'],
+  ['Dull Blade Sharpening', '#17181c', '#7fd0d8'], ['The Leaning Tire', '#3a3d3f', '#f2efe6'], ['Clover Field Pharmacy', '#e4e1d3', '#2f6b3c'], ['Shed Happens Storage', '#59636b', '#ffffff'],
 ] as const;

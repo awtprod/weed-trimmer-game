@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clamp, hypot, smooth } from '../core/math';
+import { through } from '../render/steady';
 import { U } from '../storm/shared';
 import type { CarKind } from '../vehicle/cars';
 import type { Road } from '../world/roads';
@@ -257,7 +258,7 @@ export class Surprises {
     q.fly = { x0: g.tornado.x, y0, z0: g.tornado.z, x, z, t: 0, T };
     q.p.set(g.tornado.x, y0, g.tornado.z);
     q.w.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize().multiplyScalar(4.5);
-    const ring = new THREE.Mesh(this.geo, new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 0.35, 0.12), transparent: true, opacity: 0.9, depthTest: false }));
+    const ring = new THREE.Mesh(this.geo, through(new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 0.35, 0.12), opacity: 0.9, depthTest: false })));
     ring.position.set(x, g.world.land.ground(x, z) + 0.25, z);
     ring.renderOrder = 20;
     g.world.scene.add(ring);

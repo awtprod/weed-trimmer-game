@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clamp, hypot } from '../core/math';
+import { room } from '../render/fine';
 import { U, leanAt } from '../storm/shared';
 import { Land } from './land';
 import { BROKEN, Broken } from './broken';
@@ -74,9 +75,9 @@ export interface Piece {
 }
 
 /** What a loose piece is drawn as. A box that comes off a building is never still a box: it is a snapped board, a bent sheet, a slab of wall or rubble. */
-type Form = Broken | 'prism';
-const FORMS: Record<Form, { n: number; kinds: number }> = { board: { n: 340, kinds: 3 }, sheet: { n: 240, kinds: 3 }, slab: { n: 200, kinds: 2 }, chunk: { n: 170, kinds: 3 }, shard: { n: 260, kinds: 3 }, brick: { n: 260, kinds: 2 }, brickwork: { n: 60, kinds: 3 }, crate: { n: 40, kinds: 2 }, pole: { n: 160, kinds: 2 }, prism: { n: 90, kinds: 1 }, ball: { n: 60, kinds: 1 }, cone: { n: 60, kinds: 1 } };
-interface Pool { mesh: THREE.InstancedMesh; list: Piece[]; next: number; used: number; surf: THREE.InstancedBufferAttribute }
+type Form = Broken | 'prism' | 'tyre' | 'rim';
+const FORMS: Record<Form, { n: number; kinds: number }> = { board: { n: 340, kinds: 3 }, sheet: { n: 240, kinds: 3 }, slab: { n: 200, kinds: 2 }, chunk: { n: 170, kinds: 3 }, shard: { n: 260, kinds: 3 }, brick: { n: 260, kinds: 2 }, brickwork: { n: 60, kinds: 3 }, crate: { n: 40, kinds: 2 }, pole: { n: 160, kinds: 2 }, drum: { n: 60, kinds: 1 }, prism: { n: 90, kinds: 1 }, ball: { n: 60, kinds: 1 }, cone: { n: 60, kinds: 1 }, tyre: { n: 36, kinds: 1 }, rim: { n: 24, kinds: 1 } };
+interface Pool { mesh: THREE.InstancedMesh; list: Piece[]; next: number; used: number; surf: THREE.InstancedBufferAttribute; go: THREE.InstancedBufferAttribute; spin: THREE.InstancedBufferAttribute }
 const AX = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)];
 
 /** Pieces that have come loose. Integrated on the CPU, drawn instanced, recycled oldest first. */
@@ -97,10 +98,11 @@ export class Debris {
     });
     const zero = new THREE.Matrix4().makeScale(0, 0, 0);
     for (const form of Object.keys(FORMS) as Form[]) for (let kind = 0; kind < FORMS[form].kinds; kind++) {
-      const { n } = FORMS[form], prim: Prim = form === 'pole' ? 'cyl' : form in GEO ? (form as Prim) : 'box';
+      const { n } = FORMS[form], prim: Prim = form === 'pole' || form === 'drum' ? 'cyl' : form in GEO ? (form as Prim) : 'box';
       const geo = form in BROKEN ? BROKEN[form as Broken](kind + 1) : GEO[prim].clone();
       const surf = new THREE.InstancedBufferAttribute(new Float32Array(n * 2), 2);
       geo.setAttribute('iSurf', surf);
+      const [go, turn] = room(geo, n);
       const mesh = new THREE.InstancedMesh(geo, mat, n);
       mesh.frustumCulled = false;
       mesh.count = 0;
@@ -115,14 +117,15 @@ export class Debris {
         mesh.setColorAt(i, new THREE.Color(1, 1, 1));
       }
       this.pieces.push(...list);
-      (this.pools[form] ??= []).push({ mesh, list, next: 0, used: 0, surf });
+      (this.pools[form] ??= []).push({ mesh, list, next: 0, used: 0, surf, go, spin: turn });
       this.group.add(mesh);
     }
   }
 
-  spawn(p: Part, vel: THREE.Vector3, spin = 4, as?: Broken) {
+  spawn(p: Part, vel: THREE.Vector3, spin = 4, as?: Broken): void {
+    if (p.prim === 'cyl' && p.size.x > 2.2 && p.tex !== Tex.Hay) return this.peel(p, vel, spin);
     const size = [p.size.x, p.size.y, p.size.z], by = [0, 1, 2].sort((a, b) => size[b] - size[a]);
-    let form: Form = p.prim === 'cyl' ? 'pole' : p.prim === 'rock' ? 'chunk' : (p.prim as Form);
+    let form: Form = p.prim === 'cyl' ? (p.size.x > 0.5 && p.tex !== Tex.Bark ? 'drum' : 'pole') : p.prim === 'rock' ? 'chunk' : (p.prim as Form);
     _t.identity();
     if (p.prim === 'box') {
       const [l, m, t] = by.map((i) => size[i]);
@@ -154,7 +157,19 @@ export class Debris {
     pool.surf.needsUpdate = true;
     pool.mesh.setColorAt(d.slot, p.color);
     pool.mesh.instanceColor!.needsUpdate = true;
-    return d;
+  }
+  /** A bin or a tower is a skin with nothing in it. It opens up along its seams into curved sheets; nobody ever saw one fly by as a round lid. */
+  private peel(p: Part, vel: THREE.Vector3, spin: number) {
+    const D = p.size.x, H = p.size.y, R = Math.random, floor = H < 0.4 && D > 8, hoop = H < 0.4 && !floor, heavy = p.tex === Tex.Concrete;
+    const n = clamp(Math.round((Math.PI * D) / (heavy ? 3 : 2.3)), 4, 9), rows = clamp(Math.round(H / 3), 1, 3), way = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+    for (let i = 0; i < n; i++) for (let j = 0; j < rows; j++) {
+      const a = ((i + R() * 0.3) / n) * Math.PI * 2, r = floor ? D * (0.1 + 0.32 * R()) : D / 2, long = ((Math.PI * D) / n) * (hoop ? 0.5 + 0.5 * R() : 0.86 + 0.14 * R());
+      const size = floor ? new THREE.Vector3(1.6 + 2 * R(), H * 0.3, 1.4 + 1.4 * R()) : new THREE.Vector3(long, H / rows, hoop ? 0.05 : heavy ? 0.24 : 0.045);
+      way.set(Math.cos(a), 0, Math.sin(a));
+      const pos = way.clone().multiplyScalar(r).setY(((j + 0.5) / rows - 0.5) * H).applyQuaternion(p.quat).add(p.pos), v = way.applyQuaternion(p.quat).multiplyScalar(1.5 + 3 * R()).addScaledVector(vel, 0.75 + 0.5 * R());
+      v.y += 2.5 * R();
+      this.spawn({ ...p, prim: 'box', pos, quat: p.quat.clone().multiply(new THREE.Quaternion().setFromAxisAngle(up, Math.atan2(-Math.cos(a), -Math.sin(a)))), size }, v, spin);
+    }
   }
 
   clear() {
@@ -245,7 +260,7 @@ export class Debris {
 
   private flush() {
     const bx = this.body.x, bz = this.body.z;
-    const write = (mesh: THREE.InstancedMesh, list: Piece[], used: number, shadow: boolean) => {
+    const write = ({ mesh, list, used, go, spin }: Pool, shadow: boolean) => {
       mesh.count = used;
       mesh.visible = used > 0;
       if (used === 0) {
@@ -260,17 +275,20 @@ export class Debris {
           const dx = d.p.x - bx, dz = d.p.z - bz;
           if (dx * dx + dz * dz < 95 * 95) near = true;
         }
-        if (d.rest > 1.3) continue;
+        // Once settled it is left alone, with one last word that it is standing still.
+        if (d.rest > 1.2 && go.getX(d.slot) === 0) continue;
         mesh.setMatrixAt(d.slot, _m.compose(d.p, d.q, d.s));
+        if (d.rest > 1.2) go.setXYZ(d.slot, 0, 0, 0), spin.setXYZ(d.slot, 0, 0, 0);
+        else { const k = Math.min(1, 14 / (d.w.length() + 1e-6)); go.setXYZ(d.slot, d.v.x || 1e-9, d.v.y, d.v.z); spin.setXYZ(d.slot, d.w.x * k, d.w.y * k, d.w.z * k); }
         dirty = true;
       }
       if (shadow) mesh.castShadow = near;
-      if (dirty) {
-        mesh.instanceMatrix.clearUpdateRanges();
-        mesh.instanceMatrix.addUpdateRange(0, used * 16);
-        mesh.instanceMatrix.needsUpdate = true;
+      if (dirty) for (const [a, size] of [[mesh.instanceMatrix, 16], [go, 3], [spin, 3]] as const) {
+        a.clearUpdateRanges();
+        a.addUpdateRange(0, used * size);
+        a.needsUpdate = true;
       }
     };
-    for (const pool of Object.values(this.pools).flat()) write(pool.mesh, pool.list, pool.used, true);
+    for (const pool of Object.values(this.pools).flat()) write(pool, true);
   }
 }

@@ -58,7 +58,7 @@ vec3 twinAt(float h){
 /** In the finale the middle is clear air, open to the sky, with the wall turning round it. */
 float hollow(float s, vec2 d, float r, float y){
   if (uEye < 0.01) return s;
-  float over = max(0.0, y - uTR.z), n = texture(uNoise3, vec3(turn(d, uTime * 0.12) * 0.0026, y * 0.0021)).r;
+  float over = max(0.0, y - uTR.z), n = airN(vec3(turn(d, uTime * 0.12) * 0.0026, y * 0.0021)).r;
   return smax(s, mix(-400.0, (max(gRf * 0.62, 26.0) + 0.42 * over) * (0.72 + 0.6 * n) - r, uEye), 40.0);
 }
 /** Distance to the smooth shape, before its lumps, negative inside. up is how steeply the ray climbs. */
@@ -77,18 +77,21 @@ float body(vec3 p, float up){
 
   // Each part turns as a whole, so hours of play never wind it into threads.
   vec2 qb = turn(d, uTime * 0.040); vec2 e = normalize(uRainDir); float al = dot(d, e), k = r / uCell.z;
-  float n = texture(uNoise3, vec3(qb * 0.00071, y * 0.0007 + 0.2)).r, ws = rainSide(al, r, n);
+  float n = airN(vec3(qb * 0.00071, y * 0.0007 + 0.2)).r, ws = rainSide(al, r, n);
   float x = r / LEDGE - atan(qb.y, qb.x) * 0.15915494 + (n - 0.5) * 2.4, f = fract(x), out1 = max(0.0, r - uCell.x * 0.85);
   // The base: a wide shallow bowl in spiral ledges that sinks toward the middle. Its rim curls up, except on the rain side, where it runs on as the deck.
   float edge = smoothstep(0.72, 1.28, k + (n - 0.5) * 0.3) * (1.0 - ws), rise = 30.0 * smoothstep(0.0, 260.0, out1);
   float B = uCell.y + out1 * mix(0.12, 0.05, ws) + rise * (smoothstep(0.5, 0.95, f) - f) + (n - 0.55) * 85.0 + edge * edge * 1500.0, sB = B - y, sH = sB, lip = 0.0;
   if (uForm.x > 0.01){ float sP = tower(d, y - uCell.y, qb, n, lip); sB = uForm.x > 0.99 ? sP : mix(sB, sP, uForm.x); sH = mix(sH, sP * (up + 0.3), uForm.x); }
+  // Higher up it is a tower with sides all round, drawing in toward its waist before it opens into the anvil.
+  float hh = y - uCell.y;
+  if (uForm.x < 0.99 && hh > 220.0){ float nh = airN(vec3(qb * 0.0015 + 0.4, y * 0.0013)).r, sO = (r - uCell.z * mix(1.2, 0.86, smoothstep(350.0, 1150.0, hh)) - (n - 0.5) * 300.0 - (nh - 0.5) * 260.0) * 0.8 - 1400.0 * (1.0 - smoothstep(220.0, 620.0, hh)); sB = mix(smax(sB, sO, 170.0), sB, uForm.x); }
   float cut = slot(d, r, n) + 320.0 * smoothstep(0.2, 0.9, uForm.x) + 90.0 * smoothstep(uCell.x * 1.9 + 150.0, uCell.x * 1.1 + 60.0, r); sB = smax(sB, -cut, 70.0);
   // The wall cloud: a lowered, lopsided block, lowest on the side its moist air comes from, wider at the top than at the foot.
   vec2 qw = turn(d, uTime * 0.085); float RW = uCell.x, sW;
   if (r > RW * 1.5 + 330.0) sW = r - (RW * 1.5 + 230.0);
   else {
-    float nw = texture(uNoise3, vec3(qw * 0.0017, 0.6 + y * 0.0006)).r, a = atan(qw.y, qw.x), hy = clamp((y - H + 40.0) / (uCell.y - H + 40.0), 0.0, 1.5);
+    float nw = airN(vec3(qw * 0.0017, 0.6 + y * 0.0006)).r, a = atan(qw.y, qw.x), hy = clamp((y - H + 40.0) / (uCell.y - H + 40.0), 0.0, 1.5);
     float R = RW * (0.92 + 0.10 * sin(a + 0.6) + (nw - 0.5) * 0.62) + 74.0 * hy * hy, foot = H - 30.0 + (nw - 0.5) * 78.0 + 34.0 * min(r / RW, 1.4) - 0.09 * clamp(al, -RW, RW);
     sW = smax((r - R) * 0.9, foot - y, 58.0);
   }

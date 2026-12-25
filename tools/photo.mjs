@@ -1,15 +1,17 @@
 // Photo mode as a player meets it: T while driving, walk, blur the background, save, leave, carry on. node tools/photo.mjs
+// A third number in SIZE is how many pixels the screen has to a point. The game is then made to draw a smaller picture, as it does on such screens, and the saved one is to be whole all the same.
 import { chromium } from 'playwright-core';
 import fs from 'node:fs';
-const [width, height] = (process.env.SIZE ?? '1280x720').split('x').map(Number), url = process.env.URL || 'http://127.0.0.1:5199/', touch = !!process.env.TOUCH;
+const [width, height, dots = 1] = (process.env.SIZE ?? '1280x720').split('x').map(Number), url = process.env.URL || 'http://127.0.0.1:5199/', touch = !!process.env.TOUCH;
 const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox', '--ignore-gpu-blocklist', '--use-angle=vulkan', '--enable-features=Vulkan'] });
-const c = await b.newContext({ viewport: { width, height }, acceptDownloads: true, hasTouch: touch, isMobile: touch }), p = await c.newPage();
+const c = await b.newContext({ viewport: { width, height }, deviceScaleFactor: dots, acceptDownloads: true, hasTouch: touch, isMobile: touch }), p = await c.newPage();
 let bad = 0; const ok = (t, v, x = '') => { console.log(v ? 'ok  ' : 'FAIL', t, x); if (!v) bad++; };
 p.on('pageerror', (e) => { ok('no script errors', false, e.stack?.slice(0, 500)); });
 p.on('console', (m) => { if (m.type() === 'error') ok('no console errors', false, m.text().slice(0, 900)); });
 await p.addInitScript(() => localStorage.setItem('back-up-save', JSON.stringify({ v: 1, seenHelp: true, quality: 'high', place: 'mulch', form: 'classic' })));
 await p.goto(url); await p.waitForSelector('[data-do=play]', { timeout: 60000 }); await p.click('[data-do=play]');
 await p.waitForFunction(() => !document.getElementById('hud').hidden, null, { timeout: 60000 });
+if (dots > 1) await p.evaluate(() => { if (window.bu) { bu.pace.locked = true; bu.pace.scale = 0.7; bu.pace.change(); } });
 const shot = (n) => p.screenshot({ path: `tools/shots/photo-${n}.png` });
 if (!touch) await p.keyboard.down('KeyS'); await p.waitForTimeout(7000); await shot('drive');
 if (touch) { await p.evaluate(() => window.bu?.game.onPhoto()); } else { await p.keyboard.up('KeyS'); await p.keyboard.press('KeyT'); }

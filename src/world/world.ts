@@ -7,24 +7,25 @@ import { block, type Block } from './clash';
 import { Debris, windAt } from './debris';
 import { Timber } from './timber';
 import { Forest, Grass, Tree } from './flora';
+import type { Lit } from './flock';
 import * as Kit from './kit';
 import * as Marks from './marks';
 import * as Country from './country';
 import { paletteOf, Place, PlaceId, PLACES } from './places';
 import { Field, Land } from './land';
 import { BUILDINGS, Panel, panelsOf } from './panels';
-import { Builder, Collider, Part, PartField, partMaterial, Structure, WIRE_VIEW } from './parts';
-import { HALF, Road, RoadSample } from './roads';
+import { Builder, Collider, Part, PartField, partMaterial, Structure } from './parts';
+import { HALF, paved, Road, RoadSample } from './roads';
 import { BILLBOARDS, SHOPS, Sign, Signs } from './signs';
 import { Orbit } from './orbit';
 import { Verge } from './verge';
+import { Wires } from './wires';
 import { buildRiver, buildRoads, TerrainMesh } from './terrain';
 import { bakeSurfaces, Surfaces, Tex } from './textures';
 
 /** A place a car stands: its heading, and how far above the ground if on a slab. */
-export interface Spot { x: number; z: number; h: number; up: number }
+export interface Spot { x: number; z: number; h: number; up: number; /** For a tractor standing in a field: its colours. */ farm?: { paint: string; rim: string; dead: boolean } }
 export interface BreakEvent { kind: string; x: number; y: number; z: number; by: 'storm' | 'car' }
-interface Span { a: Structure; b: Structure; big: boolean; /** Straight stays, as pairs of points from the foot of `a`. */ stays?: number[]; start: number; n: number; on: boolean }
 
 const _w = new THREE.Vector3();
 const _d = new THREE.Vector3();
@@ -32,6 +33,7 @@ const _w2 = new THREE.Vector3();
 const _q2 = new THREE.Quaternion(), _e2 = new THREE.Euler();
 const _o = new THREE.Vector3();
 const _e = new THREE.Vector3();
+const _m = new THREE.Matrix4();
 const _iq = new THREE.Quaternion();
 const _brick = new THREE.Color(), _white = new THREE.Color(1, 1, 1);
 const AXES = ['x', 'y', 'z'] as const;
@@ -44,6 +46,8 @@ export class World {
   place!: Place;
   land!: Land;
   forest!: Forest;
+  /** Where the sun's shadow picture is, for the trees that throw one. */
+  lit?: Lit;
   debris!: Debris;
   timber!: Timber;
   signs!: Signs;
@@ -69,14 +73,14 @@ export class World {
   /** Pieces about to drop because what held them up is gone. */
   private falling: { s: Structure; p: Part; t: number }[] = [];
   private signAt = new Map<Structure, Sign>();
+  /** The town's name, painted round its water tower for as long as the ball stands. */
+  private belt!: { ball: Part; mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> };
   /** Spots off the road where somebody keeps a car. */
   drives: Spot[] = [];
+  /** Where tractors stand in the fields. */
+  tractors: Spot[] = [];
   private occupied = new SpatialHash<{ x: number; z: number; r: number }>(64);
-  private wires!: THREE.Mesh;
-  private wireBuf!: THREE.InstancedInterleavedBuffer;
-  private spans: Span[] = [];
-  private spansOf = new Map<Structure, Span[]>();
-  private brokenSpans: Span[] = [];
+  wires!: Wires;
   private wakeT = 0;
   private waited = 0;
   /** Share of the grass to draw. */
@@ -100,7 +104,7 @@ export class World {
     if (this.place) {
       this.old = this.all;
       this.oldParts = this.field.meshes;
-      this.waste = [this.land.heightTex, this.land.landTex, this.signs.tex];
+      this.waste = [this.land.heightTex, this.land.landTex, this.signs.tex, this.belt.mesh.material.map!];
     }
     this.waited = 0;
     this.place = PLACES[id];
@@ -111,16 +115,15 @@ export class World {
     this.buildings = new SpatialHash<Structure>(24);
     this.seen.clear();
     this.falling = [];
+    this.torn.clear();
     this.signAt.clear();
     this.occupied = new SpatialHash<{ x: number; z: number; r: number }>(64);
     this.drives = [];
-    this.spans = [];
-    this.spansOf.clear();
-    this.brokenSpans = [];
-    this.wireBackup.clear();
+    this.tractors = [];
     this.destroyed = 0;
     this.signs = new Signs();
     this.land = new Land(this.place);
+    this.wires = new Wires(this.land);
     this.forest = new Forest(this.detail, this.land.heightTex);
     this.field = new PartField(this.mat);
     this.town();
@@ -133,7 +136,7 @@ export class World {
     this.field.build();
     this.forest.build(this.renderer);
     this.signs.build();
-    this.buildWires();
+    this.wires.build();
     this.terrain = new TerrainMesh(this.land, this.surf);
     this.grass = new Grass(this.land, this.grassDensity);
     this.verge = new Verge(this.land, Math.min(1.4, this.grassDensity));
@@ -145,7 +148,7 @@ export class World {
     U.uVeg.value.set(...this.place.veg);
     if (this.old) this.scene.remove(this.old);
     this.all = new THREE.Group();
-    this.all.add(this.terrain.group, buildRoads(this.land, this.surf), buildRiver(this.land), this.field.group, this.forest.group, this.signs.mesh, this.grass.group, this.verge.group, this.debris.group, this.timber.group, this.wires);
+    this.all.add(this.terrain.group, buildRoads(this.land, this.surf), buildRiver(this.land), this.field.group, this.forest.group, this.signs.mesh, this.belt.mesh, this.grass.group, this.verge.group, this.debris.group, this.timber.group, this.wires.mesh);
     // None of it moves as a whole: pieces are written straight into the batches. Only the ground's rings follow the camera.
     for (const o of this.all.children) if (o !== this.terrain.group) settle(o);
     this.scene.add(this.all);
@@ -211,8 +214,9 @@ export class World {
     const f = this.field;
     const gy = (x: number, z: number) => L.terrain(x, z);
     // Main Street storefronts, shoulder to shoulder.
-    let si = 0;
-    for (const side of [-1, 1])
+    for (const side of [-1, 1]) {
+      // Half the list on from the other side of the street, so no shop faces its own twin.
+      let si = side > 0 ? SHOPS.length / 2 : 0;
       for (const [a, b] of [[-228, -131], [-109, -13], [13, 109], [131, 228]]) {
         let x = a;
         while (x < b - 7) {
@@ -224,10 +228,11 @@ export class World {
           const rot = side > 0 ? Math.PI : 0;
           const s = this.reg(Kit.shop(f, r, cx, y, z, rot, w - 0.15, d), 10);
           const [name, bg, fg] = SHOPS[si++ % SHOPS.length];
-          this.signAt.set(s, this.signs.shop(cx, y + 3.95, side * 12.05, rot, name.replace('Mulch', this.place.town), bg, fg, Math.min(w - 1.2, 8)));
+          this.signAt.set(s, this.signs.shop(cx, y + 3.95, side * 12.05, rot, name.replace(/Mulch(?! Ado)/, this.place.town), bg, fg, Math.min(w - 1.2, 8)));
           x += w;
         }
       }
+    }
     // Pavements, lamps, benches and bins.
     for (const side of [-1, 1])
       for (const [a, b] of [[-228, -127], [-113, -8], [8, 113], [127, 228]]) {
@@ -275,9 +280,9 @@ export class World {
           if (r.chance(0.4)) this.forest.plant(x - 7, gy(x - 7, z + side * 9), z + side * 9.4, r.pick([0, 2]), r.range(0.5, 0.8), r.range(0, 6));
         }
     this.reg(Kit.church(f, -60, gy(-60, 62), 66, 0), 18);
-    this.reg(Kit.waterTower(f, -182, gy(-182, -62), -62), 10);
-    this.signs.shop(-182 + 6.98, gy(-182, -62) + 29.3, -62, Math.PI / 2, this.place.town.toUpperCase(), '#cfe3e0', '#9c2f26', 8.4);
-    this.signs.shop(-182, gy(-182, -62) + 29.3, -62 + 6.98, 0, this.place.town.toUpperCase(), '#cfe3e0', '#9c2f26', 8.4);
+    const ball = this.reg(Kit.waterTower(f, -182, gy(-182, -62), -62), 10).parts.find((p) => p.prim === 'ball')!;
+    this.belt = { ball, mesh: this.signs.belt(this.place.town.toUpperCase(), ball.size.x / 2, ball.size.y / 2) };
+    this.belt.mesh.position.copy(ball.pos);
     this.reg(Kit.elevator(f, 330, gy(330, 78), 78, 0.05), 34);
     this.reg(Kit.gasStation(f, 306 * east, gy(306 * east, -34), -36, 0), 24);
     this.land.paint(306 * east, -34, 21, Field.Yard, 0.8);
@@ -464,7 +469,7 @@ export class World {
       this.drives.push({ x: c[0], z: c[1], h: face + r.range(-0.2, 0.2) + (r.chance(0.5) ? Math.PI : 0), up: 0 });
       const p = at(-12, -6); this.reg(Kit.propane(f, p[0], Y(...p), p[1], face + Math.PI / 2));
       if (r.chance(0.6)) { const q = at(13, -10); this.reg(Kit.shed(f, r, q[0], Y(...q), q[1], face), 5); }
-      if (r.chance(0.35)) { const q = at(-14, 6); this.reg(Country.trailer(f, r, q[0], Y(...q), q[1], face + r.range(-0.3, 0.3), 'stock'), 4); }
+      if (r.chance(0.35)) { const q = at(-14, 6); this.reg(Country.trailer(f, r, q[0], Y, q[1], face + r.range(-0.3, 0.3), 'stock'), 4); }
       for (let i = 0; i < 6; i++) { const q = at(r.range(-19, 19), r.chance(0.7) ? r.range(-20, -12) : r.range(9, 18)); if (Math.abs(q[0] - c[0]) + Math.abs(q[1] - c[1]) > 9) this.forest.plant(q[0], Y(...q) - 0.1, q[1], r.pick(P.trees.kinds.filter((v) => v !== 3)), r.range(...P.trees.size), r.range(0, 6)); }
       const m = s.road.half + 2.3, mx = s.x - s.tz * side * m + s.tx * 6, mz = s.z + s.tx * side * m + s.tz * 6;
       this.reg(Kit.mailbox(f, r, mx, Y(mx, mz), mz, Math.atan2(s.tx, s.tz) + (side * Math.PI) / 2));
@@ -485,10 +490,11 @@ export class World {
       const t = L.field(x, z);
       if (t === Field.Yard || t === Field.Corn || !flat(x, z, 6, 0.2)) return false;
       const y = Y(x, z), h = face + r.range(0, 6), k = r.next();
-      if (t === Field.Plowed) this.reg(Country.tractor(f, r, x, y, z, h, r.chance(0.6) ? 'disc' : 'planter'), 8);
-      else if (t === Field.Cut) this.reg(k < 0.4 ? Country.tractor(f, r, x, y, z, h, 'baler') : k < 0.7 ? Country.trailer(f, r, x, y, z, h, 'hay') : Country.stack(f, r, x, y, z, h), 8);
-      else if (t === Field.Wheat) this.reg(Country.trailer(f, r, x, y, z, h, 'tank'), 6);
-      else this.reg(k < 0.2 ? Country.tractor(f, r, x, y, z, h, 'none') : k < 0.42 ? Country.trailer(f, r, x, y, z, h, 'stock') : k < 0.62 ? Country.stack(f, r, x, y, z, h) : k < 0.84 ? Country.feeder(f, x, y, z, h) : Country.blind(f, x, y, z, h), 8);
+      const park = (paint: string, rim: string, dead: boolean) => this.tractors.push({ x, z, h, up: dead ? -0.14 : 0, farm: { paint, rim, dead } });
+      if (t === Field.Plowed) this.reg(Country.tractor(f, r, x, Y, z, h, r.chance(0.6) ? 'disc' : 'planter', park), 8);
+      else if (t === Field.Cut) this.reg(k < 0.4 ? Country.tractor(f, r, x, Y, z, h, 'baler', park) : k < 0.7 ? Country.trailer(f, r, x, Y, z, h, 'hay') : Country.stack(f, r, x, y, z, h), 8);
+      else if (t === Field.Wheat) this.reg(Country.trailer(f, r, x, Y, z, h, 'tank'), 6);
+      else this.reg(k < 0.2 ? Country.tractor(f, r, x, Y, z, h, 'none', park) : k < 0.42 ? Country.trailer(f, r, x, Y, z, h, 'stock') : k < 0.62 ? Country.stack(f, r, x, y, z, h) : k < 0.84 ? Country.feeder(f, x, y, z, h) : Country.blind(f, x, y, z, h), 8);
       return true;
     });
     spots(X.ruins, 22, 90, 15, (x, z, face) => {
@@ -501,7 +507,7 @@ export class World {
     spots(X.rocks, 9, 90, 3, (x, z) => { if (L.field(x, z) === Field.Plowed) return false; this.reg(Country.boulders(f, r, x, Y, z, 0.35 + 1.5 * r.next() ** 2.2, tones), 3); return true; });
     spots(4, 60, 240, 34, (x, z) => { if (!flat(x, z, 8, 0.2)) return false; const m = this.reg(Country.mast(f, x, L.flatten(x, z, 10), z, r.range(0, 6)), 9), stays: number[] = [];
       for (const h of [28, 57]) for (let k = 0; k < 3; k++) { const a = k * 2.094, R = 27, gx = Math.sin(a) * R, gz = Math.cos(a) * R; stays.push(0, h, 0, gx, Y(x + gx, z + gz) - m.y, gz); }
-      this.span(m, m, false, stays);
+      this.wires.string(m, m, false, stays);
       return true;
     });
     // Lanes into the fields: a gate, and a pipe under it for the ditch.
@@ -530,7 +536,7 @@ export class World {
           hit = this.reg(Country.pylon(f, x, Y(x, z), z, h), 7);
           break;
         }
-        if (prev && hit) this.span(prev, hit, true);
+        if (prev && hit) this.wires.string(prev, hit, true);
         prev = hit;
       }
     }
@@ -600,7 +606,7 @@ export class World {
             continue;
           }
           const s = this.reg(Kit.pole(f, p.x, L.terrain(p.x, p.z), p.z, heading(i), r.chance(0.18)));
-          if (prev && i - prevI === 11) this.span(prev, s);
+          if (prev && i - prevI === 11) this.wires.string(prev, s);
           prev = s;
           prevI = i;
         }
@@ -627,12 +633,14 @@ export class World {
         if (!ss[i].bridge && !sharp) continue;
         for (const side of [-1, 1]) {
           if (!ss[i].bridge && Math.sign(c) === side) continue;
-          const p = at(i, side * (road.half + (ss[i].bridge ? 0.55 : 2)));
-          this.reg(Kit.guardrail(f, p.x, ss[i].y + (ss[i].bridge ? 0.05 : -0.1), p.z, heading(i) + (side > 0 ? Math.PI : 0), ss[i].bridge));
+          const out = side * (road.half + (ss[i].bridge ? 0.55 : 2)), p = at(i, out), q = at(i - 1, out), n = at(i + 1, out), run = hypot(n.x - q.x, n.z - q.z);
+          // Each length reaches to the next, whichever side of the bend it is on, and rises and falls with the road.
+          const dip = Math.atan2(ss[i + 1].y - ss[i - 1].y, run) * (side > 0 ? 1 : -1);
+          this.reg(Kit.guardrail(f, p.x, ss[i].y + (ss[i].bridge ? 0.05 : -0.1), p.z, heading(i) + (side > 0 ? Math.PI : 0), ss[i].bridge, run / 2 + 0.06, dip));
         }
         if (ss[i].bridge) {
           const b = new Builder(f, 'deck', ss[i].x, ss[i].y, ss[i].z, heading(i), 5);
-          b.box(0, -0.42, 0, road.half * 2 + 1.6, 0.8, 4.12, Tex.Concrete, '#a39e92', { hold: 500 });
+          b.box(0, -0.42, 0, road.half * 2 + 1.6, 0.8, 4.12, Tex.Concrete, '#a39e92', { rx: -Math.atan2(ss[i + 1].y - ss[i - 1].y, hypot(ss[i + 1].x - ss[i - 1].x, ss[i + 1].z - ss[i - 1].z)), hold: 500 });
           if (i % 4 === 0) for (const q of [-1, 1]) b.add('cyl', q * road.half * 0.6, -3.6, 0, 0.9, 6, 0.9, Tex.Concrete, '#a39e92', { hold: 500 });
           this.reg(b.st);
         }
@@ -739,8 +747,10 @@ export class World {
           }
     // Scrub: along fence lines and ditches, at the feet of trees, and beside houses.
     for (const t of [...this.forest.trees]) if (t.kind !== 3 && r.chance(0.3)) for (let k = r.int(1, 3); k > 0; k--) {
-      const a = r.range(0, 6.28), d = r.range(1.2, 4.5);
-      if (this.clearOfRoad(t.x + Math.cos(a) * d, t.z + Math.sin(a) * d, 5)) this.forest.plant(t.x + Math.cos(a) * d, L.terrain(t.x + Math.cos(a) * d, t.z + Math.sin(a) * d) - 0.05, t.z + Math.sin(a) * d, 4, r.range(0.5, 1.2), r.range(0, 6.28));
+      const a = r.range(0, 6.28), d = r.range(1.2, 4.5), x = t.x + Math.cos(a) * d, z = t.z + Math.sin(a) * d;
+      if (!this.clearOfRoad(x, z, 5)) continue;
+      const big = r.range(0.5, 1.2), turn = r.range(0, 6.28);
+      if (!paved(x, z)) this.forest.plant(x, L.terrain(x, z) - 0.05, z, 4, big, turn);
     }
     for (const road of L.roads.roads)
       if (road.kind !== 'street')
@@ -763,88 +773,6 @@ export class World {
         this.reg(Kit.hayBale(this.field, x + hash2(z, x) * 9, L.terrain(x, z), z, hash2(x, z) * 9));
       }
   }
-
-  private span(a: Structure, b: Structure, big = false, stays?: number[]) {
-    const s: Span = { a, b, big, stays, start: 0, n: 0, on: true };
-    this.spans.push(s);
-    for (const q of [a, b]) {
-      const l = this.spansOf.get(q);
-      if (l) l.push(s);
-      else this.spansOf.set(q, [s]);
-    }
-  }
-
-  private buildWires() {
-    const pos: number[] = [];
-    for (const s of this.spans) {
-      s.start = pos.length / 3;
-      if (s.stays) {
-        for (let i = 0; i < s.stays.length; i += 3) pos.push(s.a.x + s.stays[i], s.a.y + s.stays[i + 1], s.a.z + s.stays[i + 2]);
-        s.n = pos.length / 3 - s.start;
-        continue;
-      }
-      if (s.big) {
-        // The big line: long, deep curves from arm to arm.
-        const l = hypot(s.b.x - s.a.x, s.b.z - s.a.z), nx = (s.b.z - s.a.z) / l, nz = -(s.b.x - s.a.x) / l;
-        for (const [ax, ay] of Country.ARMS) for (let k = 0; k < 16; k++) for (const t of [k / 16, (k + 1) / 16])
-          pos.push(s.a.x + nx * ax + (s.b.x - s.a.x) * t, s.a.y + ay + (s.b.y - s.a.y) * t - 4 * (ax ? l * 0.026 : l * 0.018) * t * (1 - t), s.a.z + nz * ax + (s.b.z - s.a.z) * t);
-        s.n = pos.length / 3 - s.start;
-        continue;
-      }
-      const pa = s.a.parts[1];
-      const pb = s.b.parts[1];
-      for (const off of [-1.15, 0.4, 1.15]) {
-        const ea = _w.set(off, 0.28, 0).applyQuaternion(pa.quat).add(pa.pos).clone();
-        const eb = _d.set(off, 0.28, 0).applyQuaternion(pb.quat).add(pb.pos).clone();
-        for (let k = 0; k < 8; k++)
-          for (const t of [k / 8, (k + 1) / 8]) pos.push(ea.x + (eb.x - ea.x) * t, ea.y + (eb.y - ea.y) * t - 4 * 0.95 * t * (1 - t), ea.z + (eb.z - ea.z) * t);
-      }
-      s.n = pos.length / 3 - s.start;
-    }
-    // Each span piece is a ribbon at least a pixel wide that fades instead of breaking into dashes.
-    const g = new THREE.InstancedBufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute([0, -1, 0, 1, -1, 0, 1, 1, 0, 0, 1, 0], 3));
-    g.setIndex([0, 1, 2, 0, 2, 3]);
-    this.wireBuf = new THREE.InstancedInterleavedBuffer(new Float32Array(pos), 6);
-    g.setAttribute('aA', new THREE.InterleavedBufferAttribute(this.wireBuf, 3, 0));
-    g.setAttribute('aB', new THREE.InterleavedBufferAttribute(this.wireBuf, 3, 3));
-    g.instanceCount = pos.length / 6;
-    const wm = new THREE.ShaderMaterial({
-      side: THREE.DoubleSide, forceSinglePass: true, transparent: true, depthWrite: false, uniforms: { uView: WIRE_VIEW },
-      // Laid over whatever is behind by its share of the pixel. Alpha carries that share on to the sky, which is drawn later.
-      blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
-      vertexShader: `attribute vec3 aA; attribute vec3 aB; uniform vec2 uView; varying float vA; varying float vN; varying float vW;
-void main(){ vec4 a = viewMatrix * vec4(aA, 1.0), b = viewMatrix * vec4(aB, 1.0); 
-  // Cut the piece where it passes behind the camera or beyond its 420 m fade-out. Squashing it onto the lens instead smears a black bar across the view.
-  if ((a.z > -0.4 && b.z > -0.4) || (a.z < -430.0 && b.z < -430.0)){ gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
-  if (a.z > -0.4) a = mix(a, b, (a.z + 0.4) / (a.z - b.z)); else if (b.z > -0.4) b = mix(b, a, (b.z + 0.4) / (b.z - a.z));
-  vec4 ca = projectionMatrix * a, cb = projectionMatrix * b; vec4 c = position.x < 0.5 ? ca : cb;
-  vec2 d = (cb.xy / cb.w - ca.xy / ca.w) * uView; d = normalize(d + 1e-5); float px = 0.022 * projectionMatrix[1][1] * uView.y * 0.5 / c.w; float w = px + 1.0; vN = position.y * w * c.w; vW = c.w;
-  vA = px;
-  c.xy += vec2(-d.y, d.x) * position.y * w / uView * c.w; gl_Position = c; }`,
-      fragmentShader: `varying float vA; varying float vN; varying float vW; void main(){
-  float d = abs(vN / max(vW, 0.01)), a = clamp(min(d + 0.5, vA) - max(d - 0.5, -vA), 0.0, 1.0) * smoothstep(420.0, 220.0, vW); a = a > 0.0 ? pow(a, 0.72) : 0.0; gl_FragColor = vec4(vec3(0.008) * a, a); }`,
-    });
-    this.wires = new THREE.Mesh(g, wm);
-    this.wires.frustumCulled = false;
-  }
-
-  private cutWires(s: Structure) {
-    const attr = this.wireBuf;
-    let cut = false;
-    for (const sp of this.spansOf.get(s) ?? []) {
-      if (!sp.on) continue;
-      sp.on = false;
-      this.brokenSpans.push(sp);
-      const old = (attr.array as Float32Array).slice(sp.start * 3, (sp.start + sp.n) * 3);
-      this.wireBackup.set(sp, old);
-      for (let i = 0; i < sp.n; i++) attr.array.set([0, -500, 0], (sp.start + i) * 3);
-      cut = true;
-    }
-    if (cut) attr.needsUpdate = true;
-    return cut;
-  }
-  private wireBackup = new Map<Span, Float32Array>();
 
   /** Buildings whose lot reaches a point. */
   private lots(x: number, z: number, r: number, f: (s: Structure) => void) {
@@ -924,6 +852,7 @@ void main(){ vec4 a = viewMatrix * vec4(aA, 1.0), b = viewMatrix * vec4(aB, 1.0)
     const g = this.signAt.get(s);
     if (g?.alive && hypot(g.x - k.x, g.z - k.z) < 3.4) this.dropSign(s);
     this.sag(s);
+    this.torn.add(s);
   }
   private drop(s: Structure, p: Part) {
     this.field.hide(p);
@@ -991,8 +920,50 @@ void main(){ vec4 a = viewMatrix * vec4(aA, 1.0), b = viewMatrix * vec4(aB, 1.0)
     }
     if (up < 0.5 && s.colliders.some((c) => c.on)) this.finish(s, 'car');
   }
+  /** For every piece of a building those it touches, and whether it stands by itself. */
+  private readonly joints = new WeakMap<Structure, { next: number[][]; stands: boolean[] }>();
+  /** Buildings that have lost something, to be gone over one or two at a time. */
+  private readonly torn = new Set<Structure>();
+  /** Lets go of whatever was held up only by pieces that are gone. */
+  private unhang(s: Structure) {
+    let j = this.joints.get(s);
+    const met = (there: (p: Part) => boolean) => {
+      const on = s.parts.map((p, i) => j!.stands[i] && there(p)), todo = on.flatMap((q, i) => (q ? i : []));
+      for (let i = todo.pop(); i !== undefined; i = todo.pop()) for (const k of j!.next[i]) if (!on[k] && there(s.parts[k])) {
+        on[k] = true;
+        todo.push(k);
+      }
+      return on;
+    };
+    if (!j) {
+      const box = s.parts.map((p) => {
+        const e = _m.makeRotationFromQuaternion(p.quat).elements, h = _w2.set(0, 0, 0);
+        for (let c = 0; c < 3; c++) h.setComponent(c, (Math.abs(e[c]) * p.size.x + Math.abs(e[4 + c]) * p.size.y + Math.abs(e[8 + c]) * p.size.z) / 2 + 0.08);
+        return new THREE.Box3(p.pos.clone().sub(h), p.pos.clone().add(h));
+      });
+      j = { next: box.map((a, i) => box.flatMap((b, k) => (k !== i && a.intersectsBox(b) ? k : []))), stands: box.map((b, i) => b.min.y < this.land.ground(s.parts[i].pos.x, s.parts[i].pos.z) + 0.3) };
+      this.joints.set(s, j);
+      // What touches nothing even in one piece was meant to be like that.
+      const all = met(() => true);
+      j.stands = j.stands.map((q, i) => q || !all[i]);
+    }
+    met((p) => p.live).forEach((on, i) => {
+      const p = s.parts[i];
+      if (p.live && !on && !this.falling.some((f) => f.p === p)) this.falling.push({ s, p, t: 0.04 + Math.random() * 0.4 });
+    });
+  }
+  /** Once little is left of a building, nothing of it stands in the way. */
+  private spent(s: Structure, by: 'storm' | 'car') {
+    if (s.alive < s.parts.length * 0.35 && s.colliders.some((c) => c.on)) this.finish(s, by);
+  }
   /** Lets go of loosened pieces a few at a time. */
   settle(dt: number) {
+    let n = 0;
+    for (const s of this.torn) {
+      this.torn.delete(s);
+      this.unhang(s);
+      if (++n > 1) break;
+    }
     if (!this.falling.length) return;
     this.falling = this.falling.filter((f) => {
       f.t -= dt;
@@ -1000,6 +971,8 @@ void main(){ vec4 a = viewMatrix * vec4(aA, 1.0), b = viewMatrix * vec4(aB, 1.0)
       if (f.p.live) {
         this.debris.spawn(f.p, _d.set((Math.random() - 0.5) * 1.6, -0.6, (Math.random() - 0.5) * 1.6), 0.7);
         this.drop(f.s, f.p);
+        this.wires.check(f.s);
+        this.spent(f.s, 'storm');
       }
       return false;
     });
@@ -1008,6 +981,7 @@ void main(){ vec4 a = viewMatrix * vec4(aA, 1.0), b = viewMatrix * vec4(aB, 1.0)
   /** Puts everything back for a new run. */
   restore() {
     this.falling = [];
+    this.torn.clear();
     for (const s of this.structures) {
       if (!s.touched) continue;
       s.touched = false;
@@ -1019,14 +993,7 @@ void main(){ vec4 a = viewMatrix * vec4(aA, 1.0), b = viewMatrix * vec4(aB, 1.0)
       if (g && !g.alive) this.signs.set(g, true);
     }
     for (const t of this.forest.trees) if (!t.alive) this.forest.set(t, true);
-    const attr = this.wireBuf;
-    for (const sp of this.brokenSpans) {
-      sp.on = true;
-      (attr.array as Float32Array).set(this.wireBackup.get(sp)!, sp.start * 3);
-    }
-    if (this.brokenSpans.length) attr.needsUpdate = true;
-    this.brokenSpans = [];
-    this.wireBackup.clear();
+    this.wires.mend();
     this.debris.clear();
     this.timber.clear();
     this.destroyed = 0;
@@ -1044,13 +1011,13 @@ void main(){ vec4 a = viewMatrix * vec4(aA, 1.0), b = viewMatrix * vec4(aB, 1.0)
       this.debris.spawn(p, _d, 7);
     }
     s.alive = 0;
+    this.wires.check(s);
     this.finish(s, 'car');
   }
 
   private finish(s: Structure, by: 'storm' | 'car') {
     for (const c of s.colliders) c.on = false;
     this.dropSign(s);
-    if (s.kind === 'pole') this.cutWires(s);
     this.destroyed++;
     this.onBreak({ kind: s.kind, x: s.x, y: s.y, z: s.z, by });
   }
@@ -1087,7 +1054,10 @@ void main(){ vec4 a = viewMatrix * vec4(aA, 1.0), b = viewMatrix * vec4(aB, 1.0)
         s.alive--;
         this.tear(part, _d.copy(_w).multiplyScalar(0.3 + Math.random() * 0.25));
       }
-      if (n && s.alive < s.parts.length * 0.35 && s.colliders.some((c) => c.on)) this.finish(s, 'storm');
+      if (!n) return;
+      this.torn.add(s);
+      this.wires.check(s);
+      this.spent(s, 'storm');
     });
     this.treeHash.query(p.x, p.z, reach, (t) => {
       if (!t.alive) return;
@@ -1193,22 +1163,26 @@ void main(){ vec4 a = viewMatrix * vec4(aA, 1.0), b = viewMatrix * vec4(aB, 1.0)
     this.storm(dt);
     this.debris.update(dt);
     this.timber.update(dt, this.debris.body);
-    this.terrain.update(cam);
+    this.timber.arrange(cam, this.lit);
+    this.timber.holes(cam, this.grass.holes.value);
+    this.terrain.update(cam, frustum);
+    this.wires.update(dt, cam);
+    this.belt.mesh.visible = this.belt.ball.live;
     this.grass.share = this.lush;
     this.grass.update(cam, dir, frustum);
     this.verge.update(cam);
     this.orbit.update(frustum);
     this.field.cull(cam, viewDist);
-    this.forest.update(cam, viewDist);
+    this.forest.update(cam, viewDist, this.lit);
   }
 
   /** Fast repositioning for a second camera in the same frame. */
-  focus(cam: THREE.Vector3, _dir: THREE.Vector3, _frustum?: THREE.Frustum, viewDist?: number) {
-    this.terrain.update(cam);
+  focus(cam: THREE.Vector3, _dir: THREE.Vector3, frustum?: THREE.Frustum, viewDist?: number) {
+    this.terrain.update(cam, frustum);
     pose(this.terrain.group);
     if (viewDist !== undefined) {
       this.field.cull(cam, viewDist);
-      this.forest.reach(viewDist);
+      this.forest.reach(cam, viewDist);
     }
   }
   setPipDetail(on: boolean) {
@@ -1216,7 +1190,7 @@ void main(){ vec4 a = viewMatrix * vec4(aA, 1.0), b = viewMatrix * vec4(aB, 1.0)
   }
   cullParts(cam: THREE.Vector3, viewDist: number) {
     this.field.cull(cam, viewDist);
-    this.forest.reach(viewDist);
+    this.forest.reach(cam, viewDist);
   }
 
   road(id: string): Road {

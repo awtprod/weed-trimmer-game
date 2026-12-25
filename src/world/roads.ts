@@ -3,6 +3,8 @@ import { Place, shift } from './places';
 
 export const WORLD = 6144;
 export const HALF = WORLD / 2;
+/** Main Street is paved from the kerb to the shop doors. */
+export const paved = (x: number, z: number) => Math.abs(x) < 230 && Math.abs(z) < 13;
 
 export type RoadKind = 'highway' | 'dirt' | 'street';
 export interface RoadSample {

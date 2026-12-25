@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 import { clamp, noise2 } from '../core/math';
+import { TELL_FRAGMENT, TELL_PIECE, TELL_VERTEX } from '../render/steady';
 import { linkStorm, U } from '../storm/shared';
 import { GLSL_SURF, Surfaces, TEX_METAL, TEX_ROUGH, TEX_SCALE, Tex } from './textures';
 import { HALF } from './roads';
+import { rimGeo, tyreGeo } from './shapes';
 
-export type Prim = 'box' | 'cyl' | 'prism' | 'ball' | 'cone' | 'rock';
-export const PRIMS: Prim[] = ['box', 'cyl', 'prism', 'ball', 'cone', 'rock'];
+export type Prim = 'box' | 'cyl' | 'prism' | 'ball' | 'cone' | 'rock' | 'tyre' | 'rim';
+export const PRIMS: Prim[] = ['box', 'cyl', 'prism', 'ball', 'cone', 'rock', 'tyre', 'rim'];
 
 function prismGeo() {
   // Gable wedge: 1 wide (x), 1 tall (y), ridge along z.
@@ -21,13 +23,29 @@ function rockGeo() {
   g.computeVertexNormals();
   return g;
 }
+/** Notes on each side corner of a cylinder or cone how far round it is, so a texture can be wrapped about it instead of being thrown on from the side. */
+function wrapped(g: THREE.BufferGeometry, code: number) {
+  const n = g.getAttribute('normal'), uv = g.getAttribute('uv'), face = new Float32Array(n.count * 3);
+  for (let i = 0; i < n.count; i++) if (Math.abs(n.getY(i)) < 0.95) face[i * 3] = code + uv.getX(i); else face[i * 3 + 1] = n.getY(i);
+  g.setAttribute('aFace', new THREE.BufferAttribute(face, 3));
+  return g;
+}
+const CYL = 10, CONE = 20;
 export const GEO: Record<Prim, THREE.BufferGeometry> = {
   box: new THREE.BoxGeometry(1, 1, 1),
-  cyl: new THREE.CylinderGeometry(0.5, 0.5, 1, 14, 1),
+  cyl: wrapped(new THREE.CylinderGeometry(0.5, 0.5, 1, 14, 1), CYL),
   prism: prismGeo(),
   ball: new THREE.SphereGeometry(0.5, 12, 8),
-  cone: new THREE.CylinderGeometry(0.02, 0.5, 1, 14, 1),
+  cone: wrapped(new THREE.CylinderGeometry(0.02, 0.5, 1, 14, 1), CONE),
   rock: rockGeo(),
+  tyre: tyreGeo(),
+  rim: rimGeo(),
+};
+/** Rounder ones for what is big enough to show its corners: silos, bales, tanks, the water tower. */
+const ROUND: Partial<Record<Prim, THREE.BufferGeometry>> = {
+  cyl: wrapped(new THREE.CylinderGeometry(0.5, 0.5, 1, 36, 1), CYL),
+  ball: new THREE.SphereGeometry(0.5, 32, 20),
+  cone: wrapped(new THREE.CylinderGeometry(0.02, 0.5, 1, 36, 1), CONE),
 };
 
 /** Size of the main picture, so thin things can be kept from falling between its pixels. */
@@ -51,7 +69,7 @@ export function partMaterial(tex: Surfaces) {
     s.uniforms.uNightLights = NIGHT;
     s.vertexShader = s.vertexShader
       .replace('#include <common>', `#include <common>
-attribute vec2 iSurf; attribute vec3 aFace; flat varying float vLayer; flat varying float vEmis; varying vec2 vSuv; flat varying vec3 vPane; varying vec3 vWp; varying float vUpN; uniform float uScaleL[16]; uniform vec2 uView;`)
+attribute vec2 iSurf; attribute vec3 aFace; flat varying float vLayer; flat varying float vEmis; varying vec2 vSuv; flat varying vec3 vPane; varying vec3 vWp; varying float vUpN; uniform float uScaleL[16]; uniform vec2 uView;${TELL_VERTEX}${TELL_PIECE}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
 vec3 psc = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
 // Far off, a strut thinner than a pixel would break into dashes: it is drawn about a pixel wide instead.
@@ -60,11 +78,16 @@ vec3 pm = position * psc; vec3 fn = dot(aFace, aFace) > 0.5 ? aFace : normal, an
 vLayer = iSurf.x; vEmis = iSurf.y; vWp = (instanceMatrix * vec4(position, 1.0)).xyz; vUpN = normalize(mat3(instanceMatrix) * (normal / (psc * psc))).y;
 vPane = vec3(an.z > 0.5 ? psc.x : psc.z, psc.y, fract(sin(dot(instanceMatrix[3].xyz, vec3(12.9, 4.1, 78.2))) * 43758.5));
 int li = int(iSurf.x + 0.5);
-if (li >= 12) vSuv = an.z > 0.5 ? position.xy * vec2(sign(fn.z), 1.0) + 0.5 : an.x > 0.5 ? vec2(-position.z * sign(fn.x), position.y) + 0.5 : vec2(0.02);
-else { vec2 q = an.y > 0.72 ? pm.xz : an.x > an.z ? pm.zy : pm.xy; vSuv = q / uScaleL[li] + fract(vec2(instanceMatrix[3].x, instanceMatrix[3].z) * 0.37); }`);
+if (aFace.x > 5.0 && li < 12) {
+  // Whole repeats round anything big, so there is no seam. Sheet steel on a tank or a pipe has its ridges running round it, and on a pointed roof running to the top.
+  float n = 1.5708 * (psc.x + psc.z) / uScaleL[li]; if (n > 0.75) n = floor(n + 0.5);
+  vec2 w = vec2((aFace.x - (aFace.x > 15.0 ? 20.0 : 10.0)) * n, pm.y / uScaleL[li]); vSuv = (li == 4 && aFace.x < 15.0 ? w.yx : w) + fract(vec2(instanceMatrix[3].x, instanceMatrix[3].z) * 0.37);
+} else if (li >= 12) vSuv = an.z > 0.5 ? position.xy * vec2(sign(fn.z), 1.0) + 0.5 : an.x > 0.5 ? vec2(-position.z * sign(fn.x), position.y) + 0.5 : vec2(0.02);
+else { vec2 q = an.y > 0.72 ? pm.xz : an.x > an.z ? pm.zy : pm.xy; vSuv = q / uScaleL[li] + fract(vec2(instanceMatrix[3].x, instanceMatrix[3].z) * 0.37); }
+tellPiece((instanceMatrix * vec4(transformed, 1.0)).xyz);`);
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>
-precision highp sampler3D; uniform sampler3D uNoise3; uniform float uWet; uniform vec3 uHorizon; uniform vec3 uCloudDark; uniform vec3 uCloudLight;
+precision highp sampler3D; ${TELL_FRAGMENT} uniform sampler3D uNoise3; uniform float uWet; uniform vec3 uHorizon; uniform vec3 uCloudDark; uniform vec3 uCloudLight;
 ${GLSL_SURF}
 flat varying float vLayer; flat varying float vEmis; varying vec2 vSuv; flat varying vec3 vPane; varying vec3 vWp; varying float vUpN; uniform float uRoughL[16]; uniform float uMetalL[16]; uniform float uNightLights;
 vec3 roomLit;
@@ -107,6 +130,8 @@ float grime = 0.0;
 if (glass) diffuseColor.rgb = vec3(0.02);
 else {
   diffuseColor.rgb *= sc * (li < 12 ? 0.92 : 1.0);
+  // Under a grey sky the grooves between the ribs of sheet steel are what shows that it is steel.
+  if (li == 4) diffuseColor.rgb *= 0.76 + 0.3 * sn.w;
   // Weather: streaks and patches in world space, so long walls never look tiled.
   float g1 = texture(uNoise3, vWp * 0.045).r, g2 = texture(uNoise3, vec3(vWp.x + vWp.z, vWp.y * 0.12, vWp.x - vWp.z) * 0.19).r;
   grime = clamp((g1 - 0.42) * 1.3 + (g2 - 0.45) * 1.1, -0.3, 0.75);
@@ -134,15 +159,21 @@ vec3 inside = vec3(0.0);
           if (w.y > 1.0 - down) { float sl = fract(w.y * vPane.y * 18.0); inside = vec3(0.30, 0.29, 0.26) * (0.55 + 0.45 * sl); roomLit = inside * 1.6; }
           else if (k > 0.6 && abs(w.x - 0.5) > 0.3) { inside = mix(vec3(0.30, 0.27, 0.22), vec3(0.2, 0.26, 0.3), step(0.8, k)) * (0.65 + 0.35 * sin(w.x * 90.0)); roomLit = inside * 1.5; } }
       } else { float s1 = inversesqrt(dt) * clamp(1.15 - pdist / 140.0, 0.0, 1.0) * (li == 13 || li == 15 ? 0.8 : 1.0);
-        normal = normalize(T * (sn.x * s1) + B * (sn.y * s1) + normal * sqrt(max(0.0, 1.0 - min(1.0, dot(sn.xy, sn.xy))))); }
+        vec3 face0 = normal; normal = normalize(T * (sn.x * s1) + B * (sn.y * s1) + normal * sqrt(max(0.0, 1.0 - min(1.0, dot(sn.xy, sn.xy)))));
+        // The far side of a rib is out of sight. Lit as if it could be seen, it would shine like a mirror.
+        normal = normalize(mix(face0, normal, smoothstep(0.0, 0.3, dot(normal, normalize(vViewPosition))))); }
     }
   } }`)
       .replace('#include <emissivemap_fragment>', `if (glass) { vec3 rv = reflect(-normalize(vViewPosition), normal); float up = (vec4(rv, 0.0) * viewMatrix).y; float fz = 0.09 + 0.91 * pow(1.0 - clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0), 4.0);
-  float sw = texture(uNoise3, vec3((vec4(rv, 0.0) * viewMatrix).xz * 0.55, 0.4)).r; vec3 sky = up > 0.0 ? mix(uHorizon, mix(uCloudDark, uCloudLight, smoothstep(0.35, 0.65, sw)), smoothstep(0.02, 0.3, up)) : uHorizon * 0.18; totalEmissiveRadiance += sky * fz * 0.9; inside *= 1.0 - fz; }
+  float sw = texture(uNoise3, vec3((vec4(rv, 0.0) * viewMatrix).xz * 0.55, 0.4)).r; 
+  // Across the way stand trees and roofs, so the sky ends in a ragged line and not at a ruled horizon.
+  vec3 rw = (vec4(rv, 0.0) * viewMatrix).xyz; vec2 ra = normalize(rw.xz + 1e-4); float roof = 0.02 + 0.2 * texture(uNoise3, vec3(ra * 0.9, 0.7)).r + 0.07 * texture(uNoise3, vec3(ra * 4.1, 0.2)).r, sees = smoothstep(roof - 0.012, roof + 0.03, up);
+  vec3 sky = mix(uHorizon * 0.18, mix(uHorizon, mix(uCloudDark, uCloudLight, smoothstep(0.35, 0.65, sw)), smoothstep(0.02, 0.3, up)), sees); totalEmissiveRadiance += sky * fz * 0.9; inside *= 1.0 - fz; }
 if (glass) totalEmissiveRadiance += inside * (1.0 - 0.75 * uNightLights) * 0.8 + (vEmis > 0.0 ? roomLit * vec3(1.0, 0.72, 0.38) * uNightLights * vEmis * 1.6 : vec3(0.0));
 else if (vEmis > 0.0 && li != 12 && li != 14) totalEmissiveRadiance += diffuseColor.rgb * mix(0.5, 2.2, uNightLights) * vEmis;`)
       // The sun on a tin roof glints. Without a limit the glint overflows and burns a white hole in the picture.
-      .replace('#include <opaque_fragment>', 'outgoingLight = min(outgoingLight, vec3(2.6));\n#include <opaque_fragment>');
+      .replace('#include <opaque_fragment>', 'outgoingLight = min(outgoingLight, vec3(2.6));\n#include <opaque_fragment>')
+      .replace('#include <dithering_fragment>', '#include <dithering_fragment>\nif (vGo != vec2(0.0)) gl_FragColor.a = told();');
   };
   return m;
 }
@@ -181,7 +212,7 @@ export class PartField {
   add(p: Part) {
     // Wire and small fittings go in batches of their own, which stop being drawn where they could no longer be seen.
     const { x, y, z } = p.size, big = Math.max(x, y, z), mid = x + y + z - big - Math.min(x, y, z), reach = mid < 0.045 ? 260 : big < 1.8 ? 650 : 0;
-    const k = `${p.prim}|${Math.floor((p.pos.x + HALF) / REGION)}|${Math.floor((p.pos.z + HALF) / REGION)}|${reach}`;
+    const k = `${p.prim}|${Math.floor((p.pos.x + HALF) / REGION)}|${Math.floor((p.pos.z + HALF) / REGION)}|${reach}|${Math.max(x, z) > 0.9 && p.prim in ROUND ? 1 : 0}`;
     const a = this.pending.get(k);
     if (a) a.push(p);
     else this.pending.set(k, [p]);
@@ -191,8 +222,8 @@ export class PartField {
 
   build() {
     for (const [k, parts] of this.pending) {
-      const prim = k.split('|')[0] as Prim;
-      const geo = GEO[prim].clone();
+      const [prim, , , reach, round] = k.split('|') as [Prim, ...string[]];
+      const geo = (+round ? ROUND[prim]! : GEO[prim]).clone();
       const surf = new Float32Array(parts.length * 2);
       const mesh = new THREE.InstancedMesh(geo, this.mat, parts.length);
       const box = new THREE.Box3();
@@ -210,7 +241,7 @@ export class PartField {
       mesh.boundingSphere.radius += 14;
       mesh.castShadow = mesh.receiveShadow = true;
       mesh.matrixAutoUpdate = false;
-      mesh.userData.reach = +k.split('|')[3] || 1e9;
+      mesh.userData.reach = +reach || 1e9;
       mesh.matrixWorldAutoUpdate = false;
       this.meshes.push(mesh);
     }
@@ -270,9 +301,18 @@ export class Builder {
   readonly st: Structure;
   private q = new THREE.Quaternion();
   private up = new THREE.Vector3(0, 1, 0);
-  constructor(readonly field: PartField, kind: string, readonly x: number, readonly y: number, readonly z: number, readonly rot: number, r: number) {
+  constructor(readonly field: PartField, kind: string, readonly x: number, public y: number, readonly z: number, readonly rot: number, r: number) {
     this.q.setFromAxisAngle(this.up, rot);
     this.st = { kind, x, z, y, r, parts: [], colliders: [], alive: 0, touched: false };
+  }
+  /** Stands on the ground the way it slopes there, on wheels `side` to the left and right at `z0` and at `z1`. Comes before the parts. */
+  lie(ground: (x: number, z: number) => number, side: number, z0: number, z1: number) {
+    const c = Math.cos(this.rot), s = Math.sin(this.rot), at = (x: number, z: number) => ground(this.x + x * c + z * s, this.z - x * s + z * c);
+    const a = at(-side, z0), b = at(side, z0), d = at(-side, z1), e = at(side, z1), ahead = (d + e - a - b) / 2 / (z1 - z0);
+    this.st.y = this.y = (a + b) / 2 - z0 * ahead;
+    const X = new THREE.Vector3(c, (b - a + e - d) / 4 / side, -s).normalize(), Z = new THREE.Vector3(s, ahead, c), Y = Z.cross(X).clone().normalize();
+    this.q.setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, Y, Z.crossVectors(X, Y)));
+    return this;
   }
   add(prim: Prim, x: number, y: number, z: number, w: number, h: number, d: number, tex: Tex, color: THREE.ColorRepresentation, o: { rx?: number; ry?: number; rz?: number; emis?: number; hold?: number } = {}) {
     const pos = new THREE.Vector3(x, y, z).applyQuaternion(this.q);

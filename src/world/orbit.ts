@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Rng } from '../core/math';
+import { TELL_FRAGMENT, TELL_VERTEX } from '../render/steady';
 import { GLSL_STORM, linkStorm, U } from '../storm/shared';
 import { BROKEN, deform } from './broken';
 import { GLSL_SURF, Surfaces, Tex } from './textures';
@@ -96,31 +97,41 @@ export class Orbit {
       s.uniforms.uDust = U.uDust;
       s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>
 ${GLSL_STORM}
+${TELL_VERTEX}
 attribute vec4 aRnd; attribute vec4 aHow; attribute vec4 aTint; attribute vec2 aUv; centroid varying vec4 vTint; varying vec2 vUv2; varying float vMurk;
-mat3 spin(vec3 a, float t){ float c = cos(t), s = sin(t), k = 1.0 - c; return mat3(c + a.x * a.x * k, a.y * a.x * k + a.z * s, a.z * a.x * k - a.y * s, a.x * a.y * k - a.z * s, c + a.y * a.y * k, a.z * a.y * k + a.x * s, a.x * a.z * k + a.y * s, a.y * a.z * k - a.x * s, c + a.z * a.z * k); }`)
+mat3 spin(vec3 a, float t){ float c = cos(t), s = sin(t), k = 1.0 - c; return mat3(c + a.x * a.x * k, a.y * a.x * k + a.z * s, a.z * a.x * k - a.y * s, a.x * a.y * k - a.z * s, c + a.y * a.y * k, a.z * a.y * k + a.x * s, a.x * a.z * k + a.y * s, a.y * a.z * k - a.x * s, c + a.z * a.z * k); }
+// Where a piece is at a given moment, and which way up.
+vec3 flung(float T, out float RR, out float hh, out float life, out vec2 cc, out vec4 rq, out mat3 tm){
+  float rate = 0.045 + 0.05 * aRnd.w, turnT = T * rate + aRnd.x, run = floor(turnT); life = fract(turnT);
+  rq = fract(aRnd + run * vec4(0.31, 0.57, 0.73, 0.19));
+  // Most of it is carried round and up. The rest is thrown clear and comes down in the fields.
+  float thrown = step(0.68, rq.y), rise = 1.0 - pow(1.0 - life, 1.6);
+  float top = aHow.y * (uTShape.w * 0.9 + 170.0 * rq.z), hUp = rise * top, hOut = (26.0 + 60.0 * rq.z) * aHow.y * 4.0 * life * (1.0 - life);
+  hh = mix(hUp, hOut, thrown);
+  RR = mix(funnelRadius(hUp) * (1.02 + 0.5 * rq.x) + uTShape.z * 0.7 * rq.w * (1.0 - life) + 4.0, uTR.x + 8.0 + life * (uTShape.z * 1.3 + 30.0) * (0.6 + rq.x), thrown);
+  // Slower as it gets farther out. How far round it is by now is added up over its own flight, not over the whole game, or it would spin wildly in the end.
+  float w0 = 58.0 / (funnelRadius(0.0) + 18.0), w1 = 58.0 / (funnelRadius(top) + 18.0);
+  float an = rq.z * 6.283 + mix(life * (w0 + (w1 - w0) * life * 0.5) / rate, run * 2.0 + life * (3.4 - 1.6 * life), thrown);
+  cc = funnelCenter(hh);
+  tm = spin(normalize(vec3(rq.x - 0.5, rq.y - 0.4, rq.z - 0.5)), T * aHow.z * (0.6 + rq.w) + rq.x * 40.0) * spin(vec3(0.0, 1.0, 0.0), rq.z * 9.0 + T * aHow.z * 0.37);
+  return vec3(cc.x + cos(an) * RR, uTPos.y + hh + 0.8, cc.y - sin(an) * RR);
+}`)
         .replace('#include <beginnormal_vertex>', `
-float turnT = uTime * (0.045 + 0.05 * aRnd.w) + aRnd.x, life = fract(turnT), run = floor(turnT);
-vec4 rq = fract(aRnd + run * vec4(0.31, 0.57, 0.73, 0.19));
-// Most of it is carried round and up. The rest is thrown clear and comes down in the fields.
-float thrown = step(0.68, rq.y), rise = 1.0 - pow(1.0 - life, 1.6);
-float hUp = rise * aHow.y * (uTShape.w * 0.9 + 170.0 * rq.z), hOut = (26.0 + 60.0 * rq.z) * aHow.y * 4.0 * life * (1.0 - life);
-float hh = mix(hUp, hOut, thrown);
-float RR = mix(funnelRadius(hUp) * (1.02 + 0.5 * rq.x) + uTShape.z * 0.7 * rq.w * (1.0 - life) + 4.0, uTR.x + 8.0 + life * (uTShape.z * 1.3 + 30.0) * (0.6 + rq.x), thrown);
-float an = rq.z * 6.283 + mix(uTime * 58.0 / (funnelRadius(hUp) + 18.0), run * 2.0 + life * (3.4 - 1.6 * life), thrown);
-vec2 cc = funnelCenter(hh); vec3 at = vec3(cc.x + cos(an) * RR, uTPos.y + hh + 0.8, cc.y - sin(an) * RR);
+float RR, hh, life; vec2 cc; vec4 rq; mat3 tm; vec3 at = flung(uTime, RR, hh, life, cc, rq, tm);
 float far = distance(at, cameraPosition), sz = max(aHow.x, far * aHow.w);
 // Nothing pops in or out: it grows from nothing at the ground and shrinks away at the end.
 sz *= smoothstep(0.0, 0.05, life) * smoothstep(1.0, 0.86, life) * smoothstep(0.25, 0.6, uTR.w) * smoothstep(1300.0, 800.0, far);
 // Hidden once it goes round behind the cloud wall, and dimmed inside the dust.
 { vec2 v = at.xz - cameraPosition.xz, f = cc - cameraPosition.xz; float k = dot(f, v) / max(dot(v, v), 1.0); if (k < 1.0 && k > 0.0 && length(f - v * k) < funnelRadius(hh) * 0.8) sz = 0.0; }
 vMurk = clamp(0.62 * smoothstep(uTShape.w * 1.4, 0.0, hh) * smoothstep(uTShape.z * 1.7, uTShape.z * 0.4, RR) + far * 0.0004, 0.0, 0.72);
-mat3 tm = spin(normalize(vec3(rq.x - 0.5, rq.y - 0.4, rq.z - 0.5)), uTime * aHow.z * (0.6 + rq.w) + rq.x * 40.0) * spin(vec3(0.0, 1.0, 0.0), rq.z * 9.0 + uTime * aHow.z * 0.37);
 vec3 objectNormal = tm * normal;`)
-        .replace('#include <begin_vertex>', 'vec3 transformed = tm * position * sz + at; vTint = aTint; vUv2 = aUv * min(sz, aHow.x);');
-      s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\n${GLSL_SURF}\nuniform float uWet; uniform vec3 uDust; centroid varying vec4 vTint; varying vec2 vUv2; varying float vMurk;`)
+        .replace('#include <begin_vertex>', `vec3 transformed = tm * position * sz + at; vTint = aTint; vUv2 = aUv * min(sz, aHow.x);
+vGo = vec2(0.0); if (uStep.x > 0.0 && sz > 0.0) { float r0, h0, l0; vec2 c0; vec4 q0; mat3 t0; vec3 was = flung(uTime - uStep.x, r0, h0, l0, c0, q0, t0); if (l0 < life) tell(transformed, transformed - (t0 * position * sz + was) + vec3(uTMove.x, 0.0, uTMove.y) * uStep.x); }`);
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\n${GLSL_SURF}\n${TELL_FRAGMENT}\nuniform float uWet; uniform vec3 uDust; centroid varying vec4 vTint; varying vec2 vUv2; varying float vMurk;`)
         .replace('#include <map_fragment>', 'int li = int(vTint.a + 0.5); diffuseColor.rgb = vTint.rgb * (li == 0 ? vec3(1.0) : sCol(vUv2 / 1.6, vTint.a)) * (1.0 - 0.3 * uWet); if (!gl_FrontFacing) diffuseColor.rgb *= 0.6;')
         // Seen through blown dirt it loses its own colour and most of its light.
-        .replace('#include <opaque_fragment>', 'outgoingLight = mix(outgoingLight * 0.8, uDust * 0.3 * dot(outgoingLight + 0.12, vec3(1.2)), vMurk);\n#include <opaque_fragment>');
+        .replace('#include <opaque_fragment>', 'outgoingLight = mix(outgoingLight * 0.8, uDust * 0.3 * dot(outgoingLight + 0.12, vec3(1.2)), vMurk);\n#include <opaque_fragment>')
+        .replace('#include <dithering_fragment>', '#include <dithering_fragment>\ngl_FragColor.a = told();');
     };
     mat.customProgramCacheKey = () => 'orbit';
     const r = new Rng(77);

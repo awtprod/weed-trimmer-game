@@ -133,12 +133,15 @@ class Build {
   }
 }
 
-/** The torn end of a trunk one metre in radius, splinters up. */
-export function splinters() {
+/** The torn end of a trunk one metre in radius, splinters up. `plain` is for seeing it from afar: every third of them, thicker. */
+export function splinters(plain = false) {
   const r = new Rng(31), b = new Build(), pale: V3 = [1.02, 0.98, 0.92], deep: V3 = [0.52, 0.44, 0.35];
+  let made = 0;
   const shard = (a: number, d: number, w: number, len: number, lean: number) => {
-    const x = Math.cos(a) * d, z = Math.sin(a) * d, ox = Math.cos(a) * lean, oz = Math.sin(a) * lean, k = r.range(0.78, 1.1), kink = r.range(-0.05, 0.05);
-    b.stick([[x, -1.1, z], [x + ox * 0.15 + kink, len * 0.45, z + oz * 0.15 - kink], [x + ox * 0.55, len * 0.8, z + oz * 0.55], [x + ox, len, z + oz]], [w, w * 0.92, w * 0.5, 0], 4, deep.map((v) => v * k) as V3, pale.map((v) => v * k) as V3, r.range(0.35, 0.6), a + 1.57 + r.range(-0.3, 0.3));
+    const x = Math.cos(a) * d, z = Math.sin(a) * d, ox = Math.cos(a) * lean, oz = Math.sin(a) * lean, k = r.range(0.78, 1.1), kink = r.range(-0.05, 0.05), flat = r.range(0.35, 0.6), turn = a + 1.57 + r.range(-0.3, 0.3);
+    if (plain && made++ % 3) return;
+    if (plain) w *= 1.7;
+    b.stick([[x, -1.1, z], [x + ox * 0.15 + kink, len * 0.45, z + oz * 0.15 - kink], [x + ox * 0.55, len * 0.8, z + oz * 0.55], [x + ox, len, z + oz]], [w, w * 0.92, w * 0.5, 0], plain ? 3 : 4, deep.map((v) => v * k) as V3, pale.map((v) => v * k) as V3, flat, turn);
   };
   // Long at one side, where it held on to the last, short where it gave first.
   const reach = (a: number) => 0.55 + 0.45 * Math.cos(a);
@@ -157,9 +160,9 @@ export function splinters() {
 const lumps = (r: Rng) => { const w = Array.from({ length: 14 }, (_, i) => [r.range(1.5, 3) * 1.32 ** i, r.range(0, 6.283), r.range(0, 6.283), r.range(0, 6.283), 0.75 ** i]); return (x: number, y: number, z: number) => { let s = 0; for (const [f, a, b, c, k] of w) s += Math.sin(x * f + a) * Math.sin(y * f + b + z) * Math.sin(z * f + c) * k; return s; }; };
 const ROOT: V3 = [0.06, 0.038, 0.024], TORN: V3 = [0.3, 0.205, 0.12];
 
-/** Roots and the earth they came up with, for a tree standing at the middle. One metre in radius, top level with the ground it was in. */
-export function rootPlate() {
-  const r = new Rng(77), b = new Build(), N = 44, M = 11, q = lumps(r);
+/** Roots and the earth they came up with, for a tree standing at the middle. One metre in radius, top level with the ground it was in. `plain` leaves out the hair-thin roots. */
+export function rootPlate(plain = false) {
+  const r = new Rng(77), b = new Build(), N = plain ? 20 : 44, M = plain ? 5 : 11, q = lumps(r);
   const at = (i: number, j: number, under: boolean): V3 => {
     const a = ((j % N) / N) * 6.283, f = i / M, c = Math.cos(a), s = Math.sin(a), d = f * (0.9 + 0.2 * q(c * 1.3, 0.4, s * 1.3)), y = under ? -0.3 * (1 - f ** 2.6) - 0.08 : 0.05 - 0.13 * f ** 3, w = q(c * d * 2, under ? 2 : 5, s * d * 2) * (under ? 0.085 : 0.025) * (i === M && !under ? 0.4 : 1);
     return [c * d, y + w, s * d];
@@ -182,7 +185,8 @@ export function rootPlate() {
       x += (Math.cos(h) * len) / n; z += (Math.sin(h) * len) / n; y += (v * len) / n;
       if (forks && i > n * 0.35 && i < n && r.chance(0.4)) { const f = r.pick([-1, 1]) * r.range(0.4, 0.9); root(x, y, z, h + f, len * r.range(0.3, 0.6), rs[i] * 0.7, dip + r.range(-0.4, 0.6), 0); }
     }
-    b.stick(pts, rs, 6, ROOT, TORN, 1, 0, 14);
+    if (!plain) b.stick(pts, rs, 6, ROOT, TORN, 1, 0, 14);
+    else if (w > 0.03) { const some = <T>(l: T[]) => l.filter((_, i) => i % 2 === 0 || i === n); b.stick(some(pts), some(rs), 4, ROOT, TORN, 1, 0, 14); }
   };
   const from = (a: number, d: number, y: number, len: number, w: number, dip: number, forks: number) => root(Math.cos(a) * d, y, Math.sin(a) * d, a, len, w, dip, forks);
   for (let i = 0; i < 13; i++) from((i / 13) * 6.283 + r.range(-0.2, 0.2), 0.12, -0.1 - r.next() * 0.16, r.range(0.85, 1.5), r.range(0.045, 0.085), r.range(-0.1, 0.5), 1);
@@ -192,14 +196,15 @@ export function rootPlate() {
 }
 
 /** The hole that leaves: a dark hollow with the earth heaved up round it. */
-export function pit() {
-  const r = new Rng(5), b = new Build(), N = 48, q = lumps(r), R = [0, 0.25, 0.5, 0.7, 0.84, 0.95, 1.05, 1.17, 1.32, 1.55], Y = [0.045, 0.045, 0.05, 0.065, 0.1, 0.15, 0.13, 0.075, 0.02, -0.12], K = [0.07, 0.08, 0.13, 0.24, 0.42, 0.72, 0.85, 0.9, 0.85, 0.8];
-  const v = R.map((d, i) => Array.from({ length: N }, (_, j) => { const a = (j / N) * 6.283, c = Math.cos(a), s = Math.sin(a), e = i ? d * (1 + 0.12 * q(c, 1, s)) : 0, l = i > 3 ? q(c * e * 2.4, 3, s * e * 2.4) * 0.05 : 0; return { p: [c * e, Y[i] + l, s * e] as V3, c: [0, 0, 0].fill(clamp(K[i] + l * 1.5, 0.05, 1)) as V3 }; }));
-  for (let i = 0; i + 1 < R.length; i++) for (let j = 0; j < N; j++) {
+export function pit(plain = false) {
+  const r = new Rng(5), b = new Build(), N = plain ? 20 : 48, q = lumps(r), R = [0, 0.25, 0.5, 0.7, 0.84, 0.95, 1.05, 1.17, 1.32, 1.55], Y = [0.045, 0.045, 0.05, 0.065, 0.1, 0.15, 0.13, 0.075, 0.02, -0.12], K = [0.07, 0.08, 0.13, 0.24, 0.42, 0.72, 0.85, 0.9, 0.85, 0.8];
+  const v = (plain ? [0, 2, 4, 5, 6, 8, 9] : R.map((_, i) => i)).map((i) => Array.from({ length: N }, (_, j) => { const d = R[i], a = (j / N) * 6.283, c = Math.cos(a), s = Math.sin(a), e = i ? d * (1 + 0.12 * q(c, 1, s)) : 0, l = i > 3 ? q(c * e * 2.4, 3, s * e * 2.4) * 0.05 : 0; return { p: [c * e, Y[i] + l, s * e] as V3, c: [0, 0, 0].fill(clamp(K[i] + l * 1.5, 0.05, 1)) as V3 }; }));
+  for (let i = 0; i + 1 < v.length; i++) for (let j = 0; j < N; j++) {
     const p = v[i][j], t = v[i][(j + 1) % N], u = v[i + 1][j], w = v[i + 1][(j + 1) % N];
     if (i) b.tri(p.p, t.p, u.p, p.c, t.c, u.c, 1);
     b.tri(t.p, w.p, u.p, t.c, w.c, u.c, 1);
   }
+  if (plain) return b.geo(true);
   // Clods thrown out, and torn root ends still in the ground.
   for (let i = 0; i < 26; i++) {
     const a = r.range(0, 6.283), d = r.range(1, 2), w = r.range(0.018, 0.075), x = Math.cos(a) * d, z = Math.sin(a) * d, c: V3 = [0.75, 0.75, 0.75], g = (u: number, h: number): V3 => { const k = w * (0.8 + 0.3 * q(u + i, h, i)); return [x + Math.cos(u) * Math.cos(h) * k, Math.max(0, w * 0.4 + Math.sin(h) * k * 0.8), z + Math.sin(u) * Math.cos(h) * k]; };
@@ -236,10 +241,10 @@ export function tornMaterial(surf: Surfaces) {
   return m;
 }
 
-/** A limb that has come off: a crooked stick with twigs, dressed in leaves taken from the tree it belongs to. */
-export function bough(tree: THREE.BufferGeometry, seed: number) {
+/** A limb that has come off: a crooked stick with twigs, dressed in leaves taken from the tree it belongs to. `plain` has three-sided wood and none of the finest twigs. */
+export function bough(tree: THREE.BufferGeometry, seed: number, plain = false) {
   const r = new Rng(seed), pos: number[] = [], nor: number[] = [], uv: number[] = [], leaf: number[] = [], idx: number[] = [], tips: THREE.Vector3[] = [];
-  const LEN = 2.7, d = new THREE.Vector3(), u = new THREE.Vector3(), v = new THREE.Vector3(), n = new THREE.Vector3();
+  const LEN = 2.7, E = plain ? 3 : 6, d = new THREE.Vector3(), u = new THREE.Vector3(), v = new THREE.Vector3(), n = new THREE.Vector3();
   const limb = (from: THREE.Vector3, dir: THREE.Vector3, len: number, w: number, deep: number) => {
     const S = deep ? 3 : 7, p = from.clone(), base = pos.length / 3;
     d.copy(dir).normalize();
@@ -247,13 +252,13 @@ export function bough(tree: THREE.BufferGeometry, seed: number) {
     for (let i = 0; i <= S; i++) {
       const t = i / S, k = w * (1 - 0.82 * t);
       u.set(Math.abs(d.y) > 0.8 ? 1 : 0, Math.abs(d.y) > 0.8 ? 0 : 1, 0).cross(d).normalize(); v.crossVectors(d, u);
-      for (let j = 0; j <= 6; j++) { const a = (j / 6) * 6.283; n.copy(u).multiplyScalar(Math.cos(a)).addScaledVector(v, Math.sin(a)); pos.push(p.x + n.x * k, p.y + n.y * k, p.z + n.z * k); nor.push(n.x, n.y, n.z); uv.push((j / 6) * 0.4, t); leaf.push(0, 0.85); }
+      for (let j = 0; j <= E; j++) { const a = (j / E) * 6.283; n.copy(u).multiplyScalar(Math.cos(a)).addScaledVector(v, Math.sin(a)); pos.push(p.x + n.x * k, p.y + n.y * k, p.z + n.z * k); nor.push(n.x, n.y, n.z); uv.push((j / E) * 0.4, t); leaf.push(0, 0.85); }
       if (i > 1 && i < S && deep < 2) { const c = u.clone().multiplyScalar(Math.cos(i * 2.4)).addScaledVector(v, Math.sin(i * 2.4)).addScaledVector(d, 0.75); kids.push([p.clone(), c, len * r.range(0.3, 0.5) * (deep ? 0.8 : 1), k * 0.6]); }
       if (i > 0 && (deep || t > 0.45)) tips.push(p.clone());
       p.addScaledVector(d, len / S);
       d.x += r.range(-0.17, 0.17); d.y += r.range(-0.1, 0.1); d.z += r.range(-0.17, 0.17); d.normalize();
     }
-    for (let i = 0; i < S; i++) for (let j = 0; j < 6; j++) { const a = base + i * 7 + j; idx.push(a, a + 1, a + 7, a + 1, a + 8, a + 7); }
+    if (!plain || deep < 2) for (let i = 0; i < S; i++) for (let j = 0; j < E; j++) { const a = base + i * (E + 1) + j; idx.push(a, a + 1, a + E + 1, a + 1, a + E + 2, a + E + 1); }
     for (const k of kids) limb(k[0], k[1], k[2], k[3], deep + 1);
   };
   limb(new THREE.Vector3(), new THREE.Vector3(0, 1, 0), LEN, 0.062, 0);

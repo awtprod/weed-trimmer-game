@@ -8,6 +8,7 @@ import { clamp, damp, hypot, lerp, sat, TAU, wrapAngle } from '../core/math';
 import { Save, store } from '../core/save';
 import type { Weather } from '../storm/fx';
 import type { Lighting } from '../storm/moods';
+import { through } from '../render/steady';
 import { U } from '../storm/shared';
 import { SHAPES, ShapeId, Tornado } from '../storm/tornado';
 import { dip } from '../storm/survey';
@@ -132,7 +133,7 @@ export class Game {
   private headS = 0;
   private pickS = 0;
   private pickups: Pickup[] = [];
-  private probes: Probe[] = [];
+  readonly probes: Probe[] = [];
   private probeHits = 0;
   private marked = false;
   private probeStock = 9;
@@ -184,7 +185,7 @@ export class Game {
     this.crowd = new Crowd(world, save.quality === 'low', msaa);
     this.trailer = new Trailer(world);
     this.finish = this.buildFinish();
-    this.zone = new THREE.Mesh(new THREE.RingGeometry(7, 8.4, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 1.9, 0.2), transparent: true, opacity: 0.85 }));
+    this.zone = new THREE.Mesh(new THREE.RingGeometry(7, 8.4, 48).rotateX(-Math.PI / 2), through(new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 1.9, 0.2), opacity: 0.85 })));
     this.zone.visible = false;
     world.scene.add(this.traffic.group, this.cattle.group, this.crowd.group, this.trailer.group, this.finish, this.zone);
     for (let i = 0; i < 6; i++) this.pickups.push(this.buildPickup(i % 3 === 2 ? 'wrench' : 'drink'));
@@ -343,7 +344,7 @@ export class Game {
       m.box(0, 0, 0, 1.12, 0.3, 1.12, '#f0b51c');
     } else m.box(0, 0, 0, 0.16, 1.0, 0.1, '#4be08b').torus(0, 0.6, 0, 0.19, 0.075, '#4be08b', [0, 0, 2.1], 4.6).torus(0, -0.58, 0, 0.13, 0.06, '#4be08b');
     g.add(new THREE.Mesh(m.build(), mat));
-    const r = new THREE.Mesh(this.ringGeo, new THREE.MeshBasicMaterial({ color: kind === 'wrench' ? '#4be08b' : '#f0b51c', transparent: true, opacity: 0.5 }));
+    const r = new THREE.Mesh(this.ringGeo, through(new THREE.MeshBasicMaterial({ color: kind === 'wrench' ? '#4be08b' : '#f0b51c', opacity: 0.5 })));
     r.scale.setScalar(0.5);
     r.position.y = -1;
     g.add(r);
@@ -871,7 +872,7 @@ export class Game {
     this.traffic.update(dt, tr);
     this.roofCows(dt);
     this.cattle.update(dt, tr, this.time);
-    this.cattle.flush();
+    this.cattle.flush(dt);
     this.crowd.update(dt, tr);
     this.populate(dt);
 
@@ -1048,7 +1049,7 @@ export class Game {
         cow.p.set(this.tornado.x, y + 135, this.tornado.z);
         cow.v.set((x - cow.p.x) / T, (-135 + 0.5 * 9.8 * T * T) / T, (z - cow.p.z) / T);
         cow.w.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(6);
-        const ring = new THREE.Mesh(this.ringGeo, new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 2, 0.2), transparent: true, opacity: 0.9, depthTest: false }));
+        const ring = new THREE.Mesh(this.ringGeo, through(new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 2, 0.2), opacity: 0.9, depthTest: false })));
         ring.position.set(x, y + 0.25, z);
         ring.renderOrder = 20;
         this.world.scene.add(ring);
@@ -1416,7 +1417,7 @@ export class Game {
         }
       }
       for (const c of this.traffic.cars) {
-        if (!c.on) continue;
+        if (!c.on || c.farm) continue;
         const dx = c.p.x - tr.p.x;
         const dz = c.p.z - tr.p.z;
         const al = -(dx * _v.x + dz * _v.z);
@@ -1888,7 +1889,7 @@ export class Game {
       let goal: { x: number; z: number } | null = null;
       if (this.finish.visible) goal = this.finish.position;
       else if (this.drops[0]) goal = this.drops[0];
-      this.ui.radar(this.world, tr.p.x, tr.p.z, view, this.mode !== 'road', { x: this.tornado.x, z: this.tornado.z, k: this.tornado.strength, r: this.tornado.core }, this.traffic.cars.filter((c) => c.on).map((c) => ({ x: c.p.x, z: c.p.z, c: c.kind === 'police' ? '#7db4ff' : '#ff8a5c' })).concat(this.probes.filter((p) => !p.done).map((p) => ({ x: p.x, z: p.z, c: '#ffd21f' }))), m.kind === 'free' ? this.world.places.gas : goal, this.time);
+      this.ui.radar(this.world, tr.p.x, tr.p.z, view, this.mode !== 'road', { x: this.tornado.x, z: this.tornado.z, k: this.tornado.strength, r: this.tornado.core }, this.traffic.cars.filter((c) => c.on && !c.farm).map((c) => ({ x: c.p.x, z: c.p.z, c: c.kind === 'police' ? '#7db4ff' : '#ff8a5c' })).concat(this.probes.filter((p) => !p.done).map((p) => ({ x: p.x, z: p.z, c: '#ffd21f' }))), m.kind === 'free' ? this.world.places.gas : goal, this.time);
       this.hero.drawRadar(this.time, { x: this.tornado.x - tr.p.x, z: this.tornado.z - tr.p.z }, this.tornado.strength);
     }
   }

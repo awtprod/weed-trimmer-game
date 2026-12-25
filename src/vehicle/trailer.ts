@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clamp, hypot } from '../core/math';
+import { neverThin, rod as thin } from '../render/fine';
 import { windAt } from '../world/debris';
 import type { World } from '../world/world';
 import { Mesher } from './mesher';
@@ -78,7 +79,7 @@ const BALL = new THREE.Vector3(0, 0.66, LEN);
 /** Dana's mobile radar on a single axle. When you back up, it goes first and it does not want to. */
 export class Trailer {
   readonly group = new THREE.Group();
-  private dish = new THREE.Group();
+  readonly dish = new THREE.Group();
   private ax = 0;
   private az = 0;
   on = false;
@@ -120,10 +121,10 @@ export class Trailer {
     for (let i = 0; i <= 5; i++) prof.push(new THREE.Vector2(1.25 + 0.035 * Math.sin((i / 5) * Math.PI), 0.54 + 0.035 * (1 - Math.cos((i / 5) * Math.PI)) - 0.05));
     for (let i = 14; i >= 0; i--) prof.push(new THREE.Vector2(0.02 + (i / 14) * 1.23, 0.36 * (i / 14) ** 2 * 1.5 - 0.035));
     const white = new THREE.MeshStandardMaterial({ color: '#d9d7ce', roughness: 0.42, metalness: 0.1, side: THREE.DoubleSide });
-    const steel = new THREE.MeshStandardMaterial({ color: '#5d6462', roughness: 0.4, metalness: 0.7 });
+    const steel = neverThin(new THREE.MeshStandardMaterial({ color: '#5d6462', roughness: 0.4, metalness: 0.7 }));
     const add = (g: THREE.BufferGeometry, mt: THREE.Material, to: THREE.Object3D = tilt) => { const q = new THREE.Mesh(g, mt); q.castShadow = q.receiveShadow = true; to.add(q); return q; };
     add(new THREE.LatheGeometry(prof, 56), white);
-    const rod = (a: THREE.Vector3, b: THREE.Vector3, r: number, mt: THREE.Material) => { const q = add(new THREE.CylinderGeometry(r, r, a.distanceTo(b), 8), mt); q.position.copy(a).lerp(b, 0.5); q.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize()); };
+    const rod = (a: THREE.Vector3, b: THREE.Vector3, r: number, mt: THREE.Material) => { const q = add(thin(new THREE.CylinderGeometry(r, r, a.distanceTo(b), 8)), mt); q.position.copy(a).lerp(b, 0.5); q.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize()); };
     for (let i = 0; i < 3; i++) { const a = (i / 3) * Math.PI * 2 + 0.5; rod(new THREE.Vector3(Math.cos(a) * 1.12, 0.44, Math.sin(a) * 1.12), new THREE.Vector3(Math.cos(a) * 0.07, 1.12, Math.sin(a) * 0.07), 0.018, steel); }
     for (let i = 0; i < 8; i++) { const a = (i / 8) * Math.PI * 2; rod(new THREE.Vector3(Math.cos(a) * 0.12, -0.2, Math.sin(a) * 0.12), new THREE.Vector3(Math.cos(a) * 1.05, 0.33, Math.sin(a) * 1.05), 0.022, steel); }
     add(new THREE.CylinderGeometry(0.07, 0.11, 0.24, 20), new THREE.MeshStandardMaterial({ color: '#a3271c', roughness: 0.4 })).position.y = 1.12;

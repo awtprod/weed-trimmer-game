@@ -46,52 +46,108 @@ export function marker(f: PartField, x: number, y: number, z: number, rot: numbe
   return b.st;
 }
 
-/** Tyre standing on edge, turning about x, with a paler rim. */
-const tyre = (b: Builder, x: number, y: number, z: number, d: number, w: number, rim: string, dy = 0) => {
-  b.add('cyl', x, y + d / 2 + dy, z, d, w, d, Tex.Plain, RUBBER, { rz: Math.PI / 2, hold: 60 });
-  b.add('cyl', x, y + d / 2 + dy, z, d * 0.55, w + 0.03, d * 0.55, Tex.Plain, rim, { rz: Math.PI / 2, hold: 60 });
+/** Tyre standing on edge, turning about x, on a steel wheel with its dish to the outside. */
+const tyre = (b: Builder, x: number, y: number, z: number, d: number, w: number, rim: string) => {
+  b.add('tyre', x, y + d / 2, z, d, w, d, Tex.Plain, RUBBER, { rz: Math.PI / 2, hold: 60 });
+  b.add('rim', x, y + d / 2, z, d * 0.63, w * 0.86, d * 0.63, Tex.Plain, rim, { rz: x > 0 ? -Math.PI / 2 : Math.PI / 2, hold: 60 });
 };
 
-/** A farm tractor, new or left to rust, with whatever it was pulling. */
-export function tractor(f: PartField, r: Rng, x: number, y: number, z: number, rot: number, pull: 'none' | 'disc' | 'baler' | 'planter'): Structure {
-  const b = new Builder(f, 'tractor', x, y, z, rot, pull === 'none' ? 3 : 6), dead = pull === 'none' && r.chance(0.5);
-  const [c, rim] = dead ? ['#7c4a33', '#5d4a3c'] : r.pick([['#2f6b34', '#d9b52a'], ['#a5281f', '#cfd0c9'], ['#2c4f86', '#d8d8d2'], ['#2f6b34', '#d9b52a']]), t = dead ? Tex.Rust : Tex.Plain;
-  for (const s of [-1, 1]) { tyre(b, s * 0.98, 0, -0.9, 1.85, 0.52, rim); tyre(b, s * 0.82, 0, 1.75, 1.15, 0.34, rim); }
-  b.box(0, 1.0, 0.7, 0.6, 0.6, 3.1, Tex.Rust, '#33363a', { hold: 60 });
-  b.box(0, 1.5, 1.35, 0.78, 0.72, 1.9, t, c, { hold: 54 });
-  b.box(0, 1.45, 2.33, 0.62, 0.62, 0.06, Tex.Plain, '#1b1c1c', { hold: 54 });
-  b.add('cyl', 0.24, 2.3, 1.55, 0.09, 1.1, 0.09, Tex.Rust, '#4a4642', { hold: 44 });
-  for (const s of [-1, 1]) b.box(s * 0.98, 1.98, -0.9, 0.6, 0.08, 1.5, t, c, { hold: 46 });
-  if (!dead) {
-    b.box(0, 2.1, -0.55, 1.35, 1.25, 1.35, Tex.Plain, '#1c2527', { hold: 48 });
-    for (const s of [-1, 1]) for (const q of [-1, 1]) b.box(s * 0.68, 2.1, -0.55 + q * 0.68, 0.07, 1.3, 0.07, Tex.Plain, '#222423', { hold: 48 });
-  } else b.box(0, 1.65, -0.65, 0.5, 0.5, 0.5, Tex.Rust, '#2b2b2a', { hold: 44 });
-  b.box(0, dead ? 2.65 : 2.8, -0.55, 1.6, 0.1, 1.6, t, c, { hold: 44 });
-  b.collide(0, 0.4, 1.25, 2.1, 2.8, 5200);
-  if (pull === 'disc') {
-    b.box(0, 0.75, -4.6, 0.14, 0.14, 4.4, Tex.Rust, '#a5281f', { hold: 60 });
-    for (const q of [-3.9, -5.6]) { b.box(0, 0.75, q, 6.2, 0.16, 0.16, Tex.Rust, '#a5281f', { hold: 60 }); for (let i = -7; i <= 7; i++) b.add('cyl', i * 0.42, 0.3, q, 0.62, 0.03, 0.62, Tex.Rust, '#8d8983', { rz: Math.PI / 2, ry: q < -5 ? 0.25 : -0.25, hold: 60 }); }
+/**
+ * Where a tractor stopped work: what it was pulling, or what stands about one that is parked for good. The tractor itself is one of the vehicles, so that it can be
+ * dented, shoved and picked up like any other; `park` says what it looks like.
+ */
+export function tractor(f: PartField, r: Rng, x: number, ground: (x: number, z: number) => number, z: number, rot: number, pull: 'none' | 'disc' | 'baler' | 'planter', park: (paint: string, rim: string, dead: boolean) => void): Structure {
+  const b = new Builder(f, 'implement', x, 0, z, rot, pull === 'none' ? 3 : 6).lie(ground, ...(pull === 'none' ? [2, 0.8, -1.4] : pull === 'disc' ? [1.7, -2.2, -4.85] : pull === 'baler' ? [1.15, -2.2, -4.6] : [2.4, -2.2, -5]) as [number, number, number]), dead = pull === 'none' && r.chance(0.5);
+  const [c, rim] = dead ? ['#7c4a33', '#5d4a3c'] : r.pick([['#2f6b34', '#d9b52a'], ['#a5281f', '#cfd0c9'], ['#2c4f86', '#d8d8d2'], ['#2f6b34', '#d9b52a']]), FRAME = '#33373a', FLAT = Math.PI / 2;
+  park(c, rim, dead);
+  if (pull === 'none') {
+    if (dead) {
+      // A wheel that came off it long ago, and the blocks somebody meant to stand it on.
+      b.add('tyre', 2.1, 0.17, 0.7, 1.05, 0.34, 1.05, Tex.Plain, '#2b2a27', { rx: 0.06, rz: 0.05, hold: 60 });
+      b.add('rim', 2.1, 0.17, 0.7, 0.66, 0.29, 0.66, Tex.Rust, rim, { rx: 0.06, rz: 0.05, hold: 60 });
+      for (let i = 0; i < 3; i++) b.box(-2.0 + i * 0.12, 0.1 + i * 0.19, -1.5, 0.95, 0.18, 0.24, Tex.BarnWood, '#8a7a66', { ry: i * 0.5 - 0.3, hold: 40 });
+    } else {
+      b.add('cyl', 2.2, 0.44, 0.4, 0.58, 0.88, 0.58, Tex.Plain, '#2d4a7a', { hold: 42 });
+      for (const h of [0.3, 0.6, 0.87]) b.add('cyl', 2.2, h, 0.4, 0.605, 0.035, 0.605, Tex.Plain, '#27406b', { hold: 42 });
+      b.box(1.75, 0.2, 1.0, 0.34, 0.4, 0.17, Tex.Plain, '#b3291d', { ry: 0.4, hold: 34 });
+      b.box(1.75, 0.43, 1.0, 0.2, 0.05, 0.05, Tex.Plain, '#b3291d', { ry: 0.4, hold: 34 });
+    }
+    b.collide(2.15, 0.6, 0.35, 0.4, 0.8, 60);
+  } else if (pull === 'disc') {
+    // Four gangs in a shallow X, front ones throwing the soil out and back ones throwing it in again.
+    b.box(0, 0.62, -3.2, 0.13, 0.13, 2.1, Tex.Rust, c, { rx: 0.09, hold: 60 });
+    for (const s of [-1, 1]) {
+      b.box(s * 0.42, 0.74, -3.35, 0.09, 0.09, 1.75, Tex.Rust, c, { ry: -s * 0.42, hold: 60 });
+      b.box(s * 0.95, 0.86, -4.8, 0.13, 0.13, 2.7, Tex.Rust, c, { hold: 60 });
+      tyre(b, s * 0.55, 0.16, -4.85, 0.74, 0.24, rim);
+      b.box(s * 0.34, 0.7, -4.78, 0.07, 0.42, 0.16, Tex.Rust, FRAME, { rx: 0.4, hold: 60 });
+    }
+    for (const q of [-4.1, -5.5]) b.box(0, 0.86, q, 3.6, 0.13, 0.13, Tex.Rust, c, { hold: 60 });
+    b.add('cyl', 0, 0.53, -4.85, 0.07, 1.0, 0.07, Tex.Rust, FRAME, { rz: FLAT, hold: 60 });
+    b.add('cyl', 0, 1.04, -4.45, 0.09, 0.95, 0.09, Tex.Plain, '#2a2d2f', { rx: FLAT, hold: 60 });
+    b.add('cyl', 0, 1.04, -5.1, 0.045, 0.5, 0.045, Tex.Plain, '#c4c8c8', { rx: FLAT, hold: 60 });
+    for (const [q, t] of [[-4.0, 1], [-5.65, -1]]) for (const s of [-1, 1]) {
+      const a = s * t * 0.27, ca = Math.cos(a), sa = Math.sin(a), at = (l: number) => [s * 1.65 + ca * l, q - sa * l] as const;
+      b.box(s * 1.65, 0.79, q, 3.1, 0.11, 0.11, Tex.Rust, c, { ry: a, hold: 60 });
+      b.add('cyl', s * 1.65, 0.3, q, 0.06, 3.0, 0.06, Tex.Rust, FRAME, { ry: a, rz: FLAT, hold: 60 });
+      for (const l of [-1, 0.35, 1.25]) { const [px, pz] = at(l); b.box(px, 0.54, pz, 0.05, 0.5, 0.12, Tex.Rust, FRAME, { ry: a, hold: 60 }); }
+      for (let i = -4; i <= 4; i++) { const [px, pz] = at(i * 0.34); b.add('cyl', px, 0.3, pz, 0.62, 0.025, 0.62, Tex.Rust, '#8d8983', { ry: a, rz: FLAT, hold: 60 }); }
+    }
     b.collide(0, -4.8, 3.1, 1.2, 1, 1800);
   } else if (pull === 'baler') {
-    b.box(0, 0.8, -2.6, 0.14, 0.14, 1.8, Tex.Rust, '#44474a', { hold: 60 });
-    b.add('cyl', 0, 1.45, -4.7, 1.75, 1.5, 1.75, Tex.Hay, '#c9a65c', { rz: Math.PI / 2, hold: 52 });
-    for (const s of [-1, 1]) { b.add('cyl', s * 0.82, 1.45, -4.7, 1.95, 0.08, 1.95, Tex.Plain, c, { rz: Math.PI / 2, hold: 52 }); b.box(s * 0.82, 1.35, -3.8, 0.08, 1.5, 1.3, Tex.Plain, c, { hold: 52 }); b.add('cyl', s * 0.88, 1.45, -4.7, 0.5, 0.06, 0.5, Tex.Plain, '#26292a', { rz: Math.PI / 2, hold: 52 }); }
-    for (let i = 0; i < 7; i++) { const a = -0.5 + i * 0.62; b.add('cyl', 0, 1.45 + Math.sin(a) * 0.94, -4.7 + Math.cos(a) * 0.94, 0.16, 1.62, 0.16, Tex.Rust, '#3a3d3e', { rz: Math.PI / 2, hold: 50 }); }
-    b.box(0, 0.62, -3.3, 1.9, 0.3, 0.5, Tex.Rust, '#3a3d3e', { hold: 52 });
-    for (const s of [-1, 1]) tyre(b, s * 1.15, 0, -4.6, 1.0, 0.34, rim);
+    b.box(0, 0.62, -2.95, 0.14, 0.14, 1.5, Tex.Rust, FRAME, { hold: 60 });
+    b.add('cyl', 0, 1.45, -4.7, 1.75, 1.5, 1.75, Tex.Hay, '#c9a65c', { rz: FLAT, hold: 52 });
+    for (const s of [-1, 1]) {
+      b.add('cyl', s * 0.82, 1.45, -4.7, 1.95, 0.08, 1.95, Tex.Plain, c, { rz: FLAT, hold: 52 });
+      b.box(s * 0.82, 1.35, -3.8, 0.08, 1.5, 1.3, Tex.Plain, c, { hold: 52 });
+      b.add('cyl', s * 0.88, 1.45, -4.7, 0.5, 0.06, 0.5, Tex.Plain, '#26292a', { rz: FLAT, hold: 52 });
+      // The chain guard, a stripe, and a lamp at the back.
+      b.box(s * 0.88, 1.35, -3.75, 0.05, 0.9, 0.8, Tex.Plain, '#26292a', { hold: 52 });
+      b.box(s * 0.87, 2.02, -3.8, 0.02, 0.09, 1.2, Tex.Plain, rim, { hold: 52 });
+      b.box(s * 0.82, 1.85, -5.66, 0.14, 0.1, 0.05, Tex.Plain, '#c0281d', { emis: 0.3, hold: 52 });
+      tyre(b, s * 1.15, 0, -4.6, 1.0, 0.34, rim);
+    }
+    for (let i = 0; i < 7; i++) { const a = -0.5 + i * 0.62; b.add('cyl', 0, 1.45 + Math.sin(a) * 0.94, -4.7 + Math.cos(a) * 0.94, 0.16, 1.62, 0.16, Tex.Rust, '#3a3d3e', { rz: FLAT, hold: 50 }); }
+    b.box(0, 1.95, -3.7, 1.56, 0.06, 1.0, Tex.Plain, c, { rx: 0.18, hold: 50 });
+    // The pickup, with its tines.
+    b.add('cyl', 0, 0.34, -3.3, 0.36, 1.5, 0.36, Tex.Rust, '#3a3d3e', { rz: FLAT, hold: 52 });
+    for (let i = -6; i <= 6; i++) for (const a of [0.4, 2.5, 4.6]) b.box(i * 0.115, 0.34 + Math.sin(a) * 0.23, -3.3 + Math.cos(a) * 0.23, 0.012, 0.14, 0.012, Tex.Plain, '#a9adad', { rx: FLAT - a, hold: 52 });
     b.collide(0, -4.4, 1.3, 1.4, 2.4, 2400);
-  } else if (pull === 'planter') {
-    b.box(0, 0.8, -3, 0.14, 0.14, 2.6, Tex.Rust, c, { hold: 60 });
-    b.box(0, 0.85, -4.4, 7.4, 0.2, 0.2, Tex.Rust, c, { hold: 60 });
-    for (let i = -4; i <= 4; i++) { b.box(i * 0.82, 1.35, -4.6, 0.42, 0.6, 0.46, Tex.Plain, i % 2 ? c : rim, { hold: 40 }); b.box(i * 0.82, 0.6, -4.6, 0.12, 0.9, 0.3, Tex.Rust, '#3c3f41', { hold: 54 }); }
-    b.collide(0, -4.5, 3.7, 0.6, 1.6, 1600);
+  } else {
+    b.box(0, 0.7, -3.25, 0.14, 0.14, 2.3, Tex.Rust, c, { rx: 0.1, hold: 60 });
+    b.box(0, 0.85, -4.4, 7.4, 0.18, 0.18, Tex.Rust, c, { hold: 60 });
+    for (const s of [-1, 1]) {
+      b.box(s * 0.72, 0.78, -3.62, 0.1, 0.1, 2.1, Tex.Rust, c, { ry: -s * 0.72, hold: 60 });
+      tyre(b, s * 1.23, 0, -4.0, 0.78, 0.24, rim);
+      b.box(s * 1.23, 0.66, -4.18, 0.08, 0.5, 0.1, Tex.Rust, FRAME, { rx: 0.5, hold: 60 });
+      // Row markers, folded up.
+      b.box(s * 3.12, 1.62, -4.34, 0.07, 1.75, 0.07, Tex.Rust, c, { rz: s * 0.62, hold: 46 });
+      b.add('cyl', s * 2.58, 2.34, -4.3, 0.4, 0.025, 0.4, Tex.Rust, '#9a9c98', { rx: FLAT, hold: 44 });
+    }
+    for (let i = -4; i <= 4; i++) {
+      const at = i * 0.82;
+      for (const h of [0.6, 0.8]) b.box(at, h - 0.03, -4.72, 0.2, 0.04, 0.55, Tex.Rust, FRAME, { rx: -0.1, hold: 54 });
+      b.box(at, 0.6, -5.1, 0.12, 0.46, 0.56, Tex.Rust, c, { hold: 54 });
+      b.add('cyl', at, 0.18, -4.98, 0.38, 0.03, 0.38, Tex.Rust, '#9a9c98', { rz: FLAT, hold: 54 });
+      for (const s of [-1, 1]) {
+        b.add('tyre', at + s * 0.12, 0.2, -5.16, 0.4, 0.1, 0.4, Tex.Plain, RUBBER, { rz: FLAT, hold: 54 });
+        b.add('cyl', at + s * 0.12, 0.2, -5.16, 0.25, 0.08, 0.25, Tex.Plain, rim, { rz: FLAT, hold: 54 });
+      }
+      b.box(at, 0.3, -5.54, 0.05, 0.05, 0.56, Tex.Rust, FRAME, { rx: -0.52, hold: 54 });
+      b.add('cyl', at, 0.15, -5.76, 0.1, 0.18, 0.1, Tex.Rust, FRAME, { rz: FLAT, hold: 54 });
+      b.add('tyre', at, 0.15, -5.76, 0.3, 0.16, 0.3, Tex.Plain, RUBBER, { rz: FLAT, hold: 54 });
+      b.box(at, 1.12, -5.1, 0.42, 0.56, 0.46, Tex.Plain, rim, { hold: 40 });
+      b.box(at, 0.85, -5.1, 0.24, 0.1, 0.28, Tex.Plain, '#26292b', { hold: 44 });
+      b.box(at, 1.42, -5.1, 0.45, 0.05, 0.49, Tex.Plain, '#26292b', { hold: 36 });
+    }
+    b.collide(0, -4.9, 3.7, 0.9, 1.6, 1600);
   }
   return b.st;
 }
 
 /** A trailer for cattle, for hay, or for nurse tanks. */
-export function trailer(f: PartField, r: Rng, x: number, y: number, z: number, rot: number, kind: 'stock' | 'hay' | 'tank'): Structure {
-  const b = new Builder(f, 'wagon', x, y, z, rot, 5), L = kind === 'tank' ? 3.4 : 7;
+export function trailer(f: PartField, r: Rng, x: number, ground: (x: number, z: number) => number, z: number, rot: number, kind: 'stock' | 'hay' | 'tank'): Structure {
+  const L = kind === 'tank' ? 3.4 : 7, b = new Builder(f, 'wagon', x, 0, z, rot, 5).lie(ground, 0.98, kind === 'stock' ? L / 2 + 1.7 : L * 0.36, kind === 'stock' ? 0 : -L * 0.36);
   for (const s of [-1, 1]) for (const q of kind === 'stock' ? [-0.5, 0.5] : [-L * 0.36, L * 0.36]) tyre(b, s * 0.98, 0, q, 0.76, 0.26, '#cfd1cc');
   b.box(0, 0.72, 0, 2.2, 0.16, L, kind === 'hay' ? Tex.BarnWood : Tex.Rust, kind === 'hay' ? '#8b7a64' : '#55595a', { hold: 60 });
   b.box(0, 0.6, L / 2 + 0.9, 0.12, 0.12, 1.8, Tex.Rust, '#3e4243', { hold: 60 });
@@ -137,7 +193,8 @@ export function blind(f: PartField, x: number, y: number, z: number, rot: number
   b.box(0, 3.5, 0, 1.7, 0.1, 1.7, Tex.BarnWood, '#75685a', { hold: 42 });
   for (const s of [-1, 1]) { b.box(s * 0.8, 3.95, 0, 0.06, 0.85, 1.6, Tex.BarnWood, '#5d6147', { hold: 38 }); b.box(0, 3.95, s * 0.8, 1.6, 0.85, 0.06, Tex.BarnWood, '#5d6147', { hold: 38 }); for (const q of [-1, 1]) b.box(s * 0.78, 4.6, q * 0.78, 0.08, 0.6, 0.08, Tex.BarnWood, '#75685a', { hold: 38 }); }
   b.box(0, 4.95, 0, 2.05, 0.07, 2.05, Tex.Corrugated, '#6b6f63', { rz: 0.09, hold: 34 });
-  b.box(0, 1.7, 1.25, 0.5, 3.8, 0.06, Tex.BarnWood, '#75685a', { rx: 0.2, hold: 42 });
+  for (const s of [-1, 1]) b.box(s * 0.24, 1.7, 1.25, 0.06, 3.8, 0.09, Tex.BarnWood, '#75685a', { rx: -0.16, hold: 42 });
+  for (let i = -4; i <= 4; i++) b.box(0, 1.7 + i * 0.4 * Math.cos(0.16), 1.25 - i * 0.4 * Math.sin(0.16), 0.46, 0.05, 0.05, Tex.BarnWood, '#857767', { hold: 40 });
   b.collide(0, 0, 1, 0, 3.4, 260);
   return b.st;
 }

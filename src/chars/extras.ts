@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { asset, AssetName } from '../core/assets';
+import { followed, room } from '../render/fine';
 import { BONES, clip, hipAt, rotAt } from './moves';
 
 export type Act = 'film' | 'photo' | 'call' | 'walk' | 'run' | 'sprint' | 'nervous' | 'look' | 'wave' | 'cheer' | 'talk' | 'point' | 'crouch' | 'dive';
@@ -185,6 +186,7 @@ export class Extras {
         .replace('#include <emissivemap_fragment>', 'if (vProp > 9.5) totalEmissiveRadiance += vec3(0.30, 0.36, 0.40) * (0.5 + 0.5 * smoothstep(0.2, 0.7, vMapUv.y));');
     };
     mat.customProgramCacheKey = () => 'extras3';
+    followed(mat);
     const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
     depth.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, u);
@@ -245,6 +247,7 @@ export class Extras {
     q.setAttribute('aWeight', new THREE.BufferAttribute(wt, 4, true));
     q.setAttribute('aProp', new THREE.BufferAttribute(prop, 1));
     q.setAttribute('aFrame', new THREE.InstancedBufferAttribute(new Float32Array(count * 4), 4));
+    room(q, count);
     q.setIndex(idx);
     return q;
   }
@@ -258,17 +261,18 @@ export class Extras {
     return out.set(s.at + i, s.at + ((i + 1) % s.n), x - Math.floor(x), PROP[act] ?? 0);
   }
   begin() { this.n[0] = this.n[1] = 0; }
-  put(m: THREE.Matrix4, f: THREE.Vector4, close: boolean) {
+  put(m: THREE.Matrix4, f: THREE.Vector4, close: boolean, go: THREE.Vector3) {
     const k = close ? 0 : 1, q = close ? this.near : this.far, i = this.n[k]++;
     q.setMatrixAt(i, m);
     (q.geometry.getAttribute('aFrame') as THREE.InstancedBufferAttribute).setXYZW(i, f.x, f.y, f.z, f.w);
+    q.geometry.getAttribute('aGo').setXYZ(i, go.x, go.y, go.z);
   }
   flush(shadow: boolean) {
     [this.near, this.far].forEach((q, k) => {
       q.count = this.n[k];
       q.visible = q.count > 0;
       q.castShadow = shadow;
-      if (q.count) { q.instanceMatrix.needsUpdate = true; q.geometry.getAttribute('aFrame').needsUpdate = true; }
+      if (q.count) { q.instanceMatrix.needsUpdate = true; q.geometry.getAttribute('aFrame').needsUpdate = q.geometry.getAttribute('aGo').needsUpdate = true; }
     });
   }
 }

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { hypot } from '../core/math';
+import { followed } from '../render/fine';
 import { U } from './shared';
 
 const MAX = 420, REACH = 26;
@@ -35,6 +36,7 @@ function lump() {
 /** Big hail as real stones: they fall as fast as stones that size do, bounce, roll, burst on the road, and lie there melting. */
 export class Hailstones {
   readonly mesh: THREE.InstancedMesh;
+  private readonly go = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 3), 3);
   private readonly list: Stone[] = Array.from({ length: MAX }, () => ({ on: false, still: false, r: 0.02, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, ax: 1, az: 0, spin: 0, age: 0, sx: 1, sy: 1 }));
   private next = 0;
   private due = 0;
@@ -50,7 +52,9 @@ export class Hailstones {
   onHit: (at: THREE.Vector3, cm: number, where: 'truck' | 'road' | 'ground', dist: number, local: THREE.Vector3) => void = () => {};
 
   constructor(scene: THREE.Scene, private ground: (x: number, z: number) => number, private onRoad: (x: number, z: number) => boolean) {
-    this.mesh = new THREE.InstancedMesh(lump(), new THREE.MeshPhysicalMaterial({ vertexColors: true, color: '#f4fafc', emissive: '#8fa3aa', emissiveIntensity: 0.1, roughness: 0.32, metalness: 0, clearcoat: 0.5, clearcoatRoughness: 0.2, envMapIntensity: 1.5 }), MAX);
+    this.mesh = new THREE.InstancedMesh(lump(), followed(new THREE.MeshPhysicalMaterial({ vertexColors: true, color: '#f4fafc', emissive: '#8fa3aa', emissiveIntensity: 0.1, roughness: 0.32, metalness: 0, clearcoat: 0.5, clearcoatRoughness: 0.2, envMapIntensity: 1.5 })), MAX);
+    this.go.setUsage(THREE.DynamicDrawUsage);
+    this.mesh.geometry.setAttribute('aGo', this.go);
     this.mesh.frustumCulled = false;
     this.mesh.count = 0;
     this.mesh.receiveShadow = true;
@@ -136,14 +140,18 @@ export class Hailstones {
       // A falling stone is a short streak to the eye and to a camera.
       if (stretch > 0.05) this.q.setFromAxisAngle(this.u.set(0, 1, 0), s.spin * s.age);
       this.m.compose(this.v.set(s.x, s.y, s.z), this.q, this.s.set(r * s.sx, r * (s.sy + stretch), r));
+      if (s.still) this.go.setXYZ(n, 0, 0, 0);
+      else this.go.setXYZ(n, s.vx, s.vy, s.vz);
       this.mesh.setMatrixAt(n++, this.m);
     }
     this.mesh.count = n;
     this.mesh.visible = n > 0;
     if (n) {
-      this.mesh.instanceMatrix.clearUpdateRanges();
-      this.mesh.instanceMatrix.addUpdateRange(0, n * 16);
-      this.mesh.instanceMatrix.needsUpdate = true;
+      for (const [a, size] of [[this.mesh.instanceMatrix, 16], [this.go, 3]] as const) {
+        a.clearUpdateRanges();
+        a.addUpdateRange(0, n * size);
+        a.needsUpdate = true;
+      }
     }
   }
 

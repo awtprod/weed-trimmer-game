@@ -76,12 +76,16 @@ for (const [name, preset, H, leaf, over] of MODELS) {
         ix.push(map.get(j));
       }
     }
-    // Far model: every third card, grown to cover the same area.
+    // Far model: every fifth card, grown to cover the same area. Grown on the spot they would stick out of the crown, and the tree would swell where this model
+    // takes over from the other. So each is drawn in towards the middle by as much as it has grown outwards, the more so the nearer it is to the rim.
     const Q = leaf < 0 ? 0 : L.verts.length / 12, step = lod ? 5 : 1, grow = lod ? 1.75 : 1;
     for (let q = 0; q < Q; q += step) {
       const o = vs.length, cx = [0, 1, 2].map((a) => (L.verts[q * 12 + a] + L.verts[q * 12 + 3 + a] + L.verts[q * 12 + 6 + a] + L.verts[q * 12 + 9 + a]) / 4 * k);
+      const corner = [0, 1, 2, 3].map((e) => [0, 1, 2].map((a) => (L.verts[q * 12 + e * 3 + a] * k - cx[a]) * grow));
+      const rim = cx.map((x, a) => (x - c[a]) / r[a]), out = rim.map((x, a) => x / r[a]), ol = Math.hypot(...out) || 1;
+      const by = (1 - 1 / grow) * Math.max(...corner.map((q) => q.reduce((s, x, a) => s + (x * out[a]) / ol, 0))) * Math.min(1, Math.hypot(...rim)) ** 2;
       for (let e = 0; e < 4; e++) {
-        const p = [0, 1, 2].map((a) => cx[a] + (L.verts[q * 12 + e * 3 + a] * k - cx[a]) * grow);
+        const p = [0, 1, 2].map((a) => cx[a] + corner[e][a] - (out[a] / ol) * by);
         const v = [0, 1, 2].map((a) => (p[a] - c[a]) / r[a]), d = Math.hypot(...v);
         const n = [v[0], v[1] * 0.9 + 0.3, v[2]], nl = Math.hypot(...n) || 1;
         vs.push({ p, n: n.map((x) => x / nl), uv: cellUv(leaf, q + (q >> 2), L.uvs[q * 8 + e * 2], L.uvs[q * 8 + e * 2 + 1]), ao: Math.min(1, 0.42 + 0.46 * Math.min(1.1, d) ** 1.6 + 0.14 * Math.max(0, v[1])), l: 0.6 + 0.4 * L.uvs[q * 8 + e * 2 + 1] });

@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 import { clamp, damp, hypot, Rng, sat, smooth } from '../core/math';
+import { followed, Gait, room } from '../render/fine';
+import { through } from '../render/steady';
 import { U, leanAt } from '../storm/shared';
 import { luck, stance } from '../storm/survey';
 import { Act, Extras } from '../chars/extras';
 import { FOLK, part } from '../core/assets';
 import { facing, reshade } from '../vehicle/wreck';
-import { buildCar, CarKind, carMaterial, CarModel } from '../vehicle/cars';
+import { buildCar, CarKind, carMaterial, CarModel, farmPaint } from '../vehicle/cars';
 import type { Truck } from '../vehicle/physics';
 import { windAt } from '../world/debris';
 import { Field } from '../world/land';
@@ -49,6 +51,8 @@ function tumble(o: { p: THREE.Vector3; v: THREE.Vector3; q: THREE.Quaternion; w:
 
 export interface Car {
   group: THREE.Group;
+  /** Middle of the box it fills, in its own space, and half the size of it. */
+  mid: THREE.Vector3; half: THREE.Vector3;
   shell: THREE.Mesh;
   panes: THREE.Mesh | null;
   paint: string;
@@ -77,6 +81,8 @@ export interface Car {
   yaw: number;
   /** Where it stands when it is not on a road. */
   spot: Spot | null;
+  /** A tractor for the fields, which traffic leaves alone. */
+  farm?: boolean;
   /** Thrown by the storm at a marked spot: start, end, clock and flight time. */
   fly: { x0: number; y0: number; z0: number; x: number; z: number; t: number; T: number } | null;
   /** Picked up: angle and distance round the middle of the tornado, height above the ground there, how high it will go, and how long it has been up. */
@@ -106,7 +112,7 @@ export class Traffic {
   onNearMiss: (c: Car) => void = () => {};
   private gear = carMaterial(NIGHT);
   // One pass, not back then front: three.js works the shader out again for each of those, for every car, every frame.
-  private glass = new THREE.MeshStandardMaterial({ color: '#0b1012', transparent: true, opacity: 0.72, roughness: 0.04, metalness: 0.2, envMapIntensity: 2.2, side: THREE.DoubleSide, forceSinglePass: true });
+  private glass = through(new THREE.MeshStandardMaterial({ color: '#0b1012', opacity: 0.72, roughness: 0.04, metalness: 0.2, envMapIntensity: 2.2, side: THREE.DoubleSide, forceSinglePass: true }));
   private cracked = shatterproof(this.glass);
   private rng = new Rng(4);
 
@@ -119,10 +125,18 @@ export class Traffic {
     this.ready = true;
     const kinds: CarKind[] = ['sedan', 'pickup', 'suv', 'suv', 'tour', 'pickup', 'sedan', 'police', 'news', 'tractor', 'semi', 'suv', 'pickup', 'sedan', 'suv', 'tour', 'pickup', 'suv', 'sedan', 'police', 'sedan', 'suv', 'pickup', 'sedan', 'suv', 'pickup'];
     kinds.forEach((k, i) => this.cars.push(this.make(k, PAINT[i % PAINT.length])));
+    // These only ever stand in fields.
+    for (let i = 0; i < 4; i++) this.cars.push(Object.assign(this.make('tractor', '#2f6b34', true), { farm: true }));
+    // Never shown. It is here so that broken glass is got ready with everything else, not in the middle of the first crash.
+    const spare = new THREE.Mesh(this.cars[0].model.glass!, this.cracked);
+    spare.visible = false;
+    spare.receiveShadow = true;
+    this.group.add(spare);
   }
 
-  private make(kind: CarKind, paint: string): Car {
+  private make(kind: CarKind, paint: string, plain = false): Car {
     const model = buildCar(kind, paint, NIGHT);
+    if (plain) model.extra = null;
     const group = new THREE.Group();
     const casters: THREE.Mesh[] = [];
     const add = (g: THREE.BufferGeometry | null, m: THREE.Material, shadow: boolean) => {
@@ -152,14 +166,19 @@ export class Traffic {
     });
     group.visible = false;
     this.group.add(group);
+    const box = new THREE.Box3();
+    for (const g of [model.body, model.extra]) if (g) { g.computeBoundingBox(); box.union(g.boundingBox!); }
+    // Nearly down to the bottom of the tyres, but clear of the road, or its markings would be carried along by the car.
+    box.min.y = 0.07;
     return {
-      group, shell, panes, paint, wheels, casters, shadow: true, model, kind, on: false, state: 'drive', odds: luck(1500), skid: false, road: null, s: 0, lane: 1, dir: 1, speed: 0, cruise: 20, heading: 0,
+      mid: box.getCenter(new THREE.Vector3()), half: box.getSize(new THREE.Vector3()).multiplyScalar(0.5).addScalar(0.02), group, shell, panes, paint, wheels, casters, shadow: true, model, kind, on: false, state: 'drive', odds: luck(1500), skid: false, road: null, s: 0, lane: 1, dir: 1, speed: 0, cruise: 20, heading: 0,
       p: new THREE.Vector3(), v: new THREE.Vector3(), q: new THREE.Quaternion(), w: new THREE.Vector3(), spin: 0, passed: false, hitT: 0, yaw: 0, fly: null, ride: null, spot: null,
     };
   }
 
   onCrash: (c: Car) => void = () => {};
   clear() {
+    this.gone.clear();
     for (const c of this.cars) {
       c.on = false;
       c.fly = c.ride = null;
@@ -167,7 +186,7 @@ export class Traffic {
     }
   }
   get active() {
-    return this.cars.reduce((n, c) => n + (c.on ? 1 : 0), 0);
+    return this.cars.reduce((n, c) => n + (c.on && !c.farm ? 1 : 0), 0);
   }
 
   drop(c: Car) {
@@ -178,9 +197,10 @@ export class Traffic {
 
   /** Puts an idle car on a road. `lane` is the signed offset from the centre line, right of the tangent. */
   place(road: Road | null, s: number, dir: 1 | -1, state: 'drive' | 'parked', cruise: number, want?: CarKind[], lane?: number, spot: Spot | null = null) {
-    const idle = this.cars.filter((c) => !c.on && (!want || want.includes(c.kind)));
+    const farm = spot?.farm, idle = this.cars.filter((c) => !c.on && !!c.farm === !!farm && (!want || want.includes(c.kind)));
     if (!idle.length) return null;
-    const c = this.rng.pick(idle);
+    const c = farm ? idle[0] : this.rng.pick(idle);
+    if (farm) farmPaint(c.model, (c.paint = farm.paint), farm.rim, farm.dead);
     if (c.shell.geometry !== c.model.body) {
       c.shell.geometry.dispose();
       c.shell.geometry = c.model.body;
@@ -354,6 +374,25 @@ export class Traffic {
     this.place(near.road, s, side as 1 | -1, 'parked', 0, ['sedan', 'suv', 'pickup'], side * (near.road.half - 0.3));
   }
 
+  private farmT = 0;
+  /** Stands a tractor wherever one was left in a field. They come and go so far off that nobody sees it. */
+  private fields(dt: number, x: number, z: number) {
+    if ((this.farmT -= dt) > 0) return;
+    this.farmT = 0.2;
+    for (const c of this.cars) if (c.farm && c.on) {
+      if (c.state !== 'parked') this.gone.add(c.spot!);
+      else if (hypot(c.p.x - x, c.p.z - z) > 600) this.drop(c);
+    }
+    let best = null, bd = 590;
+    for (const q of this.world.tractors) {
+      const d = hypot(q.x - x, q.z - z);
+      if (d < bd && !this.gone.has(q) && !this.cars.some((c) => c.on && c.spot === q)) { best = q; bd = d; }
+    }
+    if (best) this.place(null, 0, 1, 'parked', 0, ['tractor'], 0, best);
+  }
+  /** Tractors that are not where they were left any more. */
+  private gone = new Set<Spot>();
+
   private yardT = 0;
   /** Stands a few cars on driveways and in farmyards round about, always leaving enough for the road. */
   private yards(dt: number, x: number, z: number) {
@@ -361,11 +400,11 @@ export class Traffic {
     this.yardT = 0.3;
     let here = 0;
     for (const c of this.cars) {
-      if (!c.on || !c.spot) continue;
+      if (!c.on || !c.spot || c.farm) continue;
       if (c.state === 'parked' && hypot(c.p.x - x, c.p.z - z) > 330) this.drop(c);
       else here++;
     }
-    if (here > 5 || this.cars.length - this.active < 11) return;
+    if (here > 5 || this.cars.length - 4 - this.active < 11) return;
     let best = null, bd = 300;
     for (const q of this.world.drives) {
       const d = hypot(q.x - x, q.z - z);
@@ -399,6 +438,7 @@ export class Traffic {
     const co = Math.cos(truck.heading);
     this.kerb(dt, truck.p.x, truck.p.z);
     this.yards(dt, truck.p.x, truck.p.z);
+    this.fields(dt, truck.p.x, truck.p.z);
     for (const c of this.cars) {
       if (!c.on) continue;
       c.hitT -= dt;
@@ -619,6 +659,7 @@ const HIP = 0.78, TUCK = 1.32;
 class Herd {
   readonly mesh: THREE.InstancedMesh;
   readonly anim: THREE.InstancedBufferAttribute;
+  readonly go: THREE.InstancedBufferAttribute[];
   /** Height of its underside when lying with its legs tucked in. */
   readonly belly: number;
   constructor(n: number) {
@@ -639,6 +680,7 @@ class Herd {
     geo.setAttribute('aLimb', new THREE.BufferAttribute(limb, 3));
     this.anim = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3);
     geo.setAttribute('aAnim', this.anim);
+    this.go = room(geo, n);
     const mat = new THREE.MeshStandardMaterial({ map: src.map, roughness: 0.82 });
     mat.onBeforeCompile = (s) => {
       s.vertexShader = s.vertexShader
@@ -657,7 +699,7 @@ if (aLimb.x != 0.0) {
 float lum = dot(diffuseColor.rgb, vec3(0.3, 0.6, 0.1));
 if (fract(vId * 0.37) > 0.62) diffuseColor.rgb = mix(vec3(0.17, 0.062, 0.028) + diffuseColor.rgb * 0.6, diffuseColor.rgb, smoothstep(0.05, 0.3, lum));`);
     };
-    this.mesh = new THREE.InstancedMesh(geo, mat, n);
+    this.mesh = new THREE.InstancedMesh(geo, followed(mat), n);
     this.mesh.frustumCulled = false;
     this.mesh.count = 0;
     this.mesh.visible = false;
@@ -676,7 +718,7 @@ export interface Cow {
   road: boolean;
   /** Where it touched down on the truck, in the truck's own space. */
   from: THREE.Vector3; fromQ: THREE.Quaternion;
-  animX: number; animY: number;
+  animX: number; animY: number; gait: Gait;
 }
 
 export class Cattle {
@@ -691,7 +733,7 @@ export class Cattle {
 
   constructor(private world: World) {
     for (let i = 0; i < 34; i++)
-      this.cows.push({ i, on: false, state: 'graze', p: new THREE.Vector3(), v: new THREE.Vector3(), q: new THREE.Quaternion(), w: new THREE.Vector3(), heading: 0, speed: 0, t: 0, landed: 0, target: null, slot: 0, road: false, from: new THREE.Vector3(), fromQ: new THREE.Quaternion(), animX: 0, animY: 0 });
+      this.cows.push({ i, on: false, state: 'graze', p: new THREE.Vector3(), v: new THREE.Vector3(), q: new THREE.Quaternion(), w: new THREE.Vector3(), heading: 0, speed: 0, t: 0, landed: 0, target: null, slot: 0, road: false, from: new THREE.Vector3(), fromQ: new THREE.Quaternion(), animX: 0, animY: 0, gait: new Gait() });
   }
   init() {
     if (this.herd) return;
@@ -850,13 +892,16 @@ export class Cattle {
     c.animY = air ? 0.75 : clamp(c.speed * 0.13, 0, 0.8);
   }
 
-  flush() {
+  flush(dt: number) {
     if (!this.herd) return;
     let n = 0, near = false;
     for (const c of this.cows) {
       if (!c.on) continue;
       this.herd.mesh.setMatrixAt(n, _m.compose(c.p, c.q, _v.set(1, 1, 1)));
       this.herd.anim.setXYZ(n, c.animX, c.animY, c.i);
+      const { go, spin } = c.gait.look(c.p, c.q, dt), up = c.state === 'roof' ? 0 : 1;
+      this.herd.go[0].setXYZ(n, go.x * up, go.y * up, go.z * up);
+      this.herd.go[1].setXYZ(n, spin.x * up, spin.y * up, spin.z * up);
       n++;
       if (!near && (c.state === 'roof' || hypot(c.p.x - this.eye.x, c.p.z - this.eye.z) < 90)) near = true;
     }
@@ -865,13 +910,13 @@ export class Cattle {
     this.herd.mesh.castShadow = near;
     if (n > 0) {
       this.herd.mesh.instanceMatrix.needsUpdate = true;
-      this.herd.anim.needsUpdate = true;
+      this.herd.anim.needsUpdate = this.herd.go[0].needsUpdate = this.herd.go[1].needsUpdate = true;
     }
   }
 }
 
 type Watch = 'film' | 'photo' | 'call' | 'look' | 'nervous' | 'talk' | 'point' | 'wave' | 'cheer';
-interface Soul { who: number; batch: number; on: boolean; p: THREE.Vector3; h: number; mode: 'film' | 'run' | 'dive'; t: number; v: THREE.Vector3; roll: number; act: Act; secs: number; rate: number; size: number; role: Watch; roleT: number; lead: number; fade: number; from: number; f: THREE.Vector4 }
+interface Soul { who: number; batch: number; on: boolean; p: THREE.Vector3; h: number; mode: 'film' | 'run' | 'dive'; t: number; v: THREE.Vector3; roll: number; act: Act; secs: number; rate: number; size: number; role: Watch; roleT: number; lead: number; fade: number; from: number; f: THREE.Vector4; gait: Gait }
 const ROLES: [Watch, number][] = [['film', 0.36], ['nervous', 0.14], ['photo', 0.1], ['look', 0.12], ['talk', 0.1], ['point', 0.07], ['call', 0.07], ['cheer', 0.04]];
 /** The trooper and the firefighter: they wave people on instead of filming. */
 export const TROOPER = 12;
@@ -887,7 +932,7 @@ export class Crowd {
   onScream: (p: THREE.Vector3) => void = () => {};
 
   constructor(private world: World, private low: boolean, private msaa = false) {
-    for (let i = 0; i < 52; i++) this.folk.push({ who: 0, batch: i < 26 ? 0 : 1, on: false, p: new THREE.Vector3(), h: 0, mode: 'film', t: 0, v: new THREE.Vector3(), roll: 0, act: 'film', secs: 0, rate: 1, size: 1, role: 'film', roleT: 0, lead: 0, fade: 1, from: 0, f: new THREE.Vector4() });
+    for (let i = 0; i < 52; i++) this.folk.push({ who: 0, batch: i < 26 ? 0 : 1, on: false, p: new THREE.Vector3(), h: 0, mode: 'film', t: 0, v: new THREE.Vector3(), roll: 0, act: 'film', secs: 0, rate: 1, size: 1, role: 'film', roleT: 0, lead: 0, fade: 1, from: 0, f: new THREE.Vector4(), gait: new Gait() });
   }
   init() {
     if (this.cast.length) return;
@@ -1028,6 +1073,7 @@ export class Crowd {
         this.drop(f);
         continue;
       }
+      f.gait.look(f.p, null, dt);
       f.secs += dt * f.rate;
       f.fade = Math.min(1, f.fade + dt * 4);
       cast.frame(f.act, f.secs, f.f);
@@ -1047,7 +1093,7 @@ export class Crowd {
       if (d < 60) this.shade[f.who] = 1;
       _q.setFromAxisAngle(_up, f.h);
       if (f.roll > 0.01) _q.multiply(_q2.setFromAxisAngle(_v.set(1, 0, 0), f.roll));
-      this.cast[f.who].put(_m.compose(f.p, _q, _v.setScalar(f.size)), f.f, d < 24);
+      this.cast[f.who].put(_m.compose(f.p, _q, _v.setScalar(f.size)), f.f, d < 24, f.gait.go);
     }
     this.cast.forEach((h, i) => h.flush(this.shade[i] === 1));
   }

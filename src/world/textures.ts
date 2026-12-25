@@ -1,5 +1,19 @@
 import * as THREE from 'three';
 
+/**
+ * The soft edge of a shadow is five look-ups in a pattern that differs from dot to dot. Here the pattern also turns from picture to picture, so that those that are
+ * gathered come out smooth. How far it has turned rides along in the shadow's radius, which every shader is given, in steps too small to matter: see moods.ts.
+ */
+THREE.ShaderChunk.shadowmap_pars_fragment = THREE.ShaderChunk.shadowmap_pars_fragment.replace('float phi = interleavedGradientNoise( gl_FragCoord.xy )', 'float phi = interleavedGradientNoise( gl_FragCoord.xy + 5.588238 * floor( fract( shadowRadius * 64.0 ) * 16.0 + 0.5 ) )');
+
+/**
+ * The sun's shadow picture covers a square 124 metres across that travels along with the truck. Shadows fade out towards the rim of the circle inside it, or a line would
+ * run over the land where they all begin.
+ */
+export const SUN_R = 62;
+const RIM = '( 1.0 - smoothstep( 0.6, 1.0, dot( rim, rim ) ) )';
+THREE.ShaderChunk.shadowmap_pars_fragment = THREE.ShaderChunk.shadowmap_pars_fragment.replaceAll('return mix( 1.0, shadow, shadowIntensity );', `vec2 rim = shadowCoord.xy * 2.0 - 1.0; return mix( 1.0, shadow, shadowIntensity * ${RIM} );`);
+
 /** Surface layers. Photo surfaces come from files (tools/art/surfaces.py), the rest are drawn on the GPU at load. */
 /** Shadows on grass and leaves: one softened look-up in a random spot instead of five. Nobody can see the difference on something that thin, and there is a lot of it. */
 export const THIN_SHADOW = THREE.ShaderChunk.shadowmap_pars_fragment.replace(/shadow = \(\s*texture\([\s\S]*?\) \* 0\.2;/, 'shadow = texture( shadowMap, vec3( shadowCoord.xy + ( vec2( phi / PI2, fract( phi * 7.31 ) ) - 0.5 ) * 1.6 * radius, shadowCoord.z ) );');
@@ -25,8 +39,8 @@ vShade = 1.0;
   c.z += b;
 #endif
   if (c.x >= 0.0 && c.x <= 1.0 && c.y >= 0.0 && c.y <= 1.0 && c.z <= 1.0) {
-    vec2 e = 0.7 * directionalLightShadows[ 0 ].shadowRadius / directionalLightShadows[ 0 ].shadowMapSize;
-    vShade = mix(1.0, 0.5 * (textureLod(directionalShadowMap[ 0 ], vec3(c.xy + e, c.z), 0.0) + textureLod(directionalShadowMap[ 0 ], vec3(c.xy - e, c.z), 0.0)), directionalLightShadows[ 0 ].shadowIntensity);
+    vec2 rim = c.xy * 2.0 - 1.0, e = 0.7 * directionalLightShadows[ 0 ].shadowRadius / directionalLightShadows[ 0 ].shadowMapSize;
+    vShade = mix(1.0, 0.5 * (textureLod(directionalShadowMap[ 0 ], vec3(c.xy + e, c.z), 0.0) + textureLod(directionalShadowMap[ 0 ], vec3(c.xy - e, c.z), 0.0)), directionalLightShadows[ 0 ].shadowIntensity * ${RIM});
   } }
 #endif`);
   s.fragmentShader = s.fragmentShader
@@ -65,10 +79,10 @@ export const SURFACE_FILES = Object.keys(PHOTO).length * 2;
 
 /** Colour is a multiplier around 1. The second array holds normal xy, roughness and height. */
 export const GLSL_SURF = /* glsl */ `
-precision highp sampler2DArray; uniform sampler2DArray uSurf; uniform sampler2DArray uSurfN;
-vec3 sCol(vec2 uv, float L){ vec3 e = texture(uSurf, vec3(uv, L)).rgb; return 2.0 * e * e; }
+precision highp sampler2DArray; uniform sampler2DArray uSurf; uniform sampler2DArray uSurfN; uniform float uLod;
+vec3 sCol(vec2 uv, float L){ vec3 e = texture(uSurf, vec3(uv, L), uLod).rgb; return 2.0 * e * e; }
 vec4 sNrm(vec2 uv, float L){ vec4 n = texture(uSurfN, vec3(uv, L)); return vec4(n.xy * 2.0 - 1.0, n.zw); }
-vec3 sColG(vec2 uv, float L, vec2 dx, vec2 dy){ vec3 e = textureGrad(uSurf, vec3(uv, L), dx, dy).rgb; return 2.0 * e * e; }
+vec3 sColG(vec2 uv, float L, vec2 dx, vec2 dy){ vec3 e = textureGrad(uSurf, vec3(uv, L), dx * exp2(uLod), dy * exp2(uLod)).rgb; return 2.0 * e * e; }
 vec4 sNrmG(vec2 uv, float L, vec2 dx, vec2 dy){ vec4 n = textureGrad(uSurfN, vec3(uv, L), dx, dy); return vec4(n.xy * 2.0 - 1.0, n.zw); }
 `;
 

@@ -4,6 +4,8 @@ import { Person } from '../chars/person';
 import { part } from '../core/assets';
 import { U } from '../storm/shared';
 import { drum } from '../game/probe';
+import { blinks, crisp, neverThin } from '../render/fine';
+import { through } from '../render/steady';
 import { Mesher } from './mesher';
 import { Truck, TRUCK } from './physics';
 import { Wreck, type Mark } from './wreck';
@@ -105,11 +107,16 @@ export class Hero {
   private mast = new THREE.Group();
   private dish = new THREE.Group();
   private amber: THREE.MeshStandardMaterial;
+  /** 1 in the picture in which the amber lamps go on or off. */
+  private blink: { value: number };
+  private lit = 0;
   private rev: THREE.MeshStandardMaterial;
   private tail: THREE.MeshStandardMaterial;
   private head: THREE.MeshStandardMaterial;
   private lamps: THREE.SpotLight[] = [];
   private backLamp: THREE.SpotLight;
+  /** What turns or swings on the truck, with the middle and half the size of the box it fills. */
+  readonly loose: [THREE.Object3D, THREE.Vector3, THREE.Vector3][] = [];
   private freshener = new THREE.Group();
   readonly pad: THREE.Mesh;
   /** Probes on the roof, back row first. */
@@ -167,8 +174,8 @@ base *= 0.4 + 0.6 * vc.a;`);
     };
     const hullPart = part('hero', 'hull')!;
     const hs = hullPart.mat;
-    const hullMat = weather(new THREE.MeshPhysicalMaterial({ map: hs.map, roughnessMap: hs.roughnessMap, metalnessMap: hs.metalnessMap, metalness: 1, roughness: 1, clearcoat: 0.4, clearcoatRoughness: 0.25, envMapIntensity: 1.5 }), 'hull', `
-vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`);
+    const hullMat = crisp(weather(new THREE.MeshPhysicalMaterial({ map: hs.map, roughnessMap: hs.roughnessMap, metalnessMap: hs.metalnessMap, metalness: 1, roughness: 1, clearcoat: 0.4, clearcoatRoughness: 0.25, envMapIntensity: 1.5 }), 'hull', `
+vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`));
     const hull = put(hullPart, hullMat);
     const armour = put(part('hero', 'armour')!, this.paintMat);
     const framePart = part('hero', 'frame')!;
@@ -186,7 +193,7 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`);
     shProxy.receiveShadow = false;
     this.body.add(shProxy);
 
-    this.glass = new THREE.MeshStandardMaterial({ color: '#0d1413', transparent: true, opacity: 0.34, roughness: 0.03, metalness: 0.3, envMapIntensity: 2.4, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false });
+    this.glass = through(new THREE.MeshStandardMaterial({ color: '#0d1413', opacity: 0.34, roughness: 0.03, metalness: 0.3, envMapIntensity: 2.4, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false }));
     const pane = put(part('hero', 'glass')!, this.glass, false);
     pane.renderOrder = 5;
     // Cracks spread as a net; the worst hit pieces of it are gone and you can see in.
@@ -206,6 +213,14 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`);
     const em = (c: string, i: number) => new THREE.MeshStandardMaterial({ color: '#d9d9d2', emissive: c, emissiveIntensity: i, roughness: 0.2 });
     this.head = em('#fff3d6', 1.4);
     this.amber = em('#ff9a1a', 1);
+    // The glass is amber too, so it does not look like a white lamp between flashes. Lit, the bulb shows through the middle of it and the rim stays deep orange.
+    this.amber.color.set('#8f4c10');
+    this.amber.onBeforeCompile = (q) => {
+      q.fragmentShader = q.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+{ float k = pow(abs(dot(normal, normalize(vViewPosition))), 5.0); totalEmissiveRadiance *= mix(vec3(0.75, 0.55, 0.5), vec3(1.7, 2.4, 5.0), k); }`);
+    };
+    this.amber.customProgramCacheKey = () => 'beacon';
+    this.blink = blinks(this.amber);
     this.rev = em('#ffffff', 0);
     this.tail = em('#ff2412', 0.7);
     this.tail.color.set('#5a0c08');
@@ -251,7 +266,7 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`);
     }
     add(bz.build(), new THREE.MeshStandardMaterial({ color: '#141514', roughness: 0.55 }));
     const am = new Mesher();
-    for (const s of [-1, 1]) am.cyl(s * 0.72, 1.48, -0.16, 0.055, 0.12, '#fff', [0, 0, 0], 0.045, 18);
+    for (const s of [-1, 1]) am.cyl(s * 0.72, 1.495, -0.16, 0.06, 0.15, '#fff', [0, 0, 0], 0.054, 20).ball(s * 0.72, 1.57, -0.16, 0.054, 0.028, 0.054, '#fff', 20);
     add(am.build(), this.amber);
 
     const w = this.wreck;
@@ -362,7 +377,7 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`);
       this.body.add(k);
     }
     // Weather mast with spinning cups, and a small radar dish.
-    const metal = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.5, roughness: 0.4 });
+    const plain = () => new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.5, roughness: 0.4 }), metal = neverThin(plain());
     const pole = new THREE.Mesh(new Mesher().cyl(0.62, 1.95, -1.98, 0.018, 1.0, '#c9cbc5').cyl(-0.62, 2.0, -1.98, 0.008, 1.4, '#222').cyl(-0.4, 1.8, -1.98, 0.006, 1.0, '#222').build(), metal);
     this.body.add(pole);
     this.wreck.add(pole, { fine: 0.3, plain: true });
@@ -371,7 +386,14 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`);
       const a = (i / 3) * Math.PI * 2;
       cups.beam([0, 0, 0], [Math.cos(a) * 0.16, 0, Math.sin(a) * 0.16], 0.012, 0.012, '#c9cbc5').ball(Math.cos(a) * 0.18, 0, Math.sin(a) * 0.18, 0.045, 0.045, 0.045, '#e8e6dc', 8);
     }
-    this.mast.add(new THREE.Mesh(cups.build(), metal));
+    const turn = { value: 0 }, whirling = new THREE.Mesh(cups.build(), neverThin(plain(), turn));
+    let was = 0;
+    whirling.onBeforeRender = () => {
+      if (U.uStep.value.x <= 0) return;
+      turn.value = this.mast.rotation.y - was;
+      was = this.mast.rotation.y;
+    };
+    this.mast.add(whirling);
     this.mast.position.set(0.62, 2.46, -1.98);
     this.body.add(this.mast);
     this.wreck.track(this.mast);
@@ -389,6 +411,7 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`);
     this.cabin.add(new THREE.Mesh(m.build(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 })));
     const f = new Mesher().cyl(0, -0.06, 0, 0.002, 0.12, '#ddd').cyl(0, -0.16, 0, 0.055, 0.1, '#2f7a4a', [0, 0, 0], 0.002, 4).cyl(0, -0.21, 0, 0.065, 0.1, '#2f7a4a', [0, 0, 0], 0.01, 4);
     this.freshener.add(new THREE.Mesh(f.build(), new THREE.MeshStandardMaterial({ vertexColors: true })));
+    this.loose.push([this.dish, new THREE.Vector3(0, 0.16, 0), new THREE.Vector3(0.33, 0.09, 0.08)], [this.freshener, new THREE.Vector3(0, -0.13, 0), new THREE.Vector3(0.08, 0.14, 0.08)]);
     this.freshener.position.set(0, 1.12, 0.68);
     this.freshener.scale.setScalar(0.8);
     this.cabin.add(this.freshener);
@@ -397,7 +420,7 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`);
 
   private buildDecals() {
     const put = (t: THREE.Texture, w: number, h: number, p: [number, number, number], r: [number, number, number]) => {
-      const q = new THREE.Mesh(new THREE.PlaneGeometry(w, h, Math.ceil(w / 0.12), Math.ceil(h / 0.12)), new THREE.MeshStandardMaterial({ map: t, transparent: true, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
+      const q = new THREE.Mesh(new THREE.PlaneGeometry(w, h, Math.ceil(w / 0.12), Math.ceil(h / 0.12)), crisp(new THREE.MeshStandardMaterial({ map: t, transparent: true, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 })));
       q.position.set(...p);
       q.rotation.set(...r, 'YXZ');
       q.receiveShadow = true;
@@ -459,10 +482,13 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`);
     for (const q of this.bolts) q.o.position.copy(q.rest).add(q.m.off);
     this.skirts.forEach((s) => (s.position.y = -0.28 - a * 0.36));
     this.spikes.forEach((s) => ((s.position.y = -0.08 - a * 0.85), (s.visible = a > 0.01)));
-    this.mast.rotation.y += dt * (3 + Math.min(40, hypot(U.uWind.value.x, U.uWind.value.y) + t.speed));
+    // Two turns a second at most. In a storm they really go three times that, but then every picture has them somewhere else, and all one sees is white balls blinking.
+    this.mast.rotation.y += dt * (3 + Math.min(9, 0.3 * (hypot(U.uWind.value.x, U.uWind.value.y) + t.speed)));
     this.dish.rotation.y = time * 1.6;
     const bl = Math.sin(time * 9) > 0 ? 1 : 0.05;
     this.amber.emissiveIntensity = bl * (1.2 + night * 2.5);
+    this.blink.value = bl === this.lit ? 0 : 1;
+    this.lit = bl;
     this.rev.emissiveIntensity = reversing ? 1.6 + night * 1.6 : 0.05;
     this.tail.emissiveIntensity = braking ? 3 : 0.5 + night * 0.6;
     this.head.emissiveIntensity = 1 + night * 3;

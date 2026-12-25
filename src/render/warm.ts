@@ -19,6 +19,8 @@ export function warm(r: THREE.WebGLRenderer, scenes: { scene: THREE.Scene; cam: 
   for (const c of casters) c.traverse((o) => { const { castShadow } = o; if (!castShadow && (o as THREE.Mesh).isMesh) { o.castShadow = true; undo.push(() => (o.castShadow = castShadow)); } });
   const was = r.getRenderTarget();
   for (const { scene, cam, target } of scenes) { r.setRenderTarget(target); r.compile(scene, cam); }
+  // That was only what each thing looks like. Its shadow comes of drawing it, and so does what the driver puts off until then. `draw` hides again what is not in use just now.
+  for (const { scene, cam, target } of scenes) { r.setRenderTarget(target); r.shadowMap.needsUpdate = true; r.render(scene, cam); }
   r.setRenderTarget(was);
   draw();
   for (const f of undo.reverse()) f();

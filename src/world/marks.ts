@@ -56,7 +56,14 @@ export function battery(f: PartField, x: number, y: number, z: number, rot: numb
   b.box(0, 5.4, 2, 10.4, 0.1, 0.8, Tex.Corrugated, STEEL, { hold: 48 });
   b.box(0, 6.3, 2.38, 10.4, 0.06, 0.06, Tex.Plain, '#d6b13a', { hold: 44 });
   for (const s of [-1, 1]) b.box(s * 5.1, 5.85, 2.38, 0.06, 0.95, 0.06, Tex.Plain, '#d6b13a', { hold: 44 });
-  b.box(5.9, 2.6, 2.4, 0.7, 6.1, 0.12, Tex.Corrugated, STEEL, { rz: 0.42, hold: 50 });
+  // Stairs up to it, with a rail on both sides.
+  const up = 5.35, lean = 0.52, run = up * Math.tan(lean), slope = up / Math.cos(lean), n = 20;
+  for (const s of [-1, 1]) {
+    b.box(5.2 + run / 2, up / 2, 2 + s * 0.36, 0.2, slope, 0.05, Tex.Plain, STEEL, { rz: lean, hold: 50 });
+    b.box(5.2 + run / 2, up / 2 + 0.95, 2 + s * 0.36, 0.05, slope, 0.05, Tex.Plain, '#d6b13a', { rz: lean, hold: 44 });
+    for (const t of [0.04, 0.35, 0.66, 0.97]) b.box(5.2 + run * (1 - t), up * t + 0.48, 2 + s * 0.36, 0.05, 0.95, 0.05, Tex.Plain, '#d6b13a', { hold: 44 });
+  }
+  for (let i = 1; i <= n; i++) b.box(5.2 + run * (1 - i / (n + 1)), (up * i) / (n + 1), 2, 0.24, 0.035, 0.7, Tex.Plain, '#8e9490', { hold: 46 });
   b.box(0, 0.3, 3.6, 13, 0.6, 0.4, Tex.Stucco, '#8d7a5c', { hold: 200 });
   b.collide(0, 0, 6.4, 1.9, 5, 1e6);
   return b.st;
