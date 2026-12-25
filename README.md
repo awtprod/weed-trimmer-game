@@ -16,6 +16,10 @@ The weather changes through a run: rain, downpours, hail from peas to softballs,
 
 ![Downpour, softball hail on the windshield, a rainbow, hail bouncing on the road, blowing rain, baseball hail](docs/weather.jpg)
 
+Power lines swing in the wind until they clash, and the flash lights up the funnel.
+
+![A power flash beside the road lighting a tornado turquoise at night](docs/flash.jpg)
+
 ## Run it
 
     npm ci
@@ -40,7 +44,8 @@ Needs WebGL 2. If it runs slowly it lowers its own resolution; Settings has four
 | `src/game/crowd.ts` | The people: what they do, when they have seen enough, and where they run |
 | `src/game/skies.ts` | What the weather does during a run |
 | `src/world/places.ts` | The eight locations: ground, roads, crops, trees, colours, landmarks |
-| `src/storm/forms.ts` | The kinds of parent storm |
+| `src/storm/forms.ts` | The kinds of parent storm: plates, tower, clear slot, rain |
+| `src/storm/arcs.ts` | Power flashes: what sets them off, whose turn it is, and the light they throw on everything |
 | `src/vehicle/` | Truck physics and model, traffic, trailer |
 | `src/audio/` | Engine and storm sound, music, voice director |
 | `tools/art/` | Scripts that build every file in `public/models/` and `public/tex/` |
@@ -99,9 +104,12 @@ These drive the real game in Chrome with a GPU. Start the dev server first.
     node tools/loft.mjs                         # the tornado taking the truck and the radar trailer, in pictures
     node tools/tow.mjs full,some,off            # radar trailer: straight line, speed, folding, and whether clumsy drivers get it there
     node tools/spin.mjs                         # which way the tornado and the cloud above it turn; they must match
+    node tools/weather.mjs w pour@hp:cab        # any rain or hail in any storm from any camera; --flash=slap sets off a power flash, --film=6 films it
+    node tools/versus.mjs <old url> <new url>   # what a frame costs the graphics card in two versions, scene by scene
     node tools/pulse.mjs backup:cone:420 24 now # does the storm breathe? films it and measures how steady it holds
     node tools/talk.mjs 4 backup                # how soon anything Weed says repeats, over several runs
     node tools/listen.mjs backup 20 out.webm    # records the sound
+    tools/pictures.sh hero places weather store # takes the pictures on this page and the store page again
 
 ## Licences
 

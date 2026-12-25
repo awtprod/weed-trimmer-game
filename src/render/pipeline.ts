@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { U } from '../storm/shared';
 import { GLSL_SANE, GLSL_SPOT } from './guard';
+import { GLSL_ARC } from '../storm/arcs';
 import { ATMOS_FRAG, GLSL_HAZE } from '../storm/atmos.glsl';
 import { DUST, GLSL_DUST } from '../storm/dust';
 import { Pass } from './pass';
@@ -10,12 +11,13 @@ const COMP = /* glsl */ `
 precision highp float;
 in vec2 vUv; out vec4 outColor;
 uniform sampler2D uScene; uniform sampler2D uDepth; uniform sampler2D uAtmos; uniform sampler2D uAo; uniform float uAoOn; uniform vec2 uAoPx; uniform mat4 uViewProj; uniform float uTime; uniform highp sampler3D uNoise3; uniform float uSsr;
-uniform float uBow; uniform vec2 uAtmosSize; uniform vec2 uSpot; uniform mat4 uInvViewProj; uniform vec3 uCam; uniform float uFar; uniform float uNear;
+uniform float uBow; uniform float uPour; uniform float uLit; uniform vec2 uAtmosSize; uniform vec2 uSpot; uniform mat4 uInvViewProj; uniform vec3 uCam; uniform float uFar; uniform float uNear;
 ${GLSL_HAZE}
 ${GLSL_SANE}
 ${GLSL_SPOT}
 ${GLSL_HEAR}
 ${GLSL_DUST}
+${GLSL_ARC}
 float lin(float d){ return uNear * uFar / (uFar - d * (uFar - uNear)); }
 float occ(float z){
   float s = 0.0, w = 0.0;
@@ -106,8 +108,17 @@ void main(){
       vec3 rr = reflect(rd, nn); rr.y = abs(rr.y) + 0.01;
       float F = 0.03 + 0.97 * pow(1.0 - clamp(-dot(rd, nn), 0.0, 1.0), 5.0);
       c = mix(c, mirror(P + vec3(0.0, 0.04, 0.0), normalize(rr)), clamp(F * wet * 1.15, 0.0, 0.92));
+      // A power flash stands on its head in the wet road.
+      if (arcs()) for (int i = 0; i < 3; i++){ vec3 l = uArc[i].xyz - P; float q = length(l); c += uArcCol[i] * uArc[i].w * 0.0022 * wet * (0.25 + F) * pow(max(0.0, dot(normalize(rr), l / q)), 160.0) * smoothstep(420.0, 120.0, q); }
+    }
+    // In heavy rain the road dances. Each drop throws up a little crown, and further off they run together into a pale skin.
+    if (wet > 0.02 && uPour > 0.3){
+      vec3 P = uCam + v; float hit = smoothstep(0.52, 0.74, textureLod(uNoise3, vec3(P.xz * 2.3, uTime * 3.7), 0.0).r) * smoothstep(0.40, 0.66, textureLod(uNoise3, vec3(P.xz * 7.1 + 0.4, uTime * 6.1), 0.0).r);
+      c = mix(c, uHorizon * 0.62 + uCloudLight * 0.35, wet * smoothstep(0.3, 1.0, uPour) * mix(0.75 * hit, 0.17, smoothstep(6.0, 26.0, t)) * smoothstep(1.0, 4.0, t));
     }
     if (uDusty > 0.5 && t < 165.0){ vec4 q = dusted(uCam + v, rd, t); c = mix(c, q.rgb, q.a); }
+    // By the light of a power flash. What colour a thing is follows from how bright it looks in the light there is.
+    if (arcs()){ vec3 n = normalize(cross(dFdx(v), dFdy(v)) + 1e-9); c += min(c / uLit, vec3(0.8)) * arcLight(uCam + v, dot(n, rd) > 0.0 ? -n : n, 0.35); }
     float fog = 1.0 - exp(-pow(t * uFog * (1.0 + uRain * 1.4), 1.25));
     c = mix(c, haze(vec3(rd.x, 0.02, rd.z)), clamp(fog, 0.0, 1.0));
     c = c * seen + at.rgb;
@@ -122,6 +133,7 @@ void main(){
     k += 0.05 * smoothstep(41.0, 30.0, a);
     c += k * uSunCol * uBow * 0.11 * smoothstep(-0.03, 0.05, rd.y) * smoothstep(0.75, 0.35, rd.y) * (d >= 1.0 ? 1.0 : smoothstep(220.0, 900.0, ld));
   }
+  if (arcs()){ vec4 p = uInvViewProj * vec4(vUv * 2.0 - 1.0, 0.5, 1.0); c += arcGlow(uCam, normalize(p.xyz / p.w - uCam), d >= 1.0 ? 5000.0 : ld); }
   outColor = vec4(sane(c, 32.0), by);
 }`;
 
@@ -412,14 +424,14 @@ export class View {
   constructor(private r: THREE.WebGLRenderer, public opts: ViewOpts) {
     if (opts.steady) this.steady = new Steady();
     this.pAtmos = new Pass(ATMOS_FRAG, {
-      ...haze(), uTime: U.uTime, uNoise3: U.uNoise3, uStormN: U.uStormN, uBillow: U.uBillow, uTPos: U.uTPos, uTTop: U.uTTop, uTR: U.uTR, uTShape: U.uTShape, uTRot: U.uTRot, uTV: U.uTV, uSub: U.uSub, uEye: U.uEye, uWind: U.uWind, uTMove: U.uTMove, uDust: U.uDust, uCell: U.uCell, uForm: U.uForm, uTower: U.uTower, uBands: U.uBands, uCurve: U.uCurve, uGlow: U.uGlow, uTwin: U.uTwin,
+      ...haze(), uTime: U.uTime, uNoise3: U.uNoise3, uStormN: U.uStormN, uBillow: U.uBillow, uTPos: U.uTPos, uTTop: U.uTTop, uTR: U.uTR, uTShape: U.uTShape, uTRot: U.uTRot, uTV: U.uTV, uSub: U.uSub, uEye: U.uEye, uWind: U.uWind, uTMove: U.uTMove, uDust: U.uDust, uCell: U.uCell, uForm: U.uForm, uTower: U.uTower, uBands: U.uBands, uPlate: U.uPlate, uRise: U.uRise, uGlow: U.uGlow, uTwin: U.uTwin, uArc: U.uArc, uArcCol: U.uArcCol, uMurk: U.uMurk,
       uDepth: { value: null }, uInvViewProj: { value: this.inv }, uCam: { value: this.pos }, uFrame: { value: 0 }, uSkySteps: { value: 16 }, uFunnelSteps: { value: 40 }, uShift: { value: new THREE.Vector2() }, uPx: { value: new THREE.Vector2() },
     });
     this.pComp = new Pass(COMP, {
       ...haze(), uScene: { value: null }, uDepth: { value: null }, uAtmos: { value: null }, uAtmosSize: { value: new THREE.Vector2() },
       uInvViewProj: { value: this.invJ }, uCam: { value: this.pos }, uFar: { value: 1 }, uNear: { value: 1 }, uSpot: { value: new THREE.Vector2() },
     });
-    Object.assign(this.pComp.u, DUST, { uAo: { value: null }, uAoOn: { value: 0 }, uAoPx: { value: new THREE.Vector2() }, uViewProj: { value: this.vpJ }, uTime: U.uTime, uBow: U.uBow, uNoise3: U.uNoise3, uSsr: { value: 0 } });
+    Object.assign(this.pComp.u, DUST, { uAo: { value: null }, uAoOn: { value: 0 }, uAoPx: { value: new THREE.Vector2() }, uViewProj: { value: this.vpJ }, uTime: U.uTime, uBow: U.uBow, uPour: U.uPour, uLit: U.uLit, uArc: U.uArc, uArcCol: U.uArcCol, uMurk: U.uMurk, uNoise3: U.uNoise3, uSsr: { value: 0 } });
     this.pAo = new Pass(AO, { uDepth: { value: null }, uInvProj: { value: new THREE.Matrix4() }, uPx: { value: new THREE.Vector2() }, uScale: { value: 1 }, uFar: { value: 1 }, uNear: { value: 1 }, uN: { value: 8 }, uTurn: { value: 0 } });
     this.pFinal = new Pass(FINAL, {
       uTex: { value: null }, uBloom: { value: null }, uBloomAmt: { value: 0.5 }, uTime2: { value: 0 }, uExposure: { value: 1 }, uLens: { value: 0 },

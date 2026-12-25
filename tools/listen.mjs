@@ -7,7 +7,7 @@ const p = await b.newPage({ viewport: { width: 640, height: 360 } });
 p.on('pageerror', (e) => console.log('[pageerror]', e.stack?.slice(0, 600)));
 p.on('console', (m) => m.type() === 'error' && console.log('[error]', m.text().slice(0, 300)));
 await p.addInitScript(() => localStorage.setItem('back-up-save', JSON.stringify({ v: 1, seenHelp: true, quality: 'low' })));
-await p.goto('http://127.0.0.1:5199/');
+await p.goto((process.env.URL || 'http://127.0.0.1:5199/') + '');
 await p.waitForFunction(() => window.bu && document.title === 'Back up!' && document.querySelector('[data-do]'), null, { timeout: 45000 });
 const r = await p.evaluate(async ({ id, secs }) => {
   bu.input.poll = () => Object.assign(bu.input, { back: 1, steer: 0, brake: 0, boost: bu.game.t > 5 && bu.game.t < 8 });

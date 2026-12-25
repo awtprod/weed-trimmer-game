@@ -51,8 +51,8 @@ export const ROUTES: Record<string, Route[]> = {
 const DAY: MoodId[] = ['supercell', 'steel', 'golden', 'dusk', 'dawn', 'dust', 'green'];
 const MOOD: Record<string, MoodId[]> = { night: ['night'], shot: ['golden', 'dusk', 'dawn', 'supercell', 'steel'], free: [...DAY, 'night'], backup: [...DAY, 'night'] };
 export const SKY: Record<MoodId, { name: string; rain: number; hail: number }> = {
-  supercell: { name: 'clear slot', rain: 0.15, hail: 0 }, steel: { name: 'grey and wet', rain: 0.45, hail: 0 }, golden: { name: 'last of the sun', rain: 0, hail: 0 }, green: { name: 'green sky, hail', rain: 0.5, hail: 0.35 },
-  dusk: { name: 'dusk', rain: 0.08, hail: 0 }, dawn: { name: 'first light, fog', rain: 0.1, hail: 0 }, dust: { name: 'dust storm', rain: 0, hail: 0 }, night: { name: 'after dark', rain: 1, hail: 0 },
+  supercell: { name: 'clear slot', rain: 0.3, hail: 0 }, steel: { name: 'grey and wet', rain: 0.6, hail: 0 }, golden: { name: 'last of the sun', rain: 0, hail: 0 }, green: { name: 'green sky, hail', rain: 0.65, hail: 0.35 },
+  dusk: { name: 'dusk', rain: 0.25, hail: 0 }, dawn: { name: 'first light, fog', rain: 0.25, hail: 0 }, dust: { name: 'dust storm', rain: 0, hail: 0 }, night: { name: 'after dark', rain: 1, hail: 0 },
 };
 /** Kinds of night. */
 const DARK: { name: string; set: Partial<Mission> }[] = [
@@ -154,7 +154,7 @@ export function deal(m: Mission, save: Save, want: Want = {}, stay?: PlaceId): D
     }
     for (const k of ['traffic', 'oncoming', 'parked'] as const) out[k] = Math.max(0, m[k] * jam.k * r.range(0.75, 1.25));
   }
-  if (form !== 'classic' && m.kind !== 'film') out.rain = clamp(Math.max(out.rain * FORMS[form].rain, FORMS[form].wet * 0.55), 0, 1);
+  if (form !== 'classic' && m.kind !== 'film') out.rain = clamp(Math.max(out.rain * FORMS[form].rain, FORMS[form].wet * 0.7), 0, 1);
   log.last = [...used, ...log.last.filter((q) => !used.includes(q))].slice(0, 60);
   const note = first ? '' : [kind || SKY[mood].name, jam.name].filter(Boolean).join(', ');
   return { m: out, place, form, n, moods: shuffle(DAY.concat('night')).filter((q) => q !== mood), events: shuffle(events), side, note, cars: jam.cars, newRoad: !first && route !== home };

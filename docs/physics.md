@@ -69,7 +69,9 @@ How far things go over (the top of a tree by up to a third of its height, a powe
 | What | Real world | In the game | Source |
 |---|---|---|---|
 | Kinds of supercell | Classic: a large, flat base with heavy rain beside the updraft. Low-precipitation: a corkscrew or barber pole with little rain near it. High-precipitation: rain and hail wrap round and hide the tornado. A storm can change from one to the next | Classic, low-precip, high-precip and three smooth ones named after their looks: mothership, stack of plates, bell. Each has its own base, rain, hook, hail, anvil and flanking towers. A new storm in an open chase and each stage of the endless one is another kind | [16] second-hand; the smooth ones from photographs |
-| Rear-flank downdraft | Dry air sinks behind the storm and cuts a bright slot round the back of the wall cloud | The slot is cut out of the base on that side, counter-clockwise from the rain, deepest in a classic storm and hardly there in the other two | textbook; no source checked |
+| Rear-flank downdraft | Air sinks behind the storm and wraps round the wall cloud, which shows as a clear or bright slot beside it [27]. The rain and dry air can go at least two thirds of the way round the tornado, like a horseshoe [28] | The slot is cut out of the base right up to the wall cloud, counter-clockwise from the rain: widest at the rear and narrowing to a hook on the near side. It is full in a classic storm, about half in a high-precipitation one and slight in a low-precipitation one | [27] read, [28] second-hand. How many metres wide it is: chosen by eye, no measurement found |
+| Where the rain is | Carried counter-clockwise round the north side of the updraft. Low-precipitation: a small, light core well away from it. Classic: a heavy core that ends abruptly short of the rain-free base. High-precipitation: it can wrap the whole rotating updraft [16] | Same, with a hard edge on the classic core and curtains swinging round the back of the tornado in the wet ones | second-hand |
+| Smooth storms | Moist air lifted in layers makes a stack of plates, each wider than the one below, with a ridged tower on top | Up to seven plates of uneven size and spacing, none quite centred on the one below, torn at the rim and reaching out toward the rain | photographs |
 | Downdraft surge | Peak 1-second winds of 40 m/s at two stations beside a violent tornado, the average up by 14 m/s | A gust event of 13 to 29 m/s for about eight seconds, across the road, with dust | [17] abstract, and the passage on winds |
 
 ## Rain, hail and lightning
@@ -77,9 +79,20 @@ How far things go over (the top of a tree by up to a third of its height, a powe
 | What | Real world | In the game | Source |
 |---|---|---|---|
 | Rain | 9.65 - 10.3 e^(-0.6 D) m/s: 8 to 9.4 for 3 to 6 mm drops | 7.6 to 9.2 | [13] formula second-hand |
+| Drops as streaks | A camera at 1/60 s smears a 9 m/s drop over 15 cm, more in wind or from a moving truck | Each streak is as long as the drop goes in 26 ms, past the truck and with the wind on it | arithmetic |
+| How far you can see | 1.4, 0.9, 0.6 and 0.46 km in 25, 50, 100 and 150 mm/h of rain, so a tornado 170 m off keeps a third to a quarter of its contrast in the last two | In a downpour the veil of rain leaves it half, and the streaks in front take a part of that. It comes and goes behind sheets of rain | worked out from the usual (Marshall-Palmer) drop counts, not from a measurement |
 | Hail | 8.39 D^0.67 m/s with D in cm: 17.5 at 3 cm, 31 at 7 cm | Same formula, 3 to 7 cm stones | [14] formula second-hand |
 | Lightning | Three to five strokes a flash, about 60 ms apart | Same | [15] abstract for the gap, count second-hand |
 | Thunder | Sound travels 343 m/s | Arrives after distance / 343 seconds | textbook |
+
+## Power lines
+
+| What | Real world | In the game | Source |
+|---|---|---|---|
+| What flashes | Lines that touch, are pushed onto the ground or hang from broken poles, and transformers. A point near the ground, blue-green, white or orange, that lights the funnel from below. Several in a row mean damage on the ground [29] | The same four: wires thrown together, a pole giving way, a live wire on the ground, a transformer. Blue-white to green, and a transformer burns out orange. They light the funnel, cloud, rain, road and everything near. Within 75 m of the camera they are held back, or one across the road would white out the picture | [29] read |
+| How long | Not found | 0.3 s for a clash, 0.4 s for a pole, about 1 s for a wire on the ground or a transformer | chosen |
+| Wires in wind | They swing out sideways and gallop up and down, by up to about their own sag | They begin at 8 m/s and are at it in full by about 24 m/s. Wires clash where it blows more than 20 m/s | general knowledge, not looked up; the 20 m/s was chosen |
+| How often | Not found | 15 to 20 a minute, some seconds apart. A tornado running along a line would snap a pole a second, and if each lit up the sky it would strobe | chosen |
 
 ## Different on purpose
 
@@ -130,3 +143,6 @@ The twelve shapes follow footage of real ones, mainly "Every Type of Tornado Exp
 24. "Research Based Guidelines for Decision Making in Hurricane Conditions", US Fire Administration, which quotes Penwarden. https://apps.usfa.fema.gov/pdf/efop/tr_04ef.pdf
 25. Jordan and others (2008), quoted in "Evaluating and modelling the response of an individual to a sudden change in wind speed". https://www.researchgate.net/publication/223323571
 26. National Weather Service, "Tornado: During". https://www.weather.gov/safety/tornado-during
+27. NOAA National Severe Storms Laboratory, "Severe Weather 101: Tornadoes". https://www.nssl.noaa.gov/education/svrwx101/tornadoes/
+28. Wikipedia, "Rear flank downdraft". https://en.wikipedia.org/wiki/Rear_flank_downdraft
+29. NOAA Storm Prediction Center, "What are power flashes?", The Online Tornado FAQ. https://www.spc.noaa.gov/faq/tornado/pwrflash.htm

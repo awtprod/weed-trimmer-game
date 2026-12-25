@@ -904,10 +904,19 @@ export class Cattle {
           }
           const panic = d < 60 || td < 300;
           c.speed = damp(c.speed, c.state === 'run' ? (panic ? 7.5 : 1.1) : 0, 3, dt);
+          const x0 = c.p.x, z0 = c.p.z;
           c.p.x += Math.sin(c.heading) * c.speed * dt;
           c.p.z += Math.cos(c.heading) * c.speed * dt;
           c.p.y = c.road ? this.world.land.ground(c.p.x, c.p.z) : this.world.land.terrain(c.p.x, c.p.z);
-          c.q.slerp(_q.setFromAxisAngle(_up, c.heading), sat(dt * 6));
+          let way = c.heading;
+          if (c.speed > 0.2 && this.world.shove(c.p, 0.6)) {
+            // Up against a fence or a wall: along it, whichever way is nearer to where it wants to go, and no running on the spot.
+            const mx = c.p.x - x0, mz = c.p.z - z0, l = hypot(mx, mz) / dt;
+            c.speed = Math.min(c.speed, l + 0.6);
+            if (l > 0.3) way = Math.atan2(mx, mz);
+            if (c.state === 'run' && !panic) c.heading += (c.i % 2 ? 1 : -1) * 2 * dt;
+          }
+          c.q.slerp(_q.setFromAxisAngle(_up, way), sat(dt * 6));
         }
       }
       if (d < 4.5 && c.p.y < truck.p.y + 1.1) {

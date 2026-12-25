@@ -204,7 +204,7 @@ export class Sound {
     this.set(this.g.howl.gain, Math.pow(near, 3) * 0.1 * (1 - s.inside * 0.6), 0.2);
     this.set(this.f.howl.frequency, 380 + 260 * Math.sin(this.ctx.currentTime * 0.7) + near * 260, 0.2);
     this.set(this.g.wind.gain, sat(s.wind / 80) * 0.15 + sat(v / 40) * 0.05, 0.15);
-    this.set(this.g.rain.gain, s.rain * (0.055 + 0.035 * s.rain), 0.3);
+    this.set(this.g.rain.gain, s.rain * (0.06 + 0.07 * s.rain), 0.3);
     this.set(this.g.tyre.gain, s.airborne ? 0 : sat(v / 25) * (s.surface === 'road' ? 0.08 : s.surface === 'dirt' ? 0.24 : 0.2));
     this.set(this.f.tyre.frequency, s.surface === 'road' ? 340 + v * 16 : 850);
     this.set(this.g.skid.gain, s.surface === 'road' ? s.slip * 0.17 : 0, 0.03);
@@ -320,10 +320,18 @@ export class Sound {
     this.burst('lowpass', 900, 70, 1.4, 1.0 * v, at, this.brown);
     this.burst('lowpass', 260, 45, 3.6, 0.9 * v, at + 0.35, this.brown);
   }
-  zap() {
-    if (!this.ctx) return;
-    this.burst('bandpass', 3200, 400, 0.4, 0.4);
-    this.tone(120, 0.5, 'sawtooth', 0.16, 60);
+  /** A power flash, `dist` metres off: the crack of the arc, the mains hum in it, and what sizzles after. A transformer goes with a thump. */
+  arc(kind: 'slap' | 'snap' | 'earth' | 'can', dist: number, k = 1) {
+    const v = k * clamp(1.05 - dist / 900, 0, 1) ** 1.6, at = dist / 343;
+    if (!this.ctx || v < 0.02) return;
+    const long = kind === 'slap' ? 0.32 : kind === 'snap' ? 0.55 : 1;
+    this.burst('highpass', 2600, 700, 0.07, 0.75 * v, at);
+    this.burst('bandpass', 2900, 900, long, 0.32 * v, at + 0.02);
+    if (kind === 'can') { this.burst('lowpass', 520, 50, 1.1, 1.1 * v, at + 0.05, this.brown); this.burst('bandpass', 800, 160, 0.4, 0.5 * v, at + 0.05); }
+    setTimeout(() => {
+      for (const [f, g] of [[120, 0.15], [240, 0.07], [361, 0.05]]) this.tone(f, long * 0.9, 'sawtooth', g * v, f * 0.97);
+      for (let i = 0; i < 5 + long * 9; i++) setTimeout(() => this.hit(2400 + Math.random() * 5200, 0.02 + Math.random() * 0.03, (0.1 + 0.16 * Math.random()) * v, 5), Math.random() * (long + 0.5) * 1000);
+    }, at * 1000);
   }
   whoosh() {
     this.burst('bandpass', 400, 2400, 0.35, 0.22);

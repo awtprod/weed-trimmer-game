@@ -25,7 +25,7 @@ export const MOODS = {
   },
   /** The sick green sky that means hail. */
   green: {
-    horizon: '#97a682', zenith: '#3f6560', dark: '#16241f', light: '#5b7668', dust: '#6d5640', sun: [-0.6, 0.24, 0.5], sunCol: '#f3efd0', sunPow: 1.0, sunOut: 0,
+    horizon: '#a8ad98', zenith: '#4c6a6c', dark: '#1b2526', light: '#66776f', dust: '#6d5640', sun: [-0.6, 0.24, 0.5], sunCol: '#f3efd0', sunPow: 1.0, sunOut: 0,
     hemiSky: '#96a6a4', hemiGround: '#5a5440', hemiPow: 1.1, cover: 1, stormR: 5600, fog: 0.0003, rain: 1, wet: 0.8, wind: [8, -3],
     look: { exposure: 1.1, saturation: 0.9, tint: [1.01, 1.0, 0.97], night: 0, bloom: 0.45 },
   },
@@ -68,6 +68,7 @@ export const MOODS = {
 export type MoodId = keyof typeof MOODS;
 
 const _x = new THREE.Vector3(), _y = new THREE.Vector3();
+const lum = (c: THREE.Color) => c.r * 0.3 + c.g * 0.6 + c.b * 0.1;
 export class Lighting {
   readonly hemi = new THREE.HemisphereLight();
   readonly sun = new THREE.DirectionalLight();
@@ -145,5 +146,6 @@ export class Lighting {
     const f = U.uFlash.value;
     this.bolt.intensity = f * 1.5;
     this.hemi.intensity = this.base + f * 0.55;
+    U.uLit.value = (lum(this.hemi.color) * this.base * 0.8 + lum(this.sun.color) * this.sun.intensity * 0.6) / Math.PI;
   }
 }

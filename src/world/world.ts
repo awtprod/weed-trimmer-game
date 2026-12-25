@@ -27,7 +27,7 @@ import { bakeSurfaces, Surfaces, Tex } from './textures';
 
 /** A place a car stands: its heading, and how far above the ground if on a slab. */
 export interface Spot { x: number; z: number; h: number; up: number; /** For a tractor standing in a field: its colours. */ farm?: { paint: string; rim: string; dead: boolean } }
-export interface BreakEvent { kind: string; x: number; y: number; z: number; by: 'storm' | 'car' }
+export interface BreakEvent { kind: string; x: number; y: number; z: number; by: 'storm' | 'car'; /** Of a pole: whether there was current on its wires, and whether it carried a transformer. */ live?: boolean; can?: boolean }
 
 const _w = new THREE.Vector3();
 const _d = new THREE.Vector3();
@@ -61,6 +61,10 @@ export class World {
   structures: Structure[] = [];
   colliders = new SpatialHash<Collider>(24);
   onBreak: (e: BreakEvent) => void = () => {};
+  /** An arc on the power lines, see storm/arcs.ts. */
+  onArc: Wires['onArc'] = () => {};
+  /** Whether one is due, see there. */
+  arcDue: Wires['due'] = () => true;
   private field!: PartField;
   private terrain!: TerrainMesh;
   private grass!: Grass;
@@ -139,6 +143,8 @@ export class World {
     this.land = new Land(this.place);
     this.sway = new Sway();
     this.wires = new Wires(this.land, this.sway);
+    this.wires.onArc = (...a) => this.onArc(...a);
+    this.wires.due = (...a) => this.arcDue(...a);
     this.forest = new Forest(this.detail, this.land.heightTex);
     this.field = new PartField(this.mat);
     this.town();
@@ -1125,7 +1131,7 @@ export class World {
     for (const c of s.colliders) c.on = false;
     this.dropSign(s);
     this.destroyed++;
-    this.onBreak({ kind: s.kind, x: s.x, y: s.y, z: s.z, by });
+    this.onBreak({ kind: s.kind, x: s.x, y: s.y, z: s.z, by, ...(s.kind === 'pole' ? { live: this.wires.cut(s), can: s.parts.length > 5 } : {}) });
   }
   private dropSign(s: Structure) {
     const g = this.signAt.get(s);
@@ -1293,7 +1299,7 @@ export class World {
     this.timber.holes(cam, this.grass.holes.value);
     this.terrain.update(cam, frustum);
     this.sway.update(dt, cam, this.near);
-    this.wires.update(dt, cam);
+    this.wires.update(dt, cam, dir);
     this.belt.mesh.visible = this.belt.ball.live;
     this.grass.share = this.lush;
     this.grass.update(cam, dir, frustum);

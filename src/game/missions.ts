@@ -42,7 +42,7 @@ export interface Mission {
   from?: Mission;
 }
 
-const base = { gap: 105, min: 7.5, max: 25, lunge: 21, traffic: 3, oncoming: 2, parked: 2, rain: 0.15, hail: 0, bolts: 9, reverseOnly: true, life: { arc: ['cone', 'dusty', 'stovepipe', 'multi', 'trunk', 'landspout', 'bowl', 'drill', 'needle'], hold: 15, twins: 0.3 } } as const satisfies Partial<Mission>;
+const base = { gap: 105, min: 7.5, max: 25, lunge: 21, traffic: 3, oncoming: 2, parked: 2, rain: 0.3, hail: 0, bolts: 9, reverseOnly: true, life: { arc: ['cone', 'dusty', 'stovepipe', 'multi', 'trunk', 'landspout', 'bowl', 'drill', 'needle'], hold: 15, twins: 0.3 } } as const satisfies Partial<Mission>;
 
 export const MISSIONS: Mission[] = [
   {

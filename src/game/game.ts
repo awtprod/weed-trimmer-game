@@ -9,6 +9,7 @@ import { Save, store } from '../core/save';
 import type { Weather } from '../storm/fx';
 import type { Lighting } from '../storm/moods';
 import { through } from '../render/steady';
+import type { ArcKind } from '../storm/arcs';
 import { U } from '../storm/shared';
 import { SHAPES, ShapeId, Tornado } from '../storm/tornado';
 import { dip } from '../storm/survey';
@@ -80,6 +81,7 @@ export class Game {
   pipMirror = true;
   mission: Mission = MISSIONS[0];
   time = 0;
+  private sparkT = 0;
   trauma = 0;
   readonly shield: Windshield;
   /** Looking out from the driver's seat right now, not only set to. Cutaway shots are outside. */
@@ -293,21 +295,44 @@ export class Game {
     world.onBreak = (e) => {
       const d = hypot(e.x - this.truck.p.x, e.z - this.truck.p.z);
       if (e.by === 'car' && d < 12) this.tally.smash++;
+      if (e.kind === 'pole' && e.live) this.arc(e.can ? 'can' : 'snap', e.x, e.y + (e.can ? 7.6 : 8.7), e.z);
       if (d > 520) return;
-      if (e.kind === 'pole') {
-        this.wx.burst('blue', 34, e.x, e.y + 8, e.z, 7, 5);
-        // A snapped line lights what is near it, not the whole storm.
-        U.uFlash.value = Math.max(U.uFlash.value, 0.3 * clamp(1 - d / 220, 0, 1));
-        this.snd.zap();
-        if (e.by === 'storm') this.voice.say('flash', 3, 14);
-      } else if (['house', 'barn', 'shop', 'gas', 'church', 'trailer', 'elevator', 'tower', 'silo'].includes(e.kind)) {
+      if (['house', 'barn', 'shop', 'gas', 'church', 'trailer', 'elevator', 'tower', 'silo'].includes(e.kind)) {
         this.snd.crash(clamp(1 - d / 520, 0.15, 0.9), 'house');
         this.wx.burst('dust', 22, e.x, e.y + 2, e.z, 9, 6, 0, 0, 2.6);
         if (e.kind === 'gas') this.wx.burst('spark', 60, e.x, e.y + 3, e.z, 12, 14, 0, 0, 3);
         if (d < 260 && this.phase === 'play') this.voice.say('haz_house', 3, 22);
+        // The wires to the house go with it.
+        if (Math.random() < 0.4) this.arc('snap', e.x, e.y + 4.5, e.z, 0.8);
       }
     };
+    world.onArc = (...a) => this.arc(...a);
+    world.arcDue = (...a) => this.phase !== 'title' && wx.arcs.room(...a);
     this.voice.onLine = (l) => this.ui.say(this.phase === 'title' && l?.who !== 'weed' ? null : l);
+  }
+
+  /** A power flash: its light, the molten metal that rains out of it, and its noise, which takes its time to get here. If it is not its turn there are only sparks. */
+  private arc(kind: ArcKind, x: number, y: number, z: number, k = 1, kept = false) {
+    if (this.phase === 'title') return;
+    const d = hypot(x - this.cam.position.x, z - this.cam.position.z);
+    if (d > 4000) return;
+    if (!this.wx.arcs.fire(kind, x, y, z, k, d, kept)) {
+      if (d < 260 && kind !== 'earth' && this.time - this.sparkT > 0.8) {
+        this.sparkT = this.time;
+        this.wx.burst('blue', 14, x, y, z, 6, 4);
+        this.snd.arc('slap', d, 0.4);
+      }
+      return;
+    }
+    if (d < 300) {
+      const big = kind === 'can' ? 2 : kind === 'earth' ? 0.6 : 1;
+      this.wx.burst('blue', Math.round(12 * big), x, y, z, 6, 4);
+      this.wx.burst('drip', Math.round(22 * big), x, y, z, 4.5, kind === 'earth' ? 5 : 3, 0, 0, 1.1);
+      if (kind === 'can') this.wx.burst('soot', 12, x, y, z, 2.5, 2, 0, 0, 1.5);
+      else if (kind === 'earth') this.wx.burst('smoke', 4, x, y, z, 1, 1, 0, 0, 0.7);
+    }
+    this.snd.arc(kind, d, k);
+    if (d < 700 && this.phase === 'play') this.voice.say('flash', 3, 16);
   }
 
   private buildFinish() {
@@ -503,6 +528,7 @@ export class Game {
     if (this.rocket) this.world.scene.remove(this.rocket.mesh);
     this.world.restore();
     this.wx.blown.clear();
+    this.wx.arcs.clear();
     this.traffic.clear();
     this.cattle.clear();
     this.crowd.clear();

@@ -70,7 +70,7 @@ export class Tornado {
   id: ShapeId = 'cone';
   /** The parent storm: what kind it is or is turning into, and its build right now. */
   kind: FormId = 'classic';
-  form: Form = { ...FORMS.classic };
+  form: Form = { ...FORMS.classic, stack: [...FORMS.classic.stack] };
   toward: Form = { ...FORMS.classic };
   private life: Life | null = null;
   private lifeI = 0;
@@ -113,7 +113,7 @@ export class Tornado {
   become(kind: FormId, now = true, plain = false) {
     this.kind = kind;
     this.toward = plain ? { ...FORMS[kind] } : build(kind);
-    if (now) this.form = { ...this.toward };
+    if (now) this.form = { ...this.toward, stack: [...this.toward.stack] };
     this.write(0);
   }
   morph(shape: ShapeId) {
@@ -183,7 +183,7 @@ export class Tornado {
     this.seen.z = truck.z;
     this.strength = damp(this.strength, this.want, 0.7, dt);
     this.age(dt);
-    { const q = 1 - Math.exp(-0.05 * dt); for (const f of FORM_KEYS) this.form[f] = lerp(this.form[f], this.toward[f], q); }
+    { const q = 1 - Math.exp(-0.05 * dt); for (const f of FORM_KEYS) this.form[f] = lerp(this.form[f], this.toward[f], q); const a = this.form.stack, b = this.toward.stack; for (let i = 0; i < a.length; i++) a[i] = lerp(a[i], b[i], q); }
     const was = this.core;
     const k = 1 - Math.exp(-0.3 * dt);
     for (const f of ['r0', 'r1', 'h', 'tip', 'rope', 'debris', 'dh', 'power', 'ground', 'sub', 'spin'] as const) this.shape[f] = lerp(this.shape[f], this.target[f], k);
@@ -307,7 +307,7 @@ export class Tornado {
       this.away.z = lerp(this.away.z, dz / d, q);
     }
     const al = hypot(this.away.x, this.away.z) || 1, ax = this.away.x / al, az = this.away.z / al;
-    const wall = clamp(s.r1 * 1.05 + 110, 190, 440);
+    const wall = clamp(s.r1 * 1.2 + 140, 220, 480);
     const h = s.h + eye * 260;
     // Never quite the same from one moment to the next: it tightens a little as it strengthens, and lifts its foot now and then. The parent
     // storm is far too big to change in seconds, so nothing about its size may come and go on a beat: that looks like breathing.
@@ -325,9 +325,10 @@ export class Tornado {
     const F = this.form, wc = wall * (1 - 0.4 * F.smooth);
     U.uCell.value.set(wc, h + 165 + F.base, (780 + wall) * F.wide, (640 + 90 * Math.sin(t * 0.021)) * (1 - 0.45 * F.smooth));
     U.uForm.value.set(F.smooth, F.cut * calm * 0.93, F.twist, F.deck);
-    U.uTower.value.set(Math.max(F.r, wc + 45), F.flare, F.plate, F.lip);
+    U.uTower.value.set(F.out * 0.93, F.waist, F.tall, F.lip);
+    U.uRise.value.set(F.up, F.thread, F.skirt * F.tall);
+    U.uPlate.value.forEach((v, i) => v.fromArray(F.stack, i * 4));
     U.uBands.value.set(F.arm, F.hook, F.hail, F.flank);
-    U.uCurve.value = F.curve;
     const lean = Math.min(150 + 1.1 * s.r1, Math.max(60, (wall + 620 - d) * (0.6 + 0.24 * F.smooth))) // a thin funnel pulled out further than this looks like a bent pipe
        * clamp((d - 15) / 90, 0, 1) * (1 - eye);
     const tx = ax * lean + clamp(-vx * 1.5, -50, 50) + Math.sin(this.t * 0.17) * 46;

@@ -13,13 +13,15 @@ p.on('pageerror', (e) => console.log('[pageerror]', e.stack?.slice(0, 600)));
 p.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !m.text().includes('ReadPixels') && n++ < 6) console.log(`[${m.type()}]`, (m.text().match(/ERROR:.*/g)?.slice(0, 6).join(' | ') ?? m.text()).slice(0, 1200)); });
 await p.addInitScript((q) => localStorage.setItem('back-up-save', JSON.stringify({ v: 1, seenHelp: true, quality: q })), process.env.Q || 'high');
 await p.goto((process.env.URL || 'http://127.0.0.1:5199/') + '?manual'); await p.waitForFunction(() => window.bu, null, { timeout: 60000 });
+await p.addStyleTag({ content: '#boot, #menu, #hud { display: none !important }' }); // they come and go in their own time
+await p.evaluate(() => Object.defineProperty(document.getElementById('hud'), 'hidden', { get: () => true, set() {} })); // the mirror and the driver's picture are drawn wherever the panels are not hidden
 const files = [];
 for (const [i, v] of views.entries()) {
   const [[mission, form = 'classic', mood = '', place = ''], shape, gap, yaw, pitch, fov, up = 2.2, side = 0, at = ''] = v.split(':').map((q, i) => (i ? q : q.split('@')));
   const ms = await p.evaluate(({ mission, form, mood, place, shape, gap, yaw, pitch, fov, up, side, at}) => {
     const g = bu.game, V = bu.THREE.Vector3, D = Math.PI / 180;
     const t0 = performance.now(), had = bu.world.place.id; g.want = { place: place || 'mulch' };
-    bu.menu.h.play(bu.missions.find((x) => x.id === mission)); const made = had === bu.world.place.id ? 0 : performance.now() - t0, L = bu.world.land; g.openT = 9; bu.scale = 1; document.getElementById('hud').hidden = true; document.getElementById('menu').style.display = 'none';
+    bu.menu.h.play(bu.missions.find((x) => x.id === mission)); const made = had === bu.world.place.id ? 0 : performance.now() - t0, L = bu.world.land; g.openT = 9; bu.scale = 1;
     bu.input.poll = () => Object.assign(bu.input, { back: 0, steer: 0, brake: 1, boost: false });
     g.tornado.live(null); g.tornado.chase = null; g.tornado.wander = false; g.tornado.want = g.tornado.strength = 1; g.wx.boltEvery = 0; g.tornado.split = () => {}; g.tornado.flicker = 1e9; g.wx.strike = () => {};
     g.tornado.become(form, true, true); if (mood) bu.light.set(mood); bu.light.form = { rain: g.tornado.form.rain, wet: g.tornado.form.wet, anvil: g.tornado.form.anvil }; g.tornado.morph(shape); for (const k of ['r0', 'r1', 'h', 'tip', 'rope', 'debris', 'dh', 'power', 'ground', 'sub', 'spin']) g.tornado.shape[k] = g.tornado.target[k];

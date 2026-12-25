@@ -42,12 +42,14 @@ export const U = {
   uCell: { value: new THREE.Vector4(240, 400, 1000, 620) },
   /** What kind of storm it is, see forms.ts: x smooth tower 0..1, y clear slot 0..1, z screw thread 0..1, w cloud over the rain 0..1. */
   uForm: { value: new THREE.Vector4(0, 1, 0, 1) },
-  /** The tower: x foot radius, y extra radius 600 m up, z plate height, w plate lip. */
-  uTower: { value: new THREE.Vector4(400, 400, 150, 40) },
+  /** The plates a smooth storm stands on: x height over the lowest, y radius, zw how far the middle is off to the side. See forms.ts. */
+  uPlate: { value: Array.from({ length: 7 }, () => new THREE.Vector4()) },
+  /** The tower on them: x radius at its foot, y at its waist, z how far up that is, w how deep the grooves are between its ridges. */
+  uTower: { value: new THREE.Vector4(400, 400, 600, 30) },
+  /** x how far up the highest plate is, y height of one ridge of the tower, z over how many metres the tower sweeps in from that plate. */
+  uRise: { value: new THREE.Vector3(200, 100, 200) },
   /** x feeder arm, y rain hook, z hail in the core, w flanking towers, each 0..1. */
   uBands: { value: new THREE.Vector4(0.5, 0.4, 0.3, 0.8) },
-  /** x how the tower spreads with height. */
-  uCurve: { value: 1 },
   /** Lightning inside the cloud: xz where, y how wide, w how bright. */
   uGlow: { value: new THREE.Vector4(0, 400, 0, 0) },
   /** Second funnel: xy offset of its foot, z radius, w strength. */
@@ -80,6 +82,15 @@ export const U = {
   uWet: { value: 0 },
   /** Small hail lying on the ground: x how much, 0..1, y how big, cm. */
   uHailG: { value: new THREE.Vector2(0, 1) },
+  /** How hard it rains around the camera, 0..1. */
+  uPour: { value: 0 },
+  /** Power flashes, see arcs.ts: where each one burns and how strong its light is, and its colour. */
+  uArc: { value: Array.from({ length: 3 }, () => new THREE.Vector4()) },
+  uArcCol: { value: Array.from({ length: 3 }, () => new THREE.Vector3(0.5, 0.9, 1)) },
+  /** How much of their light a metre of air throws back, with the rain and dust in it. */
+  uMurk: { value: 0.001 },
+  /** How bright a white card lying outside would look, to tell what colour things are from how bright they look. */
+  uLit: { value: 0.25 },
   /** How bright the rainbow is, 0..1. */
   uBow: { value: 0 },
   /** The location's colours, crop heights and grass, see places.ts. */
