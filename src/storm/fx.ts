@@ -38,7 +38,7 @@ function quads(n: number, seed: number, sorted = false) {
 export type Puff = 'smoke' | 'soot' | 'dust' | 'mud' | 'spark' | 'splash' | 'chip' | 'blue' | 'spray' | 'drops' | 'ice' | 'leaf' | 'drip';
 const MAXP = 700;
 /** Big stones that can be in the air at once. */
-export const BIG = 420;
+export const BIG = 1000;
 /** Pieces one strike of lightning may be made of. */
 const BOLT = 5000;
 const _air = new THREE.Vector3();
@@ -93,6 +93,9 @@ export class Weather {
   onThunder: (dist: number) => void = () => {};
   rainAmount = 0;
   hailAmount = 0;
+  /** How much of either is in the air by now, 0..1. What is asked for above comes and goes over a few seconds. */
+  get raining() { return this.uRainAmt.value; }
+  get hailing() { return this.uHailAmt.value; }
   /** How big the small hail is, cm. */
   hailCm = 1.8;
   private uHailCm = { value: 1.8 };
@@ -175,23 +178,24 @@ void main(){
   mv.xy += vec2(along.y, -along.x) * position.x * r + along * position.y * (r + l); vZ = mv.z; vQ = position.xy;
   vA = smoothstep(23.0, 16.0, dp) * smoothstep(0.5, 1.6, -mv.z) * pow(r0 / r, 0.9) * mix(1.0, 0.72, smoothstep(0.0, 8.0, l / r));
   gl_Position = projectionMatrix * mv;
-}`, `void main(){ float r = length(vQ); if (vA < 0.01 || r > 1.0 || vZ < sceneZ()) discard; float n = sqrt(1.0 - r * r); gl_FragColor = vec4((uCloudLight * 1.6 + uHorizon * 0.7) * (0.45 + 0.75 * n * (0.6 + 0.4 * vQ.y)) + uFlash * 0.3, vA * 0.95 * smoothstep(1.0, 0.65, r)); }`, { uTruckI: this.uTruckI, uHailCm: this.uHailCm, uHailAmt: this.uHailAmt, uDrift: this.uDrift, uFell: this.uFell });
+}`, `void main(){ float r = length(vQ); if (vA < 0.01 || r > 1.0 || vZ < sceneZ()) discard; float n = sqrt(1.0 - r * r); gl_FragColor = vec4((uCloudLight * 1.3 + uHorizon * 0.57) * (0.4 + 0.68 * n * (0.6 + 0.4 * vQ.y)) + uFlash * 0.3, vA * 0.95 * smoothstep(1.0, 0.55, r)); }`, { uTruckI: this.uTruckI, uHailCm: this.uHailCm, uHailAmt: this.uHailAmt, uDrift: this.uDrift, uFell: this.uFell });
 
-    // Big stones on their way down, each one real, see hail.ts. One falls half a metre from picture to picture. Drawn as a lump and nothing else it would hang in a different place every time, so
-    // it trails a streak back to about where it was in the last picture.
+    // Big stones on their way down, each one real, see hail.ts. One falls half a metre from picture to picture. Drawn sharp it would hang in a different place every time, so it is blurred along
+    // its way, as a camera would see it.
     const falling = quads(BIG, 12);
     falling.setAttribute('aP', this.big.at);
     falling.setAttribute('aV', this.big.go);
     this.big.mesh = mk(falling, `
-attribute vec4 aP; attribute vec3 aV; uniform vec2 uRes; varying float vZ; varying vec2 vQ; varying float vA; varying float vL; varying float vB;
+attribute vec4 aP; attribute vec3 aV; uniform vec2 uRes; varying float vZ; varying vec2 vQ; varying float vA; varying float vL;
 void main(){
   vec4 mv = viewMatrix * vec4(aP.xyz, 1.0); float r = max(aP.w, -mv.z * 1.5 / (projectionMatrix[1][1] * uRes.y));
-  vec3 go = (viewMatrix * vec4(passes(aV, aP.xyz) * 0.0145, 0.0)).xyz; vec2 far = go.xy - mv.xy * go.z / mv.z; float l = length(far); vec2 along = l > 1e-4 ? far / l : vec2(0.0, 1.0);
-  vL = l / r; vQ = vec2(position.x, position.y < 0.0 ? -1.0 : 1.0 + vL); mv.xy += (vec2(along.y, -along.x) * vQ.x - along * vQ.y) * r; vZ = mv.z; vB = aRnd.x;
+  vec3 go = (viewMatrix * vec4(passes(aV, aP.xyz) * 0.0036, 0.0)).xyz; vec2 far = go.xy - mv.xy * go.z / mv.z; float l = length(far); vec2 along = l > 1e-4 ? far / l : vec2(0.0, 1.0);
+  vL = l / r; vQ = vec2(position.x, position.y * (1.0 + vL)); mv.xy += (vec2(along.y, -along.x) * vQ.x + along * vQ.y) * r; vZ = mv.z;
   vA = smoothstep(0.4, 1.2, -mv.z) * pow(aP.w / r, 0.8); gl_Position = projectionMatrix * mv;
-}`, `varying float vL; varying float vB; void main(){ if (vA < 0.01 || vZ < sceneZ()) discard; float n = sqrt(max(1.0 - dot(vQ, vQ), 0.0)), t = clamp(vQ.y / (vL + 1.0), 0.0, 1.0), x = abs(vQ.x) / mix(1.0, 0.6, t);
-  float tail = 0.42 * step(0.0, vQ.y) * sqrt(max(1.0 - x * x, 0.0)) * (1.0 - t) * (1.0 - t * 0.5), a = max(tail, 0.9 * smoothstep(0.1, 0.7, n)); if (a < 0.01) discard;
-  gl_FragColor = vec4((uCloudLight * 1.6 + uHorizon * 0.7) * mix(0.95, 0.5 + 0.55 * n * (0.8 + 0.2 * vQ.x) + 0.08 * sin(vQ.x * 5.0 + vB * 40.0) * n, smoothstep(0.1, 0.7, n)) + uFlash * 0.3, a * vA); }`, {});
+}`, `varying float vL; void main(){ if (vA < 0.01 || abs(vQ.x) > 1.0 || vZ < sceneZ()) discard;
+  // For how much of that time the stone was in front of this spot. It shows a little more than it should, or the big ones would be too faint against a pale sky.
+  float c = mix(sqrt(1.0 - vQ.x * vQ.x), 1.0 - vQ.x * vQ.x, min(vL, 1.0)), l = vL + 0.01, a = clamp((min(vQ.y + c, l) - max(vQ.y - c, -l)) / (2.0 * l), 0.0, 1.0); a = 1.0 - pow(1.0 - a, 1.6); if (a < 0.01) discard;
+  float n = sqrt(max(1.0 - dot(vQ, vQ), 0.0)); gl_FragColor = vec4((uCloudLight * 1.15 + uHorizon * 0.5) * mix(0.5 + 0.45 * n * (0.8 + 0.2 * vQ.y), 0.95, smoothstep(0.0, 1.5, vL)) + uFlash * 0.3, a * vA); }`, {});
 
     // Curtains of heavier rain blowing past further out.
     this.sheets = mk(quads(Math.round(34 * Math.min(1, density)), 8), `

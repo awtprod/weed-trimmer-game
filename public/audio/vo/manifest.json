@@ -329,7 +329,7 @@
  },
  "m1_dana": {
   "who": "dana",
-  "dur": 9.717
+  "dur": 9.429
  },
  "m1_weed": {
   "who": "weed",
@@ -738,6 +738,10 @@
  "haz_hail_08": {
   "who": "weed",
   "dur": 3.392
+ },
+ "haz_hail_09": {
+  "who": "weed",
+  "dur": 3.428
  },
  "haz_house_02": {
   "who": "weed",
@@ -1215,6 +1219,14 @@
   "who": "weed",
   "dur": 2.636
  },
+ "ramble_47": {
+  "who": "weed",
+  "dur": 4.327
+ },
+ "ramble_48": {
+  "who": "weed",
+  "dur": 3.2
+ },
  "win_04": {
   "who": "weed",
   "dur": 2.105
@@ -1691,6 +1703,10 @@
   "who": "weed",
   "dur": 2.879
  },
+ "ev_core_02": {
+  "who": "weed",
+  "dur": 3.952
+ },
  "ev_rush_01": {
   "who": "weed",
   "dur": 3.088
@@ -1898,6 +1914,14 @@
  "rain_06": {
   "who": "weed",
   "dur": 3.309
+ },
+ "rain_07": {
+  "who": "weed",
+  "dur": 2.622
+ },
+ "rain_08": {
+  "who": "weed",
+  "dur": 3.041
  },
  "new_dusty_01": {
   "who": "weed",

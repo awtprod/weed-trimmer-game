@@ -121,6 +121,7 @@ These drive the real game in Chrome with a GPU. Start the dev server first.
     node tools/talk.mjs 60 backup,cows          # how much he says, how much of it is new, and how often he is cut off
     node tools/lines.mjs                        # every line has a recording and a rule for when it is true, and every rule a line; needs no server
     node tools/says.mjs backup,cows 85          # plays badly on purpose and takes a picture at every line, to hold what he says against what there is to see
+    node tools/rules.mjs backup,cows 85         # a picture at the first moment each line is allowed, which is the worst it can be
     node tools/listen.mjs backup 20 out.webm    # records the sound
     tools/pictures.sh hero places weather store # takes the pictures on this page and the store page again
 

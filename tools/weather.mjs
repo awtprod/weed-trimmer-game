@@ -1,6 +1,6 @@
 // The weather as the player gets it: driving away from the storm, from the chase camera or the cab, in any kind of rain or hail.
 // node tools/weather.mjs <name> <view> [view…]   view = sky[@form[@mood[@place]]][:cam[:gap[:secs]]]
-// sky is an entry of SPELL in src/game/skies.ts (drops shower pour sheets pea cover golf base soft dry sun), or `-` for what falls between them; cam chase, cab, hood, road…; gap metres to
+// sky is an entry of SPELL in src/game/skies.ts (drops shower pour sheets pea cover golf base soft core dry sun), or `-` for what falls between them; cam chase, cab, hood, road…; gap metres to
 // the edge of the core. --flash=slap|snap|earth|can sets off a power flash on the span nearest to a spot 45 m ahead (--flash=can,90 for another distance) and takes the picture
 // in it, so --film shows it whole. --film writes tools/shots/<name>-<n>.mp4 as well, 2.5 s or --film=<seconds>; --js='…' changes anything before the pictures are taken, --hud leaves the panels on.
 // --eye=x,y,z,tx,ty,tz[,fov] stands the camera at x,y,z and points it at tx,ty,tz, both in the truck's own metres (x to the driver's side, z to the nose); --mission=cows for another mission. SIZE=960x540

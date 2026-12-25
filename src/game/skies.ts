@@ -6,10 +6,11 @@ import type { MoodId } from '../storm/moods';
 import { U } from '../storm/shared';
 import type { Game } from './game';
 
-export type SkyId = 'drops' | 'shower' | 'pour' | 'sheets' | 'pea' | 'golf' | 'base' | 'soft' | 'cover' | 'dry' | 'sun';
+export type SkyId = 'drops' | 'shower' | 'pour' | 'sheets' | 'pea' | 'golf' | 'base' | 'soft' | 'core' | 'cover' | 'dry' | 'sun';
 interface Spell {
-  /** Shown when it starts. */
+  /** Shown when it starts, and what is shown instead if it was raining before. */
   title: string;
+  wet?: string;
   rain: number;
   /** How thick the small stones are in the air, and how big stones are, cm. Among big ones there are always small ones too. */
   hail: number;
@@ -22,15 +23,18 @@ interface Spell {
   wind?: number;
 }
 const SPELL: Record<SkyId, Spell> = {
-  drops: { title: 'First fat drops', rain: 0.4, hail: 0, cm: 1 },
-  shower: { title: 'Rain moving in', rain: 0.75, hail: 0, cm: 1, veil: 0.16 },
+  drops: { title: 'First fat drops', wet: '', rain: 0.4, hail: 0, cm: 1 },
+  shower: { title: 'Rain moving in', wet: 'Heavier rain', rain: 0.75, hail: 0, cm: 1, veil: 0.16 },
   pour: { title: 'Downpour', rain: 1, hail: 0, cm: 1, veil: 0.55 },
   sheets: { title: 'Rain blowing sideways', rain: 1, hail: 0, cm: 1, veil: 0.44, wind: 17 },
   pea: { title: 'Pea-size hail', rain: 0.5, hail: 1, cm: 1 },
   cover: { title: 'Hail is covering the road', rain: 0.8, hail: 1, cm: 1.6, veil: 0.2 },
-  golf: { title: 'Golf ball hail', rain: 0.4, hail: 0.4, cm: 4.4, stones: 240 },
-  base: { title: 'Baseball hail', rain: 0.25, hail: 0.14, cm: 7.2, stones: 165 },
-  soft: { title: 'Softball hail. Mind the glass', rain: 0, hail: 0.05, cm: 10.5, stones: 95 },
+  // Little rain among the big ones, or nobody could tell which is which.
+  golf: { title: 'Golf ball hail', rain: 0.1, hail: 0.4, cm: 4.4, stones: 360 },
+  base: { title: 'Baseball hail', rain: 0.05, hail: 0.14, cm: 7.2, stones: 280 },
+  soft: { title: 'Softball hail. Mind the glass', rain: 0, hail: 0.05, cm: 10.5, stones: 180 },
+  /** All of it at once. */
+  core: { title: 'Hail core', rain: 0.45, hail: 1, cm: 7.2, stones: 340, veil: 0.2 },
   dry: { title: '', rain: 0, hail: 0, cm: 1 },
   sun: { title: 'Rain with the sun out', rain: 0.6, hail: 0, cm: 1 },
 };
@@ -50,6 +54,8 @@ export class Skies {
   private blow = new THREE.Vector2();
   private cost = 0;
   private wet = 0;
+  /** How much it rained when the last of these began. */
+  had = 0;
   readonly stones: Hailstones;
   /** What the surprises want on top: rain wrapping round. */
   murk = 0;
@@ -106,13 +112,14 @@ export class Skies {
         this.left = 13 + Math.random() * 9;
         this.cost = 0;
         this.done.push(this.id);
-        if (this.now.title) g.ui.pop(this.now.title, '#a9c7ff');
-        const a = Math.random() * 6.283;
-        this.blow.set(Math.cos(a), Math.sin(a)).multiplyScalar(this.now.wind ?? 0);
+        const s = this.now, dry = (this.had = wx.raining) < 0.1, title = dry ? s.title : s.wet ?? s.title, a = Math.random() * 6.283;
+        if (title) g.ui.pop(title, '#a9c7ff');
+        this.blow.set(Math.cos(a), Math.sin(a)).multiplyScalar(s.wind ?? 0);
         // He says so once it comes down.
-        if (this.now.hail > 0.3 || this.now.stones) g.soon('haz_hail', this.now.stones ? 4 : 3, 1, 7);
-        else if (this.now.rain > 0.35) {
-          g.truth.note('rain');
+        if (s.hail > 0.3 || s.stones) g.soon('haz_hail', s.stones ? 4 : 3, 1, 7);
+        else if (s.rain > 0.35) {
+          if (dry) g.truth.note('rain');
+          else if (s.rain > this.had + 0.25) g.truth.note('more');
           g.soon('rain', 2, 1.5, 7);
         }
       }
@@ -137,7 +144,7 @@ export class Skies {
     const mood = g.light.mood, r = wx.rainAmount, to = Math.max(mood.wet, r > 0.05 ? clamp(0.3 + r, 0, 1) : 0);
     this.wet += (to - this.wet) * Math.min(1, dt * (to > this.wet ? 0.06 + 0.3 * r : 0.012));
     U.uWet.value = this.wet;
-    const h = U.uHailG.value, fall = Math.min(1, wx.hailAmount) * (s?.stones ? 0.03 : 0.075);
+    const h = U.uHailG.value, fall = Math.min(1, wx.hailAmount) * (s?.stones && s.hail < 1 ? 0.03 : 0.075);
     h.x = clamp(h.x + (fall - 0.012 * h.x) * dt, 0, 1);
     h.y = damp(h.y, wx.hailCm, 0.3, dt);
     U.uBow.value = damp(U.uBow.value, clamp(mood.sunOut * 3, 0, 1) * clamp(r * 2.5, 0, 1) * (1 - g.light.veil), 0.4, dt);
@@ -158,7 +165,7 @@ export class Skies {
       g.snd.stone(cm, false, dist);
       if (where === 'road' && dist < 24) g.wx.burst(U.uWet.value > 0.4 ? 'drops' : 'ice', cm > 5 ? 5 : 3, at.x, at.y + 0.03, at.z, 1.6, 1.6);
       // It tears up grass, and no more. Dust would hang in the air in front of the storm, puff by puff.
-      else if (cm > 4 && dist < 18) g.wx.burst(U.uWet.value > 0.5 ? 'mud' : 'leaf', 3, at.x, at.y + 0.05, at.z, 1.1, 1.5, 0, 0, 0.4);
+      else if (cm > 4 && dist < 18 && Math.random() < 0.4) g.wx.burst(U.uWet.value > 0.5 ? 'mud' : 'leaf', 3, at.x, at.y + 0.05, at.z, 1.1, 1.5, 0, 0, 0.4);
       return;
     }
     const cab = g.inCab, tr = g.truck;

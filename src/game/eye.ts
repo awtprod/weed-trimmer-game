@@ -11,14 +11,15 @@ import type { Game } from './game';
 export interface Panel { x0: number; x1: number; y0: number; y1: number }
 /** At how many of ten heights, 20 to 200 m up, something of the tornado shows: its middle, the funnel itself clear of the dust with one side of it, and with both. And how far what
  *  shows of the funnel bows out from a straight line, as a share of its length: nothing if that is little next to its width, or if it is only a short piece that shows, for nobody would
- *  call that a curve. And how far the line is off upright, radians. */
-export interface Look { any: number; body: number; both: number; bend: number; lean: number }
+ *  call that a curve. And how far the line is off upright, radians. `other` is what may show though the middle does not: a side of a wide one, the second one, one of the small ones that go
+ *  round, or anything of it through a side window of the truck. */
+export interface Look { any: number; body: number; both: number; bend: number; lean: number; other: number }
 
-/** How far the tornado stands out from what is behind it, as somebody would see it (CIELAB, see `Gauge`): the funnel at each height that shows, the fainter of its two sides
- *  there, the second one, and the small ones going round. */
-export interface Clear { t: number; funnel: number[]; both: number[]; twin: number; subs: number }
+/** How far the tornado stands out from what is behind it, as somebody would see it (CIELAB, see `Gauge`): the funnel at each height where it shows clear of the dust, the dust at the
+ *  others, the fainter of the funnel's two sides, the second one, how many small ones go round, each of the small ones and the second at each height, and what stands out the most of all. */
+export interface Clear { t: number; funnel: number[]; dust: number[]; both: number[]; twin: number; subs: number; parts: number[]; most: number }
 /** Below this it is a shade in the rain that nobody would remark on. */
-export const FAINT = 4.5, EDGE = 6, PLAIN = 8;
+export const FAINT = 3.6, EDGE = 6, PLAIN = 8;
 /** So much of something has to get through the dust for it to be made out. */
 const CLEAR = 0.5;
 
@@ -43,6 +44,8 @@ export class Eye {
   private run = 0;
   private tan = 1;
   private readonly inv = new THREE.Matrix4();
+  /** The truck itself. It stands in the middle of the picture, unless somebody looks out of it. */
+  private readonly own = { x: 0, z: 0, y1: 0, hx: 1.1, hz: 2.8, c: 1, s: 0 };
 
   constructor(private g: Game, readonly cam: THREE.PerspectiveCamera, private main: boolean) {}
 
@@ -53,6 +56,8 @@ export class Eye {
     c.updateMatrixWorld();
     this.tan = Math.tan((c.fov * Math.PI) / 360);
     if (this.main && g.inCab) this.inv.copy(g.hero.root.matrixWorld).invert();
+    const t = g.truck, o = this.own;
+    o.x = t.p.x; o.z = t.p.z; o.y1 = t.p.y + 1.2; o.c = Math.cos(t.heading); o.s = Math.sin(t.heading);
     const p = c.position, w = g.world;
     if (g.time < this.round || g.time > this.round + 0.25) {
       this.round = g.time;
@@ -101,11 +106,12 @@ export class Eye {
     const ny = v.y / (-v.z * this.tan), nx = v.x / (-v.z * this.tan * c.aspect);
     return Math.abs(nx) < 0.97 && Math.abs(ny) < 0.97 && !(this.main && !g.cine && g.panels.some((q) => nx > q.x0 && nx < q.x1 && ny > q.y0 && ny < q.y1));
   }
-  /** Whether a spot can be seen: the line to it meets nothing on the way. */
-  shows(x: number, y: number, z: number) {
+  /** Whether a spot can be seen: the line to it meets nothing on the way. From the driver's seat it goes through the windshield, or with `side` through any other window there may be. */
+  shows(x: number, y: number, z: number, side = false) {
     const g = this.g, c = this.cam;
-    if (!this.frames(_r.set(x, y, z), 1) || (this.main && g.inCab && !this.glass(x, y, z))) return false;
+    if (!this.frames(_r.set(x, y, z), 1) || (this.main && g.inCab && !side && !this.glass(x, y, z))) return false;
     const p = c.position, dx = x - p.x, dy = y - p.y, dz = z - p.z, d = hypot(dx, dz), a = Math.atan2(dx, dz), e = dy / d;
+    if (this.main && !g.inCab && this.crosses(this.own, dx, dy, dz)) return false;
     for (const q of this.near) {
       const b = q.d > d - 3 ? 9 : wrapAngle(a - q.a);
       if (Math.abs(b) > q.w) continue;
@@ -138,7 +144,7 @@ export class Eye {
     return n / 9;
   }
   /** Whether the line from the camera goes through a wall or a house, and not over it. */
-  private crosses(k: Collider, dx: number, dy: number, dz: number) {
+  private crosses(k: Pick<Collider, 'x' | 'z' | 'y1' | 'hx' | 'hz' | 'c' | 's'>, dx: number, dy: number, dz: number) {
     const p = this.cam.position, ox = p.x - k.x, oz = p.z - k.z;
     let t0 = 0, t1 = 1;
     for (const [o, v, h] of [[ox * k.c - oz * k.s, dx * k.c - dz * k.s, k.hx], [ox * k.s + oz * k.c, dx * k.s + dz * k.c, k.hz]]) {
@@ -184,18 +190,26 @@ export class Eye {
 
   /** What there is to see of the tornado. One that is mostly dust is judged by its dust. */
   look(): Look {
-    const T = U.uTPos.value, S = U.uTShape.value, dusty = S.w > 120, p = this.cam.position, dx = T.x - p.x, dz = T.z - p.z, d = hypot(dx, dz) || 1, out: Look = { any: 0, body: 0, both: 0, bend: 0, lean: 0 }, line: number[][] = [];
+    const T = U.uTPos.value, S = U.uTShape.value, dusty = S.w > 120, p = this.cam.position, dx = T.x - p.x, dz = T.z - p.z, d = hypot(dx, dz) || 1, out: Look = { any: 0, body: 0, both: 0, bend: 0, lean: 0, other: 0 }, line: number[][] = [];
+    const past = this.main && this.g.inCab && Math.abs(wrapAngle(Math.atan2(dx, dz) - this.g.truck.heading)) > 0.6;
     let wide = 0;
     for (let h = 20; h <= 200; h += 20) {
       const f = funnelAt(h, _f), { x, z } = f, y = T.y + h, r = 0.85 * (dusty && h < S.w ? Math.max(f.r, S.z * 0.8) : f.r);
-      if (!this.shows(x, y, z)) continue;
+      if (!this.shows(x, y, z)) {
+        if ((past && this.shows(x, y, z, true)) || (r > 20 && (this.shows(x + (dz / d) * r, y, z - (dx / d) * r) || this.shows(x - (dz / d) * r, y, z + (dx / d) * r)))) out.other++;
+        continue;
+      }
       out.any++;
-      if (!dusty && h < S.w * 0.8) continue;
+      if (!dusty && this.buried(x, y, z, S.w)) continue;
       line.push([(((x - p.x) * dz - (z - p.z) * dx) / d) * -1, h]);
       wide += f.r;
       const n = +this.shows(x + (dz / d) * r, y, z - (dx / d) * r) + +this.shows(x - (dz / d) * r, y, z + (dx / d) * r);
       if (n) out.body++;
       if (n > 1) out.both++;
+    }
+    if (!out.any) for (const h of [50, 90, 140]) {
+      const at = [...(U.uTwin.value.w > 0.3 ? [twinAt(h, { x: 0, z: 0, r: 0 })] : []), ...(U.uTRot.value.w > 0.3 ? U.uSub.value.flatMap((q, i) => (q.w > 0.3 ? [vortexAt(i, h, { x: 0, z: 0, r: 0 })] : [])) : [])];
+      if (at.some((q) => this.shows(q.x, T.y + h, q.z))) out.other++;
     }
     if (line.length > 2) {
       const [a, b] = [line[0], line[line.length - 1]], u = b[0] - a[0], v = b[1] - a[1], l = hypot(u, v);
@@ -206,9 +220,12 @@ export class Eye {
     return out;
   }
 
+  /** Nothing can be told of the funnel's shape there: it is down in its dust, or behind it, as most of it is from close by. */
+  private buried(x: number, y: number, z: number, top: number) { return y - U.uTPos.value.y < top * 0.8 || this.throughDust(x, y, z) < CLEAR; }
+
   /** The places to look at to tell how well it stands out, and what to make of the answer. */
   marks() {
-    const at: number[] = [], T = U.uTPos.value, S = U.uTShape.value, dusty = S.w > 120, p = this.cam.position, rows: number[][] = [], two: number[] = [], gap: number[] = [], small: { a: number; n: number[] }[] = [];
+    const at: number[] = [], T = U.uTPos.value, S = U.uTShape.value, dusty = S.w > 120, p = this.cam.position, rows: number[][] = [], foot: number[] = [], two: number[] = [], gap: number[] = [], small: { a: number; n: number[] }[] = [];
     // `side` metres to the right of a spot, as seen from here.
     const add = (x: number, y: number, z: number, side: number) => {
       const dx = T.x - p.x, dz = T.z - p.z, k = side / (hypot(dx, dz) || 1);
@@ -219,7 +236,7 @@ export class Eye {
     this.cam.updateMatrixWorld();
     for (let h = 20; h <= 200; h += 20) {
       const f = funnelAt(h, _f), { x, z } = f, r = dusty && h < S.w ? Math.max(f.r, S.z * 0.8) : f.r;
-      if (!dusty && h < S.w * 0.8) continue;
+      if (!dusty && this.buried(x, T.y + h, z, S.w)) { foot.push(add(x, T.y + h, z, 0)); continue; }
       rows.push([-0.5, 0, 0.5].map((k) => add(x, T.y + h, z, r * k)));
     }
     if (U.uTwin.value.w > 0.5) for (const h of [30, 60, 90, 130]) {
@@ -240,19 +257,24 @@ export class Eye {
     });
     const run = this.run;
     return { eye: this as Eye, at, read: (dE: ArrayLike<number>): Clear => {
-      // What the rain in front of it takes away is not in the answer, nor is it that the other picture is small.
-      const dim = this.main ? 1 - (this.g.inCab ? 0.65 : 0.5) * this.g.wx.rainAmount : 0.9, of = (n: number[]) => n.filter((i) => i >= 0).map((i) => dE[i] * dim), v = small.map((q) => mean(of(q.n))), b = mean(of(two));
+      // What the rain in front of it takes away is not in the answer, nor are the wet windshield, the dark, in which nobody tells one shade from the next, and that the other picture is small.
+      const g = this.g, dim = (this.main ? (g.inCab ? 0.85 - 0.55 * g.wx.raining : 1 - 0.5 * g.wx.raining) : 0.9) * (g.truth.night && !g.truth.lit ? 0.8 : 1), of = (n: number[]) => n.filter((i) => i >= 0).map((i) => dE[i] * dim), v = small.map((q) => mean(of(q.n))), b = mean(of(two));
       let subs = v.length && v[0] > PLAIN * 0.8 ? 1 : 0;
       gaps.forEach((n, i) => { if (v[i + 1] > PLAIN * 0.8 && mean(of(n)) < Math.min(v[i], v[i + 1]) * 0.6) subs++; });
-      return { t: run === this.run ? this.g.time : -99, funnel: rows.map(of).filter((q) => q.length).map(mean), both: rows.map(([l, , r]) => (l < 0 || r < 0 ? 0 : Math.min(...of([l, r])))), twin: mean(of(gap)) < b * 0.6 ? b : 0, subs };
+      return {
+        t: run === this.run ? this.g.time : -99, funnel: rows.map(of).filter((q) => q.length).map(mean), dust: of(foot), both: rows.map(([l, , r]) => (l < 0 || r < 0 ? 0 : Math.min(...of([l, r])))), twin: mean(of(gap)) < b * 0.6 ? b : 0, subs,
+        parts: of([...two, ...small.flatMap((q) => q.n)]),
+        // Whether nobody at all could see it is another question than whether everybody does, so here the rain takes away only half as much.
+        most: Math.max(0, ...Array.from({ length: Math.min(dE.length, at.length / 2) }, (_, i) => (dE[i] * (1 + dim)) / 2)),
+      };
     } };
   }
   clear: Clear | null = null;
   /** Keeps what was seen for a moment: lightning shows it for a blink, and he speaks of it then. */
   told(c: Clear) {
     const o = this.clear, old = o && c.t >= o.t && c.t - o.t < 1 ? o : null, k = old && old.t + 0.5 > c.t ? 0.8 : 0;
-    const now = !old || mean(c.funnel) > mean(old.funnel) * k;
-    this.clear = !old ? c : { t: c.t, funnel: now ? c.funnel : old.funnel.map((q) => q * k), both: now ? c.both : old.both.map((q) => q * k), twin: Math.max(c.twin, old.twin * k), subs: c.subs };
+    const all = (q: Clear) => mean([...q.funnel, ...q.dust]), now = !old || !k || all(c) > all(old) * k;
+    this.clear = !old ? c : { t: c.t, funnel: now ? c.funnel : old.funnel.map((q) => q * k), dust: now ? c.dust : old.dust.map((q) => q * k), both: now ? c.both : old.both.map((q) => q * k), twin: Math.max(c.twin, old.twin * k), subs: c.subs, parts: c.parts, most: Math.max(c.most, old.most * k) };
   }
 
   /** Whether the funnel, or the dust round its foot, is in front of a spot: the line to it runs a good way through them. */

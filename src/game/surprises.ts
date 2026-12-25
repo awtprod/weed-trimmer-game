@@ -199,10 +199,12 @@ export class Surprises {
         if (!n) continue;
         let d = (n.s - c.s) * c.dir;
         if (c.road.closed && d < -c.road.length / 2) d += c.road.length;
-        if (d > 25 && d < 330) poles.push({ s, d });
+        if (d > -100 && d < 300) poles.push({ s, d });
       }
       if (poles.length < 4) return false;
-      poles.sort((a, b) => a.d - b.d).slice(0, 7).forEach((q, i) => later(0.5 + i * 0.75, () => {
+      // From over by the storm, where they are in the picture, past the truck and on down the road it has yet to back up. Not right beside it.
+      poles.sort((a, b) => a.d - b.d).slice(0, 8).forEach((q, i) => later(0.4 + i * 0.6, () => {
+        if (hypot(q.s.x - g.truck.p.x, q.s.z - g.truck.p.z) < 17) return;
         const a = g.world.land.roads.nearest(q.s.x, q.s.z, 20, c.road);
         // Poles stand left of the road, so they come down to the right, across the verge.
         g.world.smash(q.s, new THREE.Vector3(a ? -a.tz * 2.2 : 0, -1, a ? a.tx * 2.2 : 0));
@@ -213,7 +215,7 @@ export class Surprises {
       for (let i = 0; i < 6; i++) later(0.3 + i * 1.25, () => g.wx.strike(g.cam.position, g.facing + (Math.random() - 0.5) * 1.5, 110 + Math.random() * 260));
       say('ev_bolts', 1.7, 5);
     } else if (e === 'core') {
-      g.skies.force(Math.random() < 0.5 ? 'base' : 'soft', 13, true);
+      g.skies.force('core', 13, true);
       say('ev_core', 1.2, 8);
     } else if (e === 'wrap') {
       this.murk = 13;

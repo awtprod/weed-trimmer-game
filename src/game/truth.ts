@@ -3,7 +3,7 @@ import { damp, hypot, wrapAngle } from '../core/math';
 import { funnelAt, type Slice, twinAt, U, vortexAt } from '../storm/shared';
 import { SHAPES, type Shape } from '../storm/tornado';
 import type { FormId } from '../storm/forms';
-import { windAt } from '../world/debris';
+import { type Piece, windAt } from '../world/debris';
 import { Field } from '../world/land';
 import { paved } from '../world/roads';
 import { EDGE, type Eye, FAINT, type Look, PLAIN } from './eye';
@@ -17,6 +17,8 @@ export interface Fallen { kind: string; storm: boolean; x: number; z: number; ta
 export interface Past { job: string; won: boolean; why: End; place: string; road: string; form: string; health: number }
 
 const _d = new THREE.Vector3(), _w = new THREE.Vector3(), _a: Slice = { x: 0, z: 0, r: 0 }, _b: Slice = { x: 0, z: 0, r: 0 };
+const SIGHTS = ['gone', 'lost', 'seen', 'bold', 'plain'] as const;
+type Sight = (typeof SIGHTS)[number];
 const CARS = ['sedan', 'suv', 'news', 'tour', 'police'], HOMES = ['house', 'trailer'], WALLS = ['brick', 'wood', 'glass', 'metal'];
 
 /**
@@ -79,6 +81,8 @@ export class Truth {
     this.log = [];
     this.closing = this.drift = this.growing = this.side = this.way = this.nearer = 0;
     this.flashGap = this.left = 999;
+    this.hail0 = 0;
+    this.hail1 = -9;
     this.why = '';
     this.car = this.bend = this.lifted = null;
     this.block = '';
@@ -88,6 +92,9 @@ export class Truth {
     this.best = null;
     this.lookT = -9;
     this.askT = 0;
+    this.watchT = 0.15;
+    this.first = -1;
+    for (const k of SIGHTS) this.since[k] = -1;
     for (const e of [this.g.eye, this.g.eye2]) e.forget();
     this.update(0);
   }
@@ -136,6 +143,18 @@ export class Truth {
         // It comes round a bend of the road it follows.
         if (T.chase && !T.hunting && T.speed > 4 && Math.abs(g.world.land.roads.curvature(T.chase.road, T.s)) > 0.0075) this.mark('bend');
       }
+      if ((this.watchT -= dt) < 0) {
+        this.watchT = 0.2;
+        this.watch();
+      }
+      if ((this.hailT -= dt) < 0) {
+        this.hailT = 0.2;
+        const q = g.skies.stones, e = g.eye;
+        if (q.some(q.cm < 6 ? 7 : 10, (x, y, z, r) => e.size(x, y, z, 2 * r) >= 5 && e.shows(x, y, z))) {
+          if (g.time - this.hail1 > 1) this.hail0 = g.time;
+          this.hail1 = g.time;
+        }
+      }
       const lit = this.lit;
       if (lit && !this.wasLit && this.ago('lit') > 1) {
         this.nearer = this.flashGap - this.gap;
@@ -177,8 +196,37 @@ export class Truth {
   get night() { return !this.day; }
   /** The downdraft blows its dust across the view, and that hangs there for a moment longer. */
   get dusty() { return this.ago('dust') < 2.6; }
-  /** Rain is round it, or dust in front of it, or it is dark and nothing lights it up. */
-  get hidden() { return this.g.light.veil > 0.5 || this.dusty || (this.night && this.ago('lit') > 0.8 && this.gap > 45); }
+  /** This machine cannot tell how well it stands out from what is behind it. Then that is a guess, all or nothing. */
+  blind = false;
+  /** Whether anybody knows how much of it there is to see now. */
+  private get known() { const l = this.view.look; return this.blind || this.dusty || !(l.any || l.other) || !!this.clear; }
+  /** At how many of ten heights it, or its dust, or a part of it that stands by itself, stood out by so much a moment ago. */
+  private heights(least: number) {
+    const c = this.clear;
+    return c ? [...c.funnel, ...c.dust, ...c.parts].filter((q) => q > least).length : this.blind && !(this.g.light.veil > 0.5 || (this.night && this.ago('lit') > 0.8 && this.gap > 45)) ? 9 : 0;
+  }
+  /** Since when, without a break, there has been nothing of it to see, nothing although it is in the picture, something, a lot, and its shape. */
+  private since: Record<Sight, number> = { gone: -1, lost: -1, seen: -1, bold: -1, plain: -1 };
+  /** When it was looked at for the first time in this run. */
+  private first = -1;
+  private watchT = 0;
+  private watch() {
+    const t = this.g.time, known = this.known, { any, other } = this.view.look, c = this.clear, none = known && (this.dusty || !(any || other) || (c ? c.most < FAINT : !this.heights(FAINT)));
+    if (known && this.first < 0) this.first = t;
+    const now: Record<Sight, boolean> = { gone: none, lost: none && !this.dusty && any > 1, seen: known && this.stands(EDGE, 2), bold: known && this.stands(PLAIN, 3), plain: known && this.shows(3) };
+    for (const k of SIGHTS) this.since[k] = !now[k] ? -1 : this.since[k] < 0 ? t : this.since[k];
+  }
+  /** Nobody speaks of what comes and goes in a blink. At the start of a run the first few looks will do. */
+  private held(k: Sight, secs: number) {
+    const s = this.since[k], d = this.g.time - s;
+    return s >= 0 && d >= (s === this.first ? 0.35 : secs);
+  }
+  /** Nobody could make out anything of it for a while: it is out of the picture, or lost in the rain or the dust, or it is dark and nothing lights it up. */
+  get hidden() { return this.held('gone', 1.2); }
+  /** It is in the picture and still cannot be made out. */
+  get veiled() { return this.held('lost', 1.2); }
+  /** Something stands in front of it, though it is right where they look. */
+  get behind() { return this.hidden && !this.dusty && !this.view.look.any && this.aside < 0.45; }
   /** Some of what reaches from `lo` to `hi` metres up at a spot, and `wide` to each side, is in one of the pictures. */
   private inPicture(e: Eye, x: number, z: number, lo: number, hi: number, wide: number) {
     const y = this.g.world.land.terrain(x, z), p = e.cam.position, dx = x - p.x, dz = z - p.z, k = wide / (hypot(dx, dz) || 1);
@@ -196,12 +244,40 @@ export class Truth {
   }
   /** Somebody or something this tall and this wide stands where it can be seen, in the mirror only if it is no more than `r` metres off. */
   there(p: { x: number; z: number }, tall: number, r: number, wide = 0) { return this.shown(p.x, p.z, 0.2, tall, wide, r); }
+  /** So much larger than on a clear day something small has to look in the rain, in the dark, and through the windshield, to be told for what it is. */
+  private get haze() { return (this.g.inCab ? 1.2 + 0.9 * this.rain : 1 + 0.8 * this.rain) + (this.night && !this.lit ? 0.6 : 0); }
+  /** Somebody or something this tall and this long can be told for what it is without a hint: it looks that many pixels long in a picture 1080 high, and more than that through the rain, or
+   *  so many in the mirror. What lies that way and is so wide looks no longer than that end on. */
+  plainly(p: { x: number; z: number }, tall: number, long: number, px = 36, mirror = 20, way = 0, wide = long) {
+    const y = this.g.world.land.terrain(p.x, p.z) + tall / 2;
+    return (this.g.cine ? [this.g.eye] : [this.g.eye, this.g.eye2]).some((e, i) => {
+      const a = way - Math.atan2(p.x - e.cam.position.x, p.z - e.cam.position.z), l = Math.max(wide, long * Math.abs(Math.sin(a)) + wide * Math.abs(Math.cos(a)));
+      return e.size(p.x, y, p.z, l) >= (i ? mirror : px * this.haze) && this.inPicture(e, p.x, p.z, 0.2, tall, 0);
+    });
+  }
+  /** A car on the ground, or a cow, that anybody would know for one. */
+  readonly isCar = (c: Car) => this.plainly(c.p, 1.5, c.model.len, 36, 20, c.heading, c.model.wid);
+  readonly isCow = (c: Cow) => (c.state === 'graze' || c.state === 'run') && this.plainly(c.p, 1.5, 2.4, 36, 20, c.heading, 1.1);
+  /** A power pole that goes down there can be seen to do it. */
+  topples({ x, y, z }: { x: number; y: number; z: number }) {
+    return [this.g.eye, this.g.eye2].some((e) => e.size(x, y + 4, z, 8.5) > 60 && this.inPicture(e, x, z, 1, 8.5, 0) && !e.dusted(x, y + 5, z));
+  }
+  /** How large a loose piece that flies about looks, pixels of a picture 1080 high: the side of a square of the same area. A long thin one is hardly there. */
+  piece(d: Piece) {
+    const { x, y, z } = d.s, thin = Math.min(x, y, z), e = this.g.eye;
+    return e.size(d.p.x, d.p.y, d.p.z, Math.sqrt((x * y * z) / (thin || 1)));
+  }
+  /** So many of them fly about in plain sight, each that large in the picture and larger in the rain, no farther than this from the truck, and well off the ground. */
+  litter(n: number, px: number, r = 400) {
+    const { x, z } = this.g.truck.p, e = this.g.eye, l = this.g.world.land, least = px * this.haze;
+    return this.g.world.debris.pieces.some((d) => d.on && !d.rest && hypot(d.p.x - x, d.p.z - z) < r && d.v.lengthSq() > 36 && this.piece(d) >= least && d.p.y > l.terrain(d.p.x, d.p.z) + (r < 50 ? 1 : 2.5) && e.shows(d.p.x, d.p.y, d.p.z) && !e.dusted(d.p.x, d.p.y, d.p.z) && !--n);
+  }
   /** Up in the air, in plain sight, and large enough to tell what it is. */
   up(p: THREE.Vector3, long: number, px?: number) { return (this.day || this.ago('lit') < 0.25) && this.eyes.some((e) => e.aloft(p, long, px)); }
   /** A building that comes down over there can be seen to do it: it takes up some room in the picture, most of it is in plain view, and it is not behind the tornado or in the dust of it. */
   falls({ x, z, tall, wide }: Fallen) {
     const y = this.g.world.land.terrain(x, z);
-    return this.eyes.some((e) => e.size(x, y, z, 1) ** 2 * tall * wide * 2 > 2000 && !e.dusted(x, y + tall * 0.6, z) && e.share(x, y, z, tall, wide) > 0.6);
+    return this.eyes.some((e) => e.size(x, y, z, 1) ** 2 * tall * wide * 2 > 6000 && !e.dusted(x, y + tall * 0.6, z) && e.share(x, y, z, tall, wide) > 0.6);
   }
   /** Metres it lies ahead of the tailgate, the way they go. */
   ahead(p: { x: number; z: number }) {
@@ -215,7 +291,7 @@ export class Truth {
     const t = this.g.time;
     if (this.best && t >= this.lookT && t < this.lookT + 0.15) return this.best;
     this.lookT = t;
-    return (this.best = this.eyes.map((eye) => ({ eye, look: eye.look() })).reduce((a, b) => (b.look.any + b.look.body > a.look.any + a.look.body ? b : a)));
+    return (this.best = this.eyes.map((eye) => ({ eye, look: eye.look() })).reduce((a, b) => (b.look.any + b.look.body + b.look.other * 0.1 > a.look.any + a.look.body + a.look.other * 0.1 ? b : a)));
   }
   private askT = 0;
   /** What to measure in the next picture. Twice a second or so, and whenever lightning shows it. */
@@ -224,31 +300,38 @@ export class Truth {
     if (this.g.phase !== 'play' || (t < this.askT && t > this.askT - 1 && !(this.lit && t > this.askT - 0.25))) return null;
     this.askT = t + 0.4;
     const { eye, look } = this.view;
-    return look.any ? eye.marks() : null;
+    return look.any || look.other ? eye.marks() : null;
   }
   /** How well it stands out from what is behind it, if that was measured a moment ago. */
   private get clear() {
     const c = this.view.eye.clear, t = this.g.time;
     return c && t >= c.t && t - c.t < 1.3 ? c : null;
   }
-  /** The tornado is there to be looked at. */
-  get seen() {
-    const c = this.clear;
-    return this.g.tornado.strength > 0.35 && !this.hidden && this.view.look.any > 1 && (!c || c.funnel.filter((q) => q > FAINT).length > 1);
-  }
-  /** So is its shape: a good part of the funnel itself, not only the dust at its foot. */
-  get plain() { return this.shows(3); }
+  /** Whether he had a good look round in this run. */
+  get looked() { return this.first >= 0 && this.g.time - this.first > 0.4; }
+  private stands(least: number, n: number) { return this.g.tornado.strength > 0.35 && !this.dusty && this.view.look.any + this.view.look.other > 1 && this.heights(least) >= n; }
+  /** The tornado is there to be looked at. A shade that some would notice and others not is neither this nor hidden, and he says nothing of it. */
+  get seen() { return this.held('seen', 0.5); }
+  /** Nobody could miss it, be it only the dust at its foot. */
+  get bold() { return this.held('bold', 0.5); }
+  /** The same two for the blink of a flash. */
+  get glimpsed() { return this.stands(EDGE, 2); }
+  get flared() { return this.stands(PLAIN, 3); }
+  /** So can its shape be: a good part of the funnel itself, not only the dust at its foot. */
+  get plain() { return this.held('plain', 0.5) && this.shows(3); }
   /** At so many of ten heights the funnel stands out well enough for anybody to see. */
-  shows(n: number) {
+  private shows(n: number) {
     const c = this.clear;
     // From the driver's seat there is a good deal less of it to go by, just the foot of it.
-    return this.g.tornado.strength > 0.7 && !this.hidden && this.view.look.body > (this.g.inCab ? 3 : 2) && (c ? c.funnel.filter((q) => q > PLAIN).length >= n : this.view.look.body >= n && this.g.light.veil < 0.1 && this.rain < 0.9);
+    return this.g.tornado.strength > 0.7 && !this.dusty && this.view.look.body > (this.g.inCab ? 3 : 2) && (c ? c.funnel.filter((q) => q > PLAIN).length >= n : this.blind && this.view.look.body >= n && this.g.light.veil < 0.1 && this.rain < 0.9);
   }
   /** Both its sides do, at so many of ten heights. With one of them lost in the rain nobody can tell what shape it has, or how wide it is. */
   outlined(n: number) {
     const c = this.clear;
     return this.plain && (c ? c.both.filter((q) => q > EDGE).length : this.view.look.both) >= n;
   }
+  /** From so far off there is hardly anything to it. */
+  get tiny() { const T = this.g.tornado; return this.g.eye.size(T.x, U.uTPos.value.y + 30, T.z, 2 * T.shape.r0) < 90; }
   /** There is no other beside it that he could mean. */
   get alone() { return U.uTwin.value.w < 0.3; }
   /** What shows of it bows out by this share of its length, and what shows of it stands straight. */
@@ -272,8 +355,8 @@ export class Truth {
   }
   /** Nobody admires clouds right after a crash. */
   get shaken() { return this.ago('hit') < 4 && this.hit.speed > 5; }
-  /** Out of the downpour, and by day: only then do the parts of the cloud stand out from one another. */
-  get airy() { return this.day && this.rain < 0.75 && this.g.light.veil < 0.2 && U.uEye.value < 0.3 && !this.dusty && !this.shaken; }
+  /** Out of the downpour and the hail, and by day: only then do the parts of the cloud stand out from one another. */
+  get airy() { return this.day && this.rain < 0.75 && this.g.wx.hailing < 0.5 && this.g.light.veil < 0.15 && U.uEye.value < 0.3 && !this.dusty && !this.shaken; }
   /** The wall cloud, near enough to see it turn. */
   get wall() {
     const c = U.uCell.value, r = c.x * 0.7, y = (U.uTR.value.z + c.y) / 2;
@@ -282,7 +365,21 @@ export class Truth {
   /** Bright sky in the notch behind it. */
   get slot() {
     const r = U.uCell.value.z * 0.95;
-    return this.airy && this.form.cut > 0.6 && [-2.1, -2.4].every((a) => this.spot(Math.cos(a) * r, Math.sin(a) * r, 0.2 * this.dist + 90));
+    return this.airy && this.mood !== 'dust' && this.form.cut > 0.6 && [-2.1, -2.4].every((a) => this.spot(Math.cos(a) * r, Math.sin(a) * r, 0.2 * this.dist + 90));
+  }
+  /** The rain that comes down beside the storm stands there as a wall, with clear air next to it. See rainCore() in atmos.glsl.ts. */
+  get curtain() {
+    const k = U.uRain.value, e = this.g.eye, p = e.cam.position, T = U.uTPos.value, q = U.uTTop.value, d = U.uRainDir.value, n = d.length() || 1, x = d.x / n, z = d.y / n, m = Math.min(1, k * 1.4), a = 900 + 900 * m, b = 1300 + 1000 * m;
+    if (!this.airy || this.rain > 0.6 || this.mood === 'dust' || k < 0.4) return false;
+    // From the middle of it, along the way it lies from the storm and across, in shares of its size.
+    const c = U.uCell.value.x * 1.2 + 90 - 210 * U.uBands.value.y + a, ox = p.x - T.x - q.x - x * c - z * 820, oz = p.z - T.z - q.y - z * c + x * 820, u = (ox * x + oz * z) / a, v = (ox * z - oz * x) / b, wide = Math.atan(Math.tan((e.cam.fov * Math.PI) / 360) * e.cam.aspect);
+    let wet = 0, dry = 0;
+    for (let i = -6; i <= 6; i++) {
+      const to = this.g.facing + (wide * i) / 6.5, sx = Math.sin(to), sz = Math.cos(to), du = (sx * x + sz * z) / a, dv = (sx * z - sz * x) / b, A = du * du + dv * dv, B = du * u + dv * v, D = B * B - A * (u * u + v * v - 1), near = (-B - Math.sqrt(D)) / A;
+      if (!(D > 0) || near < 0) dry++;
+      else if ((2 * Math.sqrt(D)) / A > 700 && e.shows(p.x + sx * near, p.y + near * 0.12, p.z + sz * near)) wet++;
+    }
+    return wet > 2 && dry > 1;
   }
   /** The kind of storm, once it has the build of one. */
   is(k: FormId) {
@@ -332,13 +429,13 @@ export class Truth {
   get tooWide() { return this.seen && this.view.look.any > 2 && !this.view.look.body; }
 
   // The weather
-  get rain() { return this.g.wx.rainAmount; }
-  get pellets() { return this.stones ? 0 : this.g.wx.hailAmount; }
-  /** How big the big stones are that come down now, cm, or 0. */
-  get stones() {
-    const q = this.g.skies.stones, [air, hop] = q.counts;
-    return air > 25 && hop > 2 ? q.cm : 0;
-  }
+  get rain() { return this.g.wx.raining; }
+  get pellets() { return this.stones ? 0 : this.g.wx.hailing; }
+  private hailT = 0;
+  private hail0 = 0;
+  private hail1 = -9;
+  /** How big the big stones are that come down now, cm, or 0. Enough of them have to be so near that anybody can tell them from rain, and that for a moment. */
+  get stones() { return this.g.time - this.hail1 < 0.7 && this.hail1 - this.hail0 > 1.3 ? this.g.skies.stones.cm : 0; }
   get gust() { return U.uGust.value.length(); }
   /** Wind at the truck, m/s. */
   get wind() {
@@ -355,7 +452,7 @@ export class Truth {
   get bow() {
     const s = U.uSunDir.value, c = this.g.cam, h = Math.atan(Math.tan((c.fov * Math.PI) / 360) * c.aspect);
     c.getWorldDirection(_d);
-    return U.uBow.value > 0.35 && Math.abs(wrapAngle(Math.atan2(-s.x, -s.z) - Math.atan2(_d.x, _d.z))) < h + 0.55;
+    return U.uBow.value > 0.6 && Math.abs(wrapAngle(Math.atan2(-s.x, -s.z) - Math.atan2(_d.x, _d.z))) < h + 0.55;
   }
 
   // The truck
@@ -370,6 +467,8 @@ export class Truth {
   /** How far the nose is off it, radians. */
   get askew() { return Math.abs(wrapAngle(this.to - this.g.truck.heading)); }
   get facing() { return this.askew < 0.4; }
+  /** How far it is from the way the big picture looks, radians, which is also how far round from the top of the radar it is. */
+  get aside() { return Math.abs(wrapAngle(this.to - this.g.facing)); }
   /** A crack in the windshield reaches this far, metres, or there are so many small ones that it comes to the same. From the driver's seat it has to be in the picture, too. */
   broken(far: number) {
     const s = this.g.shield;
@@ -389,6 +488,11 @@ export class Truth {
     return !!n && n.road.kind !== 'dirt';
   }
   get field() { return this.g.world.land.fieldAt(this.g.truck.p.x, this.g.truck.p.z).type; }
+  /** At how many of six spots beside the road, here and a little way on, tall corn stands. */
+  get corn() {
+    const l = this.g.world.land, p = this.g.truck.p, f = this.g.truck.forward(_d);
+    return this.g.world.place.grow[2] < 0.75 ? 0 : [-20, 10, 40].reduce((n, a) => n + [-15, 15].filter((b) => l.field(p.x + f.x * a + f.z * b, p.z + f.z * a - f.x * b) === Field.Corn).length, 0);
+  }
   get town() { return hypot(this.g.truck.p.x, this.g.truck.p.z) < 230; }
   get mainStreet() { return paved(this.g.truck.p.x, this.g.truck.p.z); }
 
@@ -408,18 +512,18 @@ export class Truth {
   readonly flies = (c: Car, at = c.p) => !!(c.ride || c.fly) && this.up(at, c.model.len, 40 * (this.g.inCab ? 1.25 + this.rain : 1 + 0.4 * this.rain));
   /** The one he saw go up is one of these, and still in plain sight. */
   took(kinds: string[]) { return !!this.lifted && kinds.includes(this.lifted.kind) && this.flies(this.lifted); }
-  /** People in sight. */
-  folk(r: number) { return this.g.crowd.near(this.g.truck.p.x, this.g.truck.p.z, r, (p) => this.there(p, 1.7, 40)); }
+  /** People in sight. The mirror leaves them out. */
+  folk(r: number) { return this.g.crowd.near(this.g.truck.p.x, this.g.truck.p.z, this.day ? r : Math.min(r, 20), (p) => this.plainly(p, 1.7, 1.7, 48, 1e9)); }
   trees(r: number) {
     let n = 0;
     const p = this.g.truck.p;
     this.g.world.treesNear(p.x, p.z, r, (t) => { if (t.alive && hypot(t.x - p.x, t.z - p.z) < r) n++; });
     return n;
   }
-  /** A house that still stands. */
+  /** A house in sight that still stands. */
   home(r: number) {
     const p = this.g.truck.p;
-    return this.g.world.structures.some((s) => s.kind === 'house' && s.alive > s.parts.length * 0.8 && hypot(s.x - p.x, s.z - p.z) < r);
+    return this.g.world.structures.some((s) => s.kind === 'house' && s.alive > s.parts.length * 0.8 && hypot(s.x - p.x, s.z - p.z) < r && this.plainly(s, 5, 8, 40, 30));
   }
   /** Cars that stand across the road, still to be passed. */
   across(kind: string, r: number) { return this.cars(180, (c) => c.kind === kind && c.state === 'parked' && Math.abs(c.yaw) > 1 && this.ahead(c.p) > 10 && this.there(c.p, 1.8, r, 2)) > 0; }
@@ -480,7 +584,7 @@ const TABLE: [ids: string, when: Test][] = [
   ['close_04', (t) => t.stage === 2],
   ['close_05 close_10 close_12 close_15', (t) => t.gap < 65],
   ['close_06', (t) => t.flying],
-  ['close_07', (t) => t.gap < 120 && t.seen],
+  ['close_07', (t) => t.gap < 120 && t.bold],
   ['close_08 close_13', any],
   ['close_09', (t) => t.gap < 160 && U.uTV.value.z > 0.4],
   ['close_11', just('antenna', 4)],
@@ -491,7 +595,8 @@ const TABLE: [ids: string, when: Test][] = [
   // Far off
   ['safe_01', (t) => t.gap > 280 && t.rev > 8],
   ['safe_02 safe_05 safe_06 safe_08', (t) => t.gap > 280],
-  ['safe_03 safe_09', (t) => t.gap > 250 && t.clouds],
+  ['safe_03', (t) => t.gap > 250 && t.clouds],
+  ['safe_09', (t) => t.gap > 420 && t.clouds && t.wall],
   ['safe_04', (t) => t.gap > 340 && t.seen],
   ['safe_07', (t) => t.gap > 280 && t.shape.r0 < 40 && t.seen],
   // The road
@@ -502,7 +607,7 @@ const TABLE: [ids: string, when: Test][] = [
   ['haz_turn', (t) => t.turnTo !== null && t.onRoad],
   ['haz_bridge', (t) => t.bridge < 50 && t.onRoad],
   ['haz_bridge_02', (t) => t.bridge < 20 && t.onRoad],
-  ['haz_cow', (t) => t.cows(60) > 0],
+  ['haz_cow', (t) => t.cows(62, (c) => (c.state === 'graze' || c.state === 'run') && t.there(c.p, 1.5, 62)) > 0],
   ['haz_cow_02', (t) => t.cows(90, (c) => t.inRoad(c) && t.there(c.p, 1.5, 60)) >= 2],
   ['haz_cow_air haz_cow_air_02', (t) => t.cows(900, t.aloft) > 0],
   ['haz_car', (t) => t.coming],
@@ -524,15 +629,18 @@ const TABLE: [ids: string, when: Test][] = [
   ['ramble_34', fell(['silo', 'elevator'], (t) => t.broke.storm)],
   ['ramble_19', just('tree', 2.5, (t) => !!t.tree && t.up(t.tree.p, t.tree.long, 30))],
   // Hail and rain
-  ['haz_hail haz_hail_03 haz_hail_05', (t) => t.stones >= 7],
+  ['haz_hail', (t) => t.stones >= 7],
+  ['haz_hail_03 haz_hail_05', (t) => t.stones >= 9],
+  ['haz_hail_09', (t) => t.stones >= 6.5 && t.stones < 8],
   ['haz_hail_02', (t) => t.stones > 0 || t.pellets > 0.3],
   ['haz_hail_04', (t) => t.stones > 3.5 && t.stones < 6],
   ['haz_hail_06', (t) => t.pellets > 0.4],
-  ['haz_hail_07', (t) => U.uHailG.value.x > 0.3 && t.day && t.onRoad],
+  ['haz_hail_07', (t) => U.uHailG.value.x > 0.8 && t.day && t.mood !== 'golden' && t.mood !== 'dust' && t.onRoad],
   ['haz_hail_08', (t) => t.pellets > 0.4 && t.game.wx.hailCm < 1.3],
   ['glass_01', just('glass', 4, (t) => t.broken(0.24))],
   ['glass_02', just('glass', 4, (t) => t.broken(0.45))],
   ['rain_01', just('rain', 9, (t) => t.rain > 0.2 && t.rain < 0.65)],
+  ['rain_07 rain_08', just('more', 8, (t) => t.rain > t.game.skies.had + 0.2)],
   ['rain_02', (t) => t.rain > 0.9],
   ['rain_03', (t) => t.rain > 0.7 && t.gust > 7],
   ['rain_04', (t) => t.rain > 0.65],
@@ -556,17 +664,17 @@ const TABLE: [ids: string, when: Test][] = [
   ['boost_03 boost_04 boost_05', just('boost', 2)],
   ['hurt_01', (t) => t.health < 68],
   ['hurt_02', (t) => t.health < 48],
-  ['fast_01', (t) => t.rev > 26 && t.rev < 29.5],
-  ['fast_02', (t) => t.rev > 30.8 && t.rev < 34],
+  ['fast_01', (t) => t.rev > 26.6 && t.rev < 28.8],
+  ['fast_02', (t) => t.rev > 31.1 && t.rev < 33.3],
   // Power
-  ['flash_01 flash_04', just('arc', 2.5, (t) => t.arc.seen || t.arc.far < 150)],
-  ['flash_02', just('arc', 2.5, (t) => t.arc.kind === 'can' && t.arc.storm)],
-  ['flash_03', just('arc', 2.5, (t) => t.arc.kind === 'can' || t.arc.kind === 'snap')],
+  ['flash_01 flash_04', just('arc', 2.5, (t) => t.arc.seen)],
+  ['flash_02', just('arc', 2.5, (t) => t.arc.kind === 'can' && t.arc.storm && t.arc.seen)],
+  ['flash_03', just('arc', 2.5, (t) => (t.arc.kind === 'can' || t.arc.kind === 'snap') && t.arc.seen)],
   // On the ground, or not
-  ['drop_01', (t) => t.down],
-  ['drop_02', (t) => t.game.forming && t.offRoad < 80 && t.clouds],
-  ['drop_03', (t) => t.down && t.shape.r0 > 30],
-  ['dying_01', (t) => t.game.tornado.want < 0.5 && t.game.tornado.strength < 0.85 && t.game.tornado.strength > 0.2 && t.seen],
+  ['drop_01', (t) => t.down && t.seen],
+  ['drop_02', (t) => t.game.forming && t.offRoad < 80 && t.clouds && t.wall],
+  ['drop_03', (t) => t.down && t.shape.r0 > 30 && t.bold],
+  ['dying_01', (t) => t.game.tornado.want < 0.5 && t.game.tornado.strength < 0.85 && t.bold],
   ['where_01', (t) => t.down && t.ours && t.gap < 280 && t.off < 3 && t.seen],
   ['where_02', (t) => t.down && t.offRoad > Math.max(55, t.shape.r0 + 30) && t.under !== Field.Yard && t.seen],
   ['where_03', (t) => t.down && Math.abs(t.game.tornado.x) < 250 && Math.abs(t.game.tornado.z) < 160 && t.seen],
@@ -579,7 +687,7 @@ const TABLE: [ids: string, when: Test][] = [
   ['offroad_04', (t) => t.off > 6 && t.off < 55 && t.tarmac],
   ['offroad_05', (t) => t.off > 4 && t.speed > 6],
   ['offroad_07', (t) => t.off > 3 && t.field === Field.Corn && t.game.world.place.grow[2] > 0.75],
-  ['offroad_08', (t) => t.off > 4 && t.field === Field.Pasture && t.cows(120, (c) => (c.state === 'graze' || c.state === 'run') && t.there(c.p, 1.5, 50)) > 0],
+  ['offroad_08', (t) => t.off > 4 && t.field === Field.Pasture && t.cows(120, t.isCow) > 0],
   ['stuck_01 stuck_02 stuck_03 backup_11', (t) => t.speed < 2],
   ['stuck_04', (t) => t.speed < 2 && t.game.input.back < 0.2],
   ['stuck_05', (t) => t.speed < 2.5 && t.down && t.closing > 0.5],
@@ -588,7 +696,7 @@ const TABLE: [ids: string, when: Test][] = [
   ['film_02', (t) => t.framed && t.askew < 0.16 && t.gap < 420 && t.seen],
   ['shot_02', (t) => t.viewers >= 1e6],
   ['shot_03 lost_01', (t) => !t.framed],
-  ['far_01', (t) => t.framed && t.gap > 420 && t.shape.r0 < 45 && t.seen],
+  ['far_01', (t) => t.framed && t.gap > 420 && t.tiny && t.seen],
   // Cows, probes, the trailer
   ['cow_01 cow_02 caught_01 caught_02', just('caught')],
   ['caught_03', just('caught', 3, (t) => t.game.roof.length > 1)],
@@ -603,12 +711,12 @@ const TABLE: [ids: string, when: Test][] = [
   // After dark
   ['night_01', (t) => t.night && t.hidden && t.down],
   ['dark_01', (t) => t.night && t.down && t.gap < 260],
-  ['dark_02', (t) => t.night && t.down && t.gap < 320 && t.shape.r0 > 35 && t.facing],
+  ['dark_02', (t) => t.night && t.down && t.gap < 320 && t.shape.r0 > 35 && t.bold],
   ['dark_03', (t) => t.night && !t.lit],
-  ['dark_04', (t) => t.night && t.down && t.gap < 60 && t.facing],
-  ['night_02', (t) => t.night && t.shape.r0 > 30 && t.seen && t.ago('lit') < 0.7],
-  ['lit_01', (t) => t.night && t.seen && t.ago('lit') < 0.7],
-  ['lit_02', (t) => t.night && t.seen && t.lit && t.nearer > 8],
+  ['dark_04', (t) => t.night && t.down && t.gap < 60 && t.facing && t.seen],
+  ['night_02', (t) => t.night && t.shape.r0 > 30 && t.flared && t.ago('lit') < 0.7],
+  ['lit_01', (t) => t.night && t.glimpsed && t.ago('lit') < 0.7],
+  ['lit_02', (t) => t.night && t.glimpsed && t.lit && t.nearer > 8],
   // The finale
   ['anchor_01', (t) => t.stage === 1 && t.game.truck.anchored < 0.5],
   ['anchor_02', (t) => t.stage === 1 && t.game.truck.anchored > 0.5],
@@ -626,7 +734,7 @@ const TABLE: [ids: string, when: Test][] = [
   ['lose_10', (t) => t.why === 'probes'],
   ['dana_lose_02', (t) => t.why === 'caught' && t.game.truck.upright < -0.2],
   // The briefings
-  ['m1_dana', (t) => t.game.mission.reverseOnly && t.dist > 150 && t.dist < 255],
+  ['m1_dana', (t) => t.game.mission.reverseOnly && t.gap > 139 && t.gap < 168],
   ['m1_dana_2', (t) => /gas station/.test(t.game.mission.goal) && t.n > 0],
   ['m1_dana_3', (t) => t.down && t.shape.ground > 0.7],
   ['m1_weed', (t) => t.game.mission.reverseOnly],
@@ -656,14 +764,17 @@ const TABLE: [ids: string, when: Test][] = [
   ['ramble_03', (t) => t.subs >= 3],
   ['ramble_04', (t) => t.down && t.gap < 90],
   ['ramble_05', (t) => t.growing > 1 && t.under !== Field.Yard && t.seen],
-  ['ramble_06', (t) => t.form.cut > 0.5 && t.clouds],
+  ['ramble_06', (t) => t.slot && t.clouds],
   ['ramble_07', (t) => t.down],
   ['ramble_08', (t) => t.down && t.gap < 200],
   ['ramble_10', just('cross', 2.5, (t) => t.gap < 320 && t.seen)],
   ['ramble_12', (t) => t.rev > 2],
   ['ramble_14', just('swing', 4, (t) => t.times('swing', 26) > 1 && t.seen)],
-  ['ramble_15 ramble_18 ramble_20 ramble_21 ramble_24 ramble_26 ramble_27 ramble_29 ramble_30 ramble_37 ramble_39 ramble_41 ramble_45 ramble_46', any],
-  ['ramble_16', (t) => t.down && t.gap < 420 && t.rain < 0.4 && t.game.wx.hailAmount < 0.1 && !t.stones && t.gust < 3 && t.mood !== 'dawn'],
+  ['ramble_15 ramble_18 ramble_20 ramble_21 ramble_24 ramble_27 ramble_29 ramble_30 ramble_37 ramble_39 ramble_41 ramble_45 ramble_46', any],
+  ['ramble_26', (t) => t.down && t.aside > 2.2],
+  ['ramble_47', (t) => t.down && t.gap < 330 && t.aside < 0.45],
+  ['ramble_48', (t) => t.down && t.day && t.rain > 0.5 && t.veiled],
+  ['ramble_16', (t) => t.down && t.gap < 420 && t.rain < 0.4 && t.game.wx.hailing < 0.1 && !t.stones && t.gust < 3 && t.mood !== 'dawn'],
   ['ramble_17', (t) => t.speed < 42 && t.speed > 5],
   ['ramble_22', just('trampoline', 5, (t) => t.game.sights.there)],
   ['ramble_28', (t) => t.shape.dh > 130 && t.seen],
@@ -673,7 +784,7 @@ const TABLE: [ids: string, when: Test][] = [
   ['ramble_35', (t) => t.subs >= 2],
   ['ramble_38', (t) => t.clouds],
   ['ramble_40', (t) => t.times('shape', 60) > 1 && t.done > 0.6 && t.outlined(3)],
-  ['ramble_42', (t) => t.shape.r0 > 36 && t.seen],
+  ['ramble_42', (t) => t.shape.r0 > 36 && (t.outlined(3) || (t.bold && t.tooWide))],
   ['ramble_43', (t) => t.closing > 1.5 && t.drift < 0.05 && t.gap < 320 && t.seen],
   ['ramble_44', just('inflow', 4, (t) => t.down && t.inflow)],
   // It sprints
@@ -681,7 +792,7 @@ const TABLE: [ids: string, when: Test][] = [
   ['lunge_02 lunge_03 lunge_05', (t) => t.rushing && t.closing > 0.4],
   // It changes
   ['new_rope_01', became('rope', 0.5, (s) => s.r0 > 13, (t) => t.curved(0.075) && grown(t, 'rope'))],
-  ['new_rope_02', (t) => t.done > 0.6 && t.ago('shape') < 16 && t.shape.r0 < 17 && t.from.r0 > 13 && t.outlined(4)],
+  ['new_rope_02', (t) => t.done > 0.6 && t.ago('shape') < 16 && t.shape.r0 < 15 && t.shape.r1 < 78 && t.from.r0 > 13 && t.outlined(4)],
   ['new_rope_03', became('rope', 0.65)],
   ['new_trunk_01', became('trunk', 0.7)],
   ['new_trunk_02', became('trunk', 0.7, (s) => s.rope < 36, (t) => t.curved(0.08) && grown(t, 'trunk'))],
@@ -706,36 +817,36 @@ const TABLE: [ids: string, when: Test][] = [
   ['new_landspout_01 new_landspout_02', became('landspout', 0.75)],
   ['new_needle_01', became('needle', 0.7)],
   ['new_needle_02', became('needle', 0.8)],
-  ['new_aloft_01', just('lift', 5, (t) => t.plain)],
+  ['new_aloft_01', just('lift', 5, (t) => t.ago('lift') > 2 && t.plain)],
   ['new_aloft_02', became('aloft', 0.65)],
   ['twin_01 twin_02 twin_03', (t) => t.twins && t.subs < 2],
   // The cloud
   ['sky_01', (t) => t.form.smooth < 0.4 && t.wall],
-  ['sky_07', (t) => t.form.smooth < 0.4 && t.clouds],
+  ['sky_07', (t) => t.form.smooth < 0.4 && t.clouds && t.wall],
   ['sky_02 sky_14', kind('mothership', (t) => t.dist > 250)],
   ['sky_03 sky_08', (t) => t.clouds],
-  ['sky_05', (t) => t.is('plates') && t.clouds],
   ['sky_06', (t) => t.game.forming && t.wall],
-  ['sky_09', kind('lp', (t) => t.rain < 0.12 && t.seen)],
-  ['sky_10', kind('hp', (t) => t.rain > 0.3)],
+  ['sky_09', kind('lp', (t) => t.rain < 0.12 && !t.stones && t.outlined(6))],
+  ['sky_10', kind('hp', (t) => t.curtain)],
   ['sky_11', kind('bell', (t) => t.dist > 480 && t.airy)],
   ['sky_12', (t) => t.form.smooth < 0.5 && t.slot],
   ['sky_13', (t) => t.night && t.ago('lit') < 1 && U.uGlow.value.w > 0.2],
-  ['sky_15', kind('plates', (t) => t.dist > 480 && t.airy)],
+  ['sky_05 sky_15', kind('plates', (t) => t.dist > 480 && t.airy)],
   ['bolt_01', just('bolt', 2, (t) => t.bolt < 380)],
   ['bolt_02', just('bolt', 2, (t) => t.bolt < 650)],
   ['bolt_03', just('bolt', 2, (t) => t.bolt < 260)],
   ['side_01', any],
   // People, cows and traffic
-  ['jam_01', (t) => t.cars(80, (c) => t.there(c.p, 1.5, 80)) > 1],
-  ['jam_02', (t) => t.folk(35) > 0 || t.cars(30, (c) => t.there(c.p, 1.5, 30)) > 0],
-  ['jam_03', (t) => t.cars(130, (c) => c.state === 'parked' && t.there(c.p, 1.5, 90)) > 2],
+  ['jam_01', (t) => t.cars(80, t.isCar) > 1],
+  ['jam_02', (t) => t.folk(35) > 0 || t.cars(30, t.isCar) > 0],
+  ['jam_03', (t) => t.cars(130, (c) => c.state === 'parked' && t.isCar(c)) > 2],
   ['town_01', (t) => t.mainStreet && t.rev > 3],
   ['town_02', (t) => t.town && t.folk(60) > 0],
   ['town_03', (t) => t.town && t.rev > 3 && t.folk(50) > 0],
   ['folk_01', (t) => t.down && t.gap < 380 && t.folk(55) > 1],
-  ['moo_01', (t) => t.down && t.gap < 420 && t.cows(70, (c) => (c.state === 'graze' || c.state === 'run') && t.there(c.p, 1.5, 45)) > 2],
-  ['debris_01 debris_02', (t) => t.wind > 25],
+  ['moo_01', (t) => t.down && t.gap < 420 && t.cows(70, t.isCow) > 2],
+  ['debris_01', (t) => t.litter(8, 14) && t.litter(2, 26)],
+  ['debris_02', (t) => t.litter(1, 70, 14)],
   ['loft_01 loft_03', just('lift-off', 2.5, (t) => t.took(CARS))],
   ['loft_02', just('lift-off', 2.5, (t) => t.took(['pickup', 'semi']))],
   ['loft_04', just('lift-off', 2.5, (t) => t.times('lift-off', 30) > 1 && t.took([...CARS, 'pickup', 'semi']))],
@@ -759,7 +870,7 @@ const TABLE: [ids: string, when: Test][] = [
   ['again_09', (t) => !!t.past?.won && t.past.job === t.game.mission.id],
   ['dana_again_02', (t) => !!t.past && (t.past.health < 60 || t.past.why === 'caught' || t.past.why === 'truck')],
   // The sky and the place this time
-  ['in_dust_01', (t) => t.mood === 'dust' && t.down && t.seen],
+  ['in_dust_01', (t) => t.mood === 'dust' && t.down && t.bold],
   ['in_dust_02', (t) => t.mood === 'dust'],
   ['in_dusk_01', view((t) => t.mood === 'dusk')],
   ['in_dusk_02', (t) => t.mood === 'dusk'],
@@ -769,8 +880,8 @@ const TABLE: [ids: string, when: Test][] = [
   ['in_road_01', (t) => t.fresh],
   ['in_road_02 in_road_dana_01', (t) => t.other],
   ['in_road_03', (t) => t.n > 0],
-  ['in_lp_01', view((t) => t.is('lp') && t.rain < 0.12 && t.dist > 220 && t.place !== 'pines')],
-  ['in_hp_01', (t) => t.is('hp') && !t.plain],
+  ['in_lp_01', view((t) => t.is('lp') && t.rain < 0.12 && !t.stones && t.dist > 220 && t.outlined(4))],
+  ['in_hp_01', (t) => t.is('hp') && t.down && t.veiled],
   ['in_mothership_01 in_mothership_02', view((t) => t.is('mothership') && t.dist > 220)],
   ['in_plates_01', view((t) => t.is('plates') && t.dist > 480 && t.airy)],
   ['in_bell_01', view((t) => t.is('bell') && t.dist > 480 && t.airy)],
@@ -779,8 +890,8 @@ const TABLE: [ids: string, when: Test][] = [
   ['in_panhandle_01', (t) => t.place === 'panhandle' && t.down && t.seen],
   ['in_flint_01', (t) => t.place === 'flint' && t.day],
   ['in_sandhills_01', (t) => t.place === 'sandhills'],
-  ['in_corn_01', (t) => t.place === 'corn'],
-  ['in_pines_01', (t) => t.place === 'pines' && !t.seen],
+  ['in_corn_01', (t) => t.place === 'corn' && t.corn > 3],
+  ['in_pines_01', (t) => t.place === 'pines' && t.behind],
   ['in_badlands_01', (t) => t.place === 'badlands'],
   // Surprises
   ['ev_flying_01 ev_flying_02', (t) => t.cars(900, (c) => !!c.fly && t.flies(c)) > 0],
@@ -788,11 +899,12 @@ const TABLE: [ids: string, when: Test][] = [
   ['ev_block_01 ev_block_02', (t) => t.across('police', 105)],
   ['ev_semi_01', (t) => t.across('semi', 125)],
   ['ev_rush_01', (t) => t.cars(200, (c) => c.state === 'drive' && c.dir === -t.game.mission.dir && t.ahead(c.p) > 10 && t.there(c.p, 1.5, 110)) > 1],
-  ['ev_gone_01', (t) => t.game.tornado.want < 0.5 && t.game.tornado.strength < 0.32],
+  ['ev_gone_01', (t) => t.game.tornado.want < 0.5 && t.game.tornado.strength < 0.32 && t.hidden],
   ['ev_back_01', just('back', 6, (t) => t.down && t.gap < t.left)],
-  ['ev_wrap_01', (t) => t.game.light.veil > 0.5],
-  ['ev_core_01', (t) => t.stones > 0],
-  ['ev_lines_01', (t) => t.times('pole', 5) > 1],
+  ['ev_wrap_01', (t) => t.game.light.veil > 0.5 && t.hidden],
+  ['ev_core_01 ev_core_02', (t) => t.game.skies.id === 'core' && t.stones > 0 && t.game.wx.hailing > 0.75],
+  // The first of them is well on its way by then.
+  ['ev_lines_01', (t) => t.times('pole', 6) > Math.max(1, t.times('pole', 1))],
   ['ev_bolts_01', (t) => t.times('bolt', 5) > 1],
   ['ev_crate_01', any],
   ['ev_rfd_01', (t) => t.gust > 9],

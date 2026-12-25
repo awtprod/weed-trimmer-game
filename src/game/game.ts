@@ -238,7 +238,8 @@ export class Game {
     this.skies = new Skies(this);
     this.truth = new Truth(this);
     this.sights = new Sights(this);
-    voice.fits = (id) => this.truth.ok(id);
+    // Nobody says a word before the opening words: those would only cut it off.
+    voice.fits = (id) => !this.first && this.truth.ok(id);
     voice.apt = (id) => this.truth.apt(id);
     this.traffic.onCrash = (c) => {
       const d = c.p.distanceTo(this.truck.p);
@@ -356,7 +357,7 @@ export class Game {
       const d = hypot(e.x - this.truck.p.x, e.z - this.truck.p.z);
       if (e.by === 'car' && d < 12) this.tally.smash++;
       if (d < 330 && this.phase === 'play') {
-        if (e.kind === 'shop' || (e.kind === 'pole' && this.truth.shown(e.x, e.z, 0, 8))) this.truth.note(e.kind);
+        if (e.kind === 'shop' || (e.kind === 'pole' && this.truth.topples(e))) this.truth.note(e.kind);
       }
       if (e.kind === 'pole' && e.live) this.arc(e.can ? 'can' : 'snap', e.x, e.y + (e.can ? 7.6 : 8.7), e.z, 1, false, e.by === 'storm');
       if (d > 520) return;
@@ -405,7 +406,7 @@ export class Game {
       else if (kind === 'earth') this.wx.burst('smoke', 4, x, y, z, 1, 1, 0, 0, 0.7);
     }
     this.snd.arc(kind, d, k);
-    this.truth.arc = { kind, far: d, seen: this.truth.sees(x, z, 0, 14, 4), storm };
+    this.truth.arc = { kind, far: d, seen: this.truth.shown(x, z, 0, 14, 4, 140), storm };
     this.truth.note('arc');
     if (d < 700 && this.phase === 'play') this.soon('flash', 3, 0, 2.3, 16);
   }
@@ -566,6 +567,7 @@ export class Game {
     // Second time round he has something new to say instead of the whole briefing.
     const again = this.briefed.has(m.id) || go.n > 0;
     this.briefed.add(m.id);
+    this.firstT = 0;
     this.first = () => this.voice.sequence(again ? this.opening(m, go) : m.intro.map((l) => (l === 'backup' ? this.voice.pick('backup') : l)));
     this.side = go.side && { job: go.side, at: 0, state: 'open' };
     this.skies.start(go.events.length > 0, go.form, m.mood, go.n === 0);
@@ -582,6 +584,7 @@ export class Game {
 
   /** The opening words. They go by what there is to see, so they wait until the storm, the light and the camera are in their places. */
   private first: (() => void) | null = null;
+  private firstT = 0;
   private blockT = 0;
   private bendT = 0;
   /** What gets said at the start of a repeat: the job, where you are this time, or what the sky is doing. */
@@ -891,9 +894,12 @@ export class Game {
     if (this.phase === 'title') this.idle(dt);
     else this.play(dt);
     this.shared(dt);
-    const say = this.first;
-    this.first = null;
-    say?.();
+    // He looks before he speaks: it takes a few pictures to find out what there is to see.
+    if (this.first && (this.truth.looked || this.phase !== 'play' || (this.firstT += dt) > 1.4)) {
+      const say = this.first;
+      this.first = null;
+      say();
+    }
   }
 
   private idle(dt: number) {

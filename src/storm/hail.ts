@@ -5,8 +5,8 @@ import { BIG } from './fx';
 import { U } from './shared';
 
 /** How many can lie on the ground, how far round the camera they come down, and from what speed on, in m/s, one is only a streak to the eye. */
-const LIE = 640, REACH = 26, FAST = 9;
-interface Stone { on: boolean; r: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; ax: number; az: number; spin: number; turn: number; age: number; sx: number; sy: number; /** Seconds since it found no room to lie down. */ end: number }
+const LIE = 1500, REACH = 26, FAST = 9;
+interface Stone { on: boolean; r: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; ax: number; az: number; spin: number; turn: number; age: number; sx: number; sy: number; /** How high the ground is under it, as far as is known. */ floor: number; /** Seconds since it found no room to lie down. */ end: number }
 export interface Target { inv: THREE.Matrix4; world: THREE.Matrix4; vx: number; vz: number }
 
 /** How fast a stone of this size falls, m/s. */
@@ -50,7 +50,7 @@ export interface Falling { at: THREE.InstancedBufferAttribute; go: THREE.Instanc
 export class Hailstones {
   readonly mesh: THREE.InstancedMesh;
   private readonly go = new THREE.InstancedBufferAttribute(new Float32Array(BIG * 3), 3);
-  private readonly list: Stone[] = Array.from({ length: BIG }, () => ({ on: false, r: 0.02, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, ax: 1, az: 0, spin: 0, turn: 0, age: 0, sx: 1, sy: 1, end: 0 }));
+  private readonly list: Stone[] = Array.from({ length: BIG }, () => ({ on: false, r: 0.02, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, ax: 1, az: 0, spin: 0, turn: 0, age: 0, sx: 1, sy: 1, floor: 0, end: 0 }));
   private next = 0;
   private due = 0;
   private aim = 0;
@@ -92,6 +92,12 @@ export class Hailstones {
     this.mesh.visible = this.flat.visible = this.falling.mesh.visible = false;
   }
 
+  private beat = 0;
+  /** Whether at least this many of those that fall or hop about pass a test. */
+  some(least: number, f: (x: number, y: number, z: number, r: number) => boolean) {
+    let n = 0;
+    return this.rate > 0 && this.list.some((s) => s.on && !s.end && f(s.x, s.y, s.z, s.r) && ++n >= least);
+  }
   /** How many are falling, how many hop about, and how many lie there. */
   get counts() { return [(this.falling.mesh.geometry as THREE.InstancedBufferGeometry).instanceCount * +this.falling.mesh.visible, this.mesh.count, this.full]; }
 
@@ -103,9 +109,9 @@ export class Hailstones {
       if (!c.on) s = c;
     }
     if (!s) return;
-    const cm = this.cm * (0.55 + 0.6 * Math.random() ** 0.8), a = Math.random() * 6.283, w = U.uWind.value;
-    const vy = -fallSpeed(cm), t = up / -vy, vx = w.x * 0.7, vz = w.y * 0.7;
-    Object.assign(s, { on: true, r: cm / 200, x: x - vx * t, y: this.ground(x, z) + up, z: z - vz * t, vx, vy, vz, ax: Math.cos(a), az: Math.sin(a), spin: 4 + Math.random() * 16, turn: Math.random() * 6.283, age: 0, sx: 0.85 + Math.random() * 0.3, sy: 0.75 + Math.random() * 0.35, end: 0 });
+    const cm = this.cm * (0.7 + 0.5 * Math.random()), a = Math.random() * 6.283, w = U.uWind.value;
+    const vy = -fallSpeed(cm), t = up / -vy, vx = w.x * 0.7, vz = w.y * 0.7, floor = this.ground(x, z);
+    Object.assign(s, { on: true, r: cm / 200, x: x - vx * t, y: floor + up, floor, z: z - vz * t, vx, vy, vz, ax: Math.cos(a), az: Math.sin(a), spin: 4 + Math.random() * 16, turn: Math.random() * 6.283, age: 0, sx: 0.85 + Math.random() * 0.3, sy: 0.75 + Math.random() * 0.35, end: 0 });
   }
 
   /** How one that hops or rolls is turned and how big it is. */
@@ -160,24 +166,27 @@ export class Hailstones {
 
   update(dt: number, cam: THREE.Vector3, look: THREE.Vector3, truck: Target) {
     this.time += dt;
-    // The ones you will see: around the camera, mostly in front of it, and further along if it is moving.
-    this.due = Math.min(12, this.due + this.rate * dt);
+    // Most of them come down where the camera looks, as many close by as farther off, because only the near ones can be told from rain, and of golf balls more than that. The rest fall all
+    // round, for when it turns.
+    const fall = 15.5 / fallSpeed(this.cm), way = Math.atan2(look.x, look.z);
+    this.due = Math.min(20, this.due + this.rate * dt);
     while (this.due > 1) {
       this.due--;
-      const a = Math.random() * 6.283, r = REACH * Math.sqrt(Math.random());
-      this.drop(cam.x + look.x * 11 + truck.vx * 0.5 + Math.cos(a) * r, cam.z + look.z * 11 + truck.vz * 0.5 + Math.sin(a) * r, 13 + Math.random() * 5);
+      const a = Math.random() < 0.72 ? way + (Math.random() - 0.5) * 2 : Math.random() * 6.283, r = 2.6 + REACH * Math.random() ** (this.cm < 6 ? 1.8 : 1), x = cam.x + truck.vx * 0.45 + Math.sin(a) * r, z = cam.z + truck.vz * 0.45 + Math.cos(a) * r;
+      // How many hit the truck does not depend on where it is looked at from.
+      const p = this.v.set(x - truck.vx * fall, cam.y, z - truck.vz * fall).applyMatrix4(truck.inv);
+      if (Math.abs(p.x) > 1.3 || p.z < -3.1 || p.z > 3) this.drop(x, z, 13 + Math.random() * 5);
     }
-    // And a share for the truck, wherever it is looked at from.
-    this.aim += this.rate * dt * 0.014;
+    this.aim += this.rate * dt * 0.011;
     if (this.aim > 1) {
       this.aim -= 0.6 + Math.random() * 0.8;
       this.v.set((Math.random() - 0.5) * 2, 0, -2.3 + Math.random() * 4.6).applyMatrix4(truck.world);
-      const t = 15 / fallSpeed(this.cm);
-      this.drop(this.v.x + truck.vx * t, this.v.z + truck.vz * t, 15);
+      this.drop(this.v.x + truck.vx * fall, this.v.z + truck.vz * fall, 15.5);
     }
-    let n = 0, f = 0;
+    let n = 0, f = 0, i = this.beat = (this.beat + 1) % 6;
     const near = REACH * 2.4, { at, go, mesh } = this.falling;
     for (const s of this.list) {
+      i++;
       if (!s.on) continue;
       s.age += dt;
       if (Math.abs(s.x - cam.x) > near || Math.abs(s.z - cam.z) > near || (s.end && (s.end += dt) > 0.7)) {
@@ -192,7 +201,9 @@ export class Hailstones {
         s.y += s.vy * dt;
         s.z += s.vz * dt;
         this.hitTruck(s, y0, truck);
-        const g = this.ground(s.x, s.z) + s.r * 0.7;
+        // Where the ground is only matters once it comes near. One that hops along a slope has a look every few steps.
+        if (s.y < s.floor + (s.vy < -FAST ? 2.5 : 0.25) || i % 6 === 0) s.floor = this.ground(s.x, s.z);
+        const g = s.floor + s.r * 0.7;
         if (s.y < g) {
           const v = -s.vy, road = this.onRoad(s.x, s.z);
           s.y = g;

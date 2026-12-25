@@ -304,7 +304,9 @@ async function main() {
       rFace = { x: f.x, y: f.y, w: f.width, h: f.height };
       cam2.resize(f.width * subPr, f.height * subPr);
     }
-    game.panels = [p, f].filter((q) => q.width).map((q) => ({ x0: (q.x / w) * 2 - 1, x1: ((q.x + q.width) / w) * 2 - 1, y0: 1 - ((q.y + q.height) / h) * 2, y1: 1 - (q.y / h) * 2 }));
+    // The chat grows upward from where it starts.
+    const [radar, chat] = ['#radar', '#chat'].map((q) => hud.root.querySelector(q)!.getBoundingClientRect()), tall = Math.max(chat.height, h * 0.17);
+    game.panels = [p, f, radar, { x: chat.x, y: chat.bottom - tall, width: chat.width, height: tall }].filter((q) => q.width).map((q) => ({ x0: (q.x / w) * 2 - 1, x1: ((q.x + q.width) / w) * 2 - 1, y0: 1 - ((q.y + q.height) / h) * 2, y1: 1 - (q.y / h) * 2 }));
     game.cam.aspect = w / h;
     game.pipCam.aspect = rPip.w / rPip.h;
     game.pipCam.updateProjectionMatrix();
@@ -416,6 +418,7 @@ async function main() {
     // How well the tornado stands out where somebody would look for it: nobody remarks on what can hardly be seen.
     const q = photo.on ? null : game.truth.ask(), small = q?.eye === game.eye2;
     if (q) gauge.take(small ? pip : view, small ? look2() : m.look, q.at, (dE) => q.eye.told(q.read(dE)), manual);
+    game.truth.blind = gauge.dead;
     frame++;
   };
 
