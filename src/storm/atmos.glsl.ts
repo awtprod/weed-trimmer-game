@@ -118,7 +118,7 @@ float tower(vec2 d, float r0, float yy, vec2 q, float dir, float n, out float li
   // Their rims are torn. Toward the rain they reach out, lose their shape and run on as the cloud over it.
   float wet = uForm.w * smoothstep(0.0, 0.85, dot(d, gE) / (r0 + 1.0)), grow = 1.0 + 0.16 * (n - 0.5) + 0.42 * wet, torn = (nb - 0.5) * (260.0 + 240.0 * wet);
   for (int k = 0; k < 7; k++){
-    vec4 P = uPlate[k]; float a = P.x - h + (n - 0.5) * 36.0 + (nb - 0.5) * 60.0; if (a > s) break; // the rest are higher up still
+    vec4 P = uPlate[k]; float a = P.x - h + (n - 0.5) * 36.0 + (nb - 0.5) * 60.0; if (a > s) continue; // too high up to matter. Left early, the loop would trip up the open driver for older cards on Linux
     float b = (length(d - P.zw) - P.y * grow - torn + 1.1 * max(0.0, h - P.x)) * 0.72, v = smax(a, b, 24.0); // thin at the rim, like a saucer
     if (v < s){ s = v; float up1 = k < 6 && uPlate[k + 1].x > P.x + 1.0 ? uPlate[k + 1].x : P.x + 90.0; lip = a > b ? mix(-0.85, 0.12, smoothstep(0.0, 150.0, far)) : 0.62 - 1.45 * smoothstep(0.4, 1.05, (h - P.x) / (up1 - P.x)); }
     far = b;
