@@ -12,6 +12,7 @@ uniform vec3 uHorizon;
 uniform vec3 uZenith;
 uniform vec3 uCloudDark;
 uniform vec3 uCloudLight;
+uniform vec3 uCore;
 uniform float uFlash;
 uniform vec3 uFlashDir;
 uniform float uCover;
@@ -27,8 +28,8 @@ vec3 haze(vec3 rd){
   vec3 c = uHorizon * (0.6 + (0.22 + 0.33 * uSunOut) * s * s);
   c = mix(c, uZenith, pow(up, 0.42));
   c += uSunCol * 0.35 * uSunOut * pow(max(0.0, dot(rd, uSunDir)), 24.0);
-  float core = smoothstep(0.25, 0.95, dot(normalize(rd.xz + 1e-4), uRainDir)) * uRain;
-  c = mix(c, uCloudDark * 1.7 + uHorizon * 0.13, core * 0.68);
+  float core = smoothstep(0.25, 0.95, dot(normalize(rd.xz + 1e-4), uRainDir)) * min(1.0, uRain * 1.5);
+  c = mix(c, uCore * 0.95 + uHorizon * 0.07, core * 0.72);
   c += vec3(0.55, 0.62, 0.8) * uFlash * (0.05 + 0.22 * max(0.0, dot(rd, uFlashDir)));
   return c;
 }
@@ -51,15 +52,19 @@ uniform float uFunnelSteps;
 uniform vec2 uShift; // where in its pixel this frame looks
 uniform vec2 uPx;
 uniform vec4 uGlow; // lightning inside the cloud: x z where, w how bright, y how wide
+uniform vec3 uRim; // the sun, where it catches the rim of a cloud
 uniform vec4 uTwin; // second funnel: xy offset of its foot from the first one's, z radius, w strength
 uniform sampler3D uStormN;
 vec3 gDirt; // the dust, greyed by the cloud's shade
 float gPix; // width of a pixel one metre away
+float gBack; // what the funnel stands in front of: 0 open sky, 1 the dark of the rain
 vec3 gHue; vec3 gDark; // the cloud's dark shade with half its blue taken out, or a funnel in shadow looks violet beside a yellow sky
 ${GLSL_STORM}
 ${GLSL_HAZE}
 ${GLSL_SPOT}
 ${GLSL_ARC}
+/** Under the edge of the cloud, low down, one sees out to where the sun shines: the brightest strip in the picture. Not on the rain side. */
+vec3 strip(vec3 rd){ vec2 h = normalize(rd.xz + 1e-4); float s = max(0.0, dot(h, normalize(uSunDir.xz))); return uHorizon * (0.34 + 0.46 * s) * exp(-max(rd.y, 0.0) * 13.0) * (1.0 - 0.9 * smoothstep(-0.2, 0.7, dot(h, normalize(uRainDir))) * min(1.0, uRain * 1.5)); }
 float ign(vec2 p){ return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
 
 vec3 worldAt(vec2 uv, float d){
@@ -173,7 +178,7 @@ vec4 rainCore(vec3 ro, vec3 rd, float tE, float j){
   }
   float A = 1.0 - exp(-tau); st /= sw;
   // Light gets into its near edge from the clear sky. Further in it is slate blue and nothing shows through.
-  vec3 col = mix(uHorizon * 0.34 + uCloudLight * 0.26, uCloudDark * 1.05 + uZenith * 0.15 + uHorizon * 0.025, 1.0 - exp(-tau * 1.1)) * (0.52 + 0.85 * st);
+  vec3 col = mix(uHorizon * 0.30 + uCloudLight * 0.28, uCore * 0.92 + uHorizon * 0.012, 1.0 - exp(-tau * 1.25)) * (0.50 + 0.88 * st);
   col += (uCloudLight * 0.30 + uHorizon * 0.08) * min(1.0, ice / sw) * uBands.z; // hail falls close to the updraft and shows up as a pale shaft in the dark
   col = mix(col, uCloudLight * 0.40 + uHorizon * 0.12, 0.35 * smoothstep(0.07, 0.0, rd.y)); // paler near the ground, where the splash hangs
   if (uFlash > 0.001) col += vec3(0.6, 0.68, 0.95) * uFlash * 0.12;
@@ -200,7 +205,7 @@ vec4 flank(vec3 ro, vec3 rd){
   f += (b1 - 0.5) * 1.0 + (b2 - 0.5) * 0.55 + (b3 - 0.5) * 0.26;
   float top = uCell.y + 1300.0, a = smoothstep(0.0, 0.2, f) * smoothstep(uCell.y - 60.0, uCell.y + 170.0, y + (b2 - 0.5) * 160.0) * smoothstep(3900.0, 3000.0, u) * smoothstep(0.0, 520.0, u + (b1 - 0.5) * 420.0);
   float lit = clamp(0.30 + 0.30 * side * nb.x + 0.22 * nb.y + (b1 - bx) * 0.95 + (b2 - by) * 0.55 + (b3 - 0.5) * 0.2 + 0.28 * smoothstep(uCell.y, top, y), 0.0, 1.0);
-  vec3 col = mix(uCloudDark * 0.75 + uZenith * 0.14 + uHorizon * 0.12, uCloudLight * 0.62 + uHorizon * 0.62, lit);
+  vec3 col = mix(uCloudDark * 0.75 + uZenith * 0.14 + uHorizon * 0.10, uCloudLight * 0.70 + uHorizon * 0.42, lit) + uRim * 0.22 * lit * lit * lit;
   return vec4(mix(col, haze(vec3(rd.x, 0.05, rd.z)), 1.0 - exp(-t * 0.00021)), a * uBands.w * smoothstep(700.0, 2200.0, t)); // standing right under one it would be a flat sheet with a hard edge
 }
 /** The clear air behind the storm, where the dry downdraft comes round: the brightest part of the sky, and what shows through the slot. 0..1. */
@@ -241,7 +246,7 @@ vec4 anvil(vec3 ro, vec3 rd, float t, float bell){
   vec3 col = mix(uCloudDark * 1.2 + uCloudLight * 0.2, uCloudLight * 0.92, lit) + uHorizon * 0.12 * lit * smoothstep(0.2, 1.0, r / uStormR);
   col *= 1.0 - 0.16 * pouch * (1.0 - m0);
   col += vec3(0.7, 0.78, 1.05) * uFlash * 0.25 * (0.3 + max(0.0, dot(rd, uFlashDir)));
-  float hz = 1.0 - exp(-pow(t * 0.00012, 1.7)); vec3 hc = haze(rd);
+  float hz = 1.0 - exp(-pow(t * 0.00012, 1.7)); vec3 hc = haze(rd) + strip(rd);
   if (bell > 0.01){
     // On the trumpet it is lit as the tower is, from the side, and as far off in the haze.
     vec3 k = crown(); vec2 o = q - k.xy, sunH = sh; float w = smoothstep(0.02, 0.6, bell); vec3 q3 = vec3(q.x, ro.y + rd.y * t, q.y) * 0.001; vec3 qo = vec3(sh.x, 0.4, sh.y) * 0.05; float b1 = textureLod(uStormN, q3, 0.0).b + 0.55 * textureLod(uStormN, q3 * 2.7 + 0.3, 0.0).b - 0.775, b2 = textureLod(uStormN, q3 + qo, 0.0).b + 0.55 * textureLod(uStormN, (q3 + qo * 0.5) * 2.7 + 0.3, 0.0).b - 0.775;
@@ -397,6 +402,8 @@ vec4 storm(vec3 ro, vec3 rd, float maxT, bool sky, float j, float tA, inout vec4
     if (den > 0.0003){
       gEdge = edge; gLip = lip; m = normalize(G + g + 1e-5); col = stormLight(m, mix(mix(ao, max(ao, 0.75), vor), 0.45 + 0.5 * clamp(h / (H + 200.0), 0.0, 1.0), uEye), mix(sun * (1.0 - 0.72 * wall), 0.7, max(vor, uEye)), clamp((s - D) * -mix(0.008, 0.16 / (4.0 + R * 0.12), wf), -0.4, 0.5), sunH);
       if (uEye > 0.01) col *= mix(1.0, clamp(1.0 - (s - D) * 0.045, 0.45, 1.9) * (1.0 + 0.7 * smoothstep(H * 0.7, H + 100.0, h)), uEye);
+      // It is dark against the open sky and pale against the rain, as they are in pictures: the eye goes by what is beside it, and in between it would get lost in both.
+      col *= mix(1.0, mix(0.60, 1.30, gBack), wf * (1.0 - uEye));
       // Dust is drawn up into the lowest part of a funnel and stains it.
       col = mix(col, gDirt * (0.35 + 0.65 * clamp(0.5 + 0.5 * dot(m.xz, sunH), 0.0, 1.0)), wf * 0.55 * smoothstep(uTShape.w * 1.5, 0.0, h));
       if (uFlash > 0.001) col += vec3(0.72, 0.79, 1.08) * uFlash * mix(exp(-pow(length(p.xz - (ro.xz + uFlashDir.xz * 1300.0)) / 900.0, 2.0)) * (0.12 + 0.5 * max(0.0, dot(m.xz, flashH) * 0.5 + 0.5)), 0.05 + 0.10 * max(0.0, dot(m.xz, flashH)), wf);
@@ -449,10 +456,11 @@ void main(){
   float maxT = 30000.0;
   phase(52.0, gP1, gQ1); phase(25.0, gP2, gQ2); phase(11.0, gP3, gQ3);
   gPix = length(dFdy(rd));
-  gDirt = mix(vec3(dot(uDust, vec3(0.3, 0.6, 0.1))), uDust, 0.72) * vec3(0.60, 0.63, 0.50);
+  gDirt = mix(vec3(dot(uDust, vec3(0.3, 0.6, 0.1))), uDust, 0.72) * vec3(0.60, 0.58, 0.54);
+  gBack = smoothstep(0.05, 0.9, dot(normalize(rd.xz + 1e-4), normalize(uRainDir))) * uRain;
   gDark = dot(uCloudDark, vec3(0.3, 0.6, 0.1)) * mix(vec3(1.0), uZenith / max(dot(uZenith, vec3(0.3, 0.6, 0.1)), 0.01), 0.6); // what is in shade is lit by the sky overhead, and that is blue
   // Everything in the air is lit by this sky, so it takes on the sky's hue: plain grey under a green sky looks purple.
-  { vec3 a = uHorizon * 0.5 + uCloudLight * 0.5; gHue = mix(vec3(1.0), a / max(dot(a, vec3(0.3, 0.6, 0.1)), 0.01), 0.24); gDirt *= gHue; }
+  { vec3 a = uHorizon * 0.5 + uCloudLight * 0.5; gHue = mix(vec3(1.0), a / max(dot(a, vec3(0.3, 0.6, 0.1)), 0.01), 0.10); gDirt *= gHue; }
   bool sky = depth >= 1.0;
   if (!sky) maxT = length(worldAt(at, depth) - uCam);
   float bell = 0.0, tA = 1e9, tD = 1e9, quick; vec4 dk = vec4(0.0), lid = vec4(0.0); vec2 mid = uTPos.xz + uTTop; bool out1 = length(uCam.xz - mid) > uCell.z;
@@ -478,16 +486,23 @@ void main(){
   }
   if (sky){
     if (T > 0.02){
-      vec3 bg = haze(rd);
+      vec3 bg = haze(rd) + strip(rd);
       {
         if (!out1) dk = deck(uCam, rd, tD);
         vec4 an = anvil(uCam, rd, tA, bell); bg = mix(bg, an.rgb, an.a);
-        { float k = clearing(uCam, rd); if (k > 0.01){ vec2 q = normalize(rd.xz); float m = airN(vec3(q.x * 1.3, rd.y * 5.0, q.y * 1.3)).r, m2 = airN(vec3(q.x * 4.1, rd.y * 13.0, q.y * 4.1)).r; bg = mix(bg, (haze(vec3(rd.x, 0.05, rd.z)) * 1.22 + uHorizon * 0.20) * (0.72 + 0.36 * m + 0.20 * m2), 0.85 * k); } }
+        {
+          // Layers of cloud one behind the other out there, laid out as flat sheets are, with the light coming in under them: bright and warm along the horizon, grey and broken higher up.
+          float k = clearing(uCam, rd); if (k > 0.01){
+            vec2 q = normalize(rd.xz) * (0.9 / (max(rd.y, 0.0) + 0.05)) + uTime * 0.006; float m = airN(vec3(q * 0.11, 0.35)).r * 0.58 + airN(vec3(q * 0.37, 0.7)).r * 0.28 + airN(vec3(q * 1.27, 0.2)).r * 0.14;
+            float shut = smoothstep(0.40, 0.62, m + rd.y * 0.75 - 0.05); vec3 open = haze(vec3(rd.x, 0.03, rd.z)) * 1.22 + uHorizon * 0.16 * smoothstep(0.24, 0.0, rd.y) + strip(rd), grey = mix(uZenith * 0.75 + uCloudLight * 0.35, uHorizon * 0.62, smoothstep(0.16, 0.0, rd.y) * 0.5);
+            bg = mix(bg, mix(open, grey * (0.82 + 0.5 * m), shut * 0.9), 0.9 * k);
+          }
+        }
         { vec4 fk = flank(uCam, rd); bg = mix(bg, fk.rgb, fk.a); fk = shoulder(uCam, rd, tA); bg = mix(bg, fk.rgb, fk.a); }
         bg = mix(bg, dk.rgb, dk.a);
         if (uRain > 0.01){
           // Thinner curtains nearer in, swinging round the back of the wall cloud.
-          if (uEye < 0.01){ float v = clamp(curtain(uCam, rd, uCell.x * 1.25, 0.05, true, 1e9) * 0.75 + curtain(uCam, rd, uCell.x * 2.1, 0.03, true, 1e9) * 0.6, 0.0, 0.92) * min(1.0, uRain * (0.9 + 1.5 * uBands.y)); bg = mix(bg, uCloudDark * 1.7 + uHorizon * 0.13 + uZenith * 0.1, v); }
+          if (uEye < 0.01){ float v = clamp(curtain(uCam, rd, uCell.x * 1.25, 0.05, true, 1e9) * 0.75 + curtain(uCam, rd, uCell.x * 2.1, 0.03, true, 1e9) * 0.6, 0.0, 0.92) * min(1.0, uRain * (0.9 + 1.5 * uBands.y)); bg = mix(bg, uCore * 1.05 + uHorizon * 0.06, v); }
           bg = mix(bg, wet.rgb, wet.a);
         }
       }

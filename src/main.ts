@@ -365,8 +365,8 @@ async function main() {
     view.render(world.scene, wx.scene, game.cam);
     const u = view.pFinal.u;
     const on = game.phase !== 'title';
-    // The road streaks past as it would on film with a 1/95 s shutter. Cuts and stopped clocks do not streak.
-    u.uShutter.value = on && save.blur && tier.main.ao && dt > 0 && last3.distanceToSquared(game.cam.position) < 12 ? 1 / 95 / dt : 0;
+    // The road streaks past as it would on film with a 1/150 s shutter. Cuts and stopped clocks do not streak.
+    u.uShutter.value = on && save.blur && tier.main.ao && dt > 0 && last3.distanceToSquared(game.cam.position) < 12 ? 1 / 150 / dt : 0;
     last3.copy(game.cam.position);
     if (u.uShutter.value) {
       u.uOwn.value = [own[0].copy(game.hero.root.matrixWorld).multiply(BOX[0]).invert(), own[1].copy(game.trailer.group.matrixWorld).multiply(BOX[1]).invert()];
@@ -413,7 +413,7 @@ async function main() {
         face.through(pip.comp.texture, game.pipCam, !game.pipMirror, world.scene.environment);
         face.render(cam2, r, !!tier.main.ao);
       }
-      cam2.present({ ...look2(), exposure: 1.05, tint: [1, 1, 1], night: m.look.night * 0.4 }, rFace);
+      cam2.present({ ...look2(), exposure: 1.05, tint: [1, 1, 1], cool: [1, 1, 1], warm: [1, 1, 1], night: m.look.night * 0.4 }, rFace);
     }
     // How well the tornado stands out where somebody would look for it: nobody remarks on what can hardly be seen.
     const q = photo.on ? null : game.truth.ask(), small = q?.eye === game.eye2;

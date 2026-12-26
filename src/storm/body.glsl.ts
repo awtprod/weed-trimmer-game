@@ -210,6 +210,8 @@ vec3 stormLight(vec3 n, float ao, float sun, float deep, vec2 sunH){
   // Under a storm nearly all light comes in level, from the clear sky at the horizon. What faces sideways gets it, what faces the ground does not.
   float side = dot(n.xz, sunH), level = 1.0 - n.y * n.y, lit = 0.10 + 0.27 * level + 0.52 * max(0.0, side * 0.72 + 0.28) * sun + 0.14 * max(0.0, n.y);
   lit = clamp(lit * ao * sqrt(ao) * 1.08 * (0.44 + 0.97 * gEdge) * (1.0 + 0.32 * gLip) * clamp(1.0 - deep, 0.4, 1.4), 0.0, 1.0);
-  return mix(gDark * 0.42, (uCloudLight * 0.98 + uHorizon * 0.10) * gHue, lit) + uHorizon * gHue * 0.05 * lit * gEdge;
+  lit = mix(lit, lit * lit * (3.0 - 2.0 * lit), 0.55); // folds go darker and what stands out of them brighter
+  // The sun gets no further than the rim, and only onto what faces it.
+  float rim = max(0.0, side); return mix(gDark * 0.42, (uCloudLight * 1.02 + uHorizon * 0.05) * gHue, lit) + uRim * rim * rim * level * gEdge * gEdge * sun * ao * 0.42;
 }
 `;

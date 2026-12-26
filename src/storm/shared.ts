@@ -74,6 +74,12 @@ export const U = {
   uCloudDark: { value: new THREE.Color(0.06, 0.09, 0.1) },
   uCloudLight: { value: new THREE.Color(0.42, 0.47, 0.44) },
   uDust: { value: new THREE.Color(0.32, 0.22, 0.14) },
+  /** The rain as it looks from outside, and the sun on the rims of the clouds. */
+  uCore: { value: new THREE.Color(0.03, 0.06, 0.1) },
+  uRim: { value: new THREE.Color(0, 0, 0) },
+  /** How strong the patches of sun are on the land beyond the storm, and what its shadow does to colours. */
+  uPatch: { value: 0 },
+  uShade: { value: new THREE.Vector3(1, 1, 1) },
   uCover: { value: 1 },
   uStormR: { value: 6500 },
   uFog: { value: 0.00022 },

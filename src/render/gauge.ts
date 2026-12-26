@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { U } from '../storm/shared';
-import { type Look, TONE, type View } from './pipeline';
+import { gradeBy, GRADES, type Look, TONE, type View } from './pipeline';
 import { Pass } from './pass';
 
 /** Lines of sight tried at once. */
@@ -8,7 +8,7 @@ export const SPOTS = 64;
 
 const SEEN = /* glsl */ `
 precision highp float; out vec4 outColor;
-uniform sampler2D uTex; uniform float uExposure; uniform float uSat; uniform vec3 uTint;
+uniform sampler2D uTex;
 ${TONE}
 vec3 lab(vec3 c){
   c = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));
@@ -19,8 +19,7 @@ vec3 lab(vec3 c){
 vec3 at(int y){
   int x = int(gl_FragCoord.x) * 2; vec3 c = vec3(0.0);
   for (int i = 0; i < 4; i++) c += texelFetch(uTex, ivec2(x + (i & 1), y + (i >> 1)), 0).rgb * 0.25;
-  c *= uExposure; c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, uSat) * uTint;
-  return lab(agx(c * 2.6));
+  return lab(agx(grade(c) * GAIN));
 }
 void main(){ outColor = vec4(vec3(min(length(at(0) - at(2)) / 51.0, 1.0)), 1.0); }`;
 
@@ -51,7 +50,7 @@ export class Gauge {
   private hdr = new THREE.WebGLRenderTarget(SPOTS * 2, 4, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
   private out = new THREE.WebGLRenderTarget(SPOTS, 1, { depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
   private open = new THREE.DataTexture(new Float32Array([1]), 1, 1, THREE.RedFormat, THREE.FloatType);
-  private seen = new Pass(SEEN, { uTex: { value: this.hdr.texture }, uExposure: { value: 1 }, uSat: { value: 1 }, uTint: { value: new THREE.Vector3(1, 1, 1) } });
+  private seen = new Pass(SEEN, { uTex: { value: this.hdr.texture }, ...GRADES() });
   private data = new Uint8Array(SPOTS * 4);
   private busy = false;
   private missed = 0;
@@ -93,10 +92,7 @@ export class Gauge {
     U.uTwin.value.w = two;
     u.uDepth.value = depth;
     u.uShift.value = shift;
-    const s = this.seen.u;
-    s.uExposure.value = look.exposure;
-    s.uSat.value = look.saturation;
-    s.uTint.value.set(...look.tint);
+    gradeBy(this.seen.u, look);
     this.seen.draw(r, this.out);
     r.setRenderTarget(target);
     this.data[3] = 0;

@@ -125,6 +125,18 @@ if (uPits > 0.01) {
     if (r.x < uPits * 0.75) { vec2 c = (fract(g) - 0.5 - (r.yz - 0.5) * 0.45) / (0.17 + 0.2 * r.y); float d = length(c); if (d < 1.0) normal = normalize(normal - normalMatrix * vec3(c.x, 0.0, c.y) * (1.0 - d * d) * 0.95 * up); } }
 }`;
 
+/** Daylight that comes in through the windows: seats, dash and wheel are dark, but nobody sits in a black hole. */
+const indoors = <T extends THREE.Material>(m: T): T => {
+  m.onBeforeCompile = (s) => {
+    s.uniforms.uHorizon = U.uHorizon;
+    s.uniforms.uCloudLight = U.uCloudLight;
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 uHorizon; uniform vec3 uCloudLight;')
+      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n{ vec3 v = normalize(vViewPosition); reflectedLight.indirectDiffuse += (diffuseColor.rgb * 0.8 + 0.012) * (uHorizon * 0.32 + uCloudLight * 0.55) * (0.45 + 0.75 * max(0.0, normal.y) + 0.25 * max(0.0, dot(normal, v))); }');
+  };
+  m.customProgramCacheKey = () => 'indoors';
+  return m;
+};
+
 const _a = new THREE.Vector3();
 const _t = new THREE.Quaternion();
 /** The antennas: how far from the middle, how high up their middle is, how thick and how long. */
@@ -261,7 +273,7 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`));
     const gear = new THREE.MeshStandardMaterial({ map: gs.map, roughnessMap: gs.roughnessMap, metalnessMap: gs.metalnessMap, metalness: 1, roughness: 1 });
     const chassis = put(framePart, gear);
     // The steering wheel comes in one mesh with the seats and the dash, and it has to turn.
-    const w0 = CAB.helm, [helm, inside] = takeOut(part('hero', 'cabin')!.geo, _a.copy(w0.made).setX(w0.made.x + w0.r)), rim = new THREE.Mesh(soften(helm, 0.75), limber(gear.clone(), this.turning, 0));
+    const w0 = CAB.helm, [helm, inside] = takeOut(part('hero', 'cabin')!.geo, _a.copy(w0.made).setX(w0.made.x + w0.r)), rim = new THREE.Mesh(soften(helm, 0.75), limber(indoors(gear.clone()), this.turning, 0));
     rim.position.copy(w0.made).negate();
     this.helm.position.copy(w0.at);
     this.helm.add(rim);
@@ -271,7 +283,7 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`));
       if (x > 0.2 && x < 0.885 && cushion.getY(i) < 0.26 && z > from && z < 0.6) cushion.setZ(i, from + (z - from) * k0);
     }
     inside.setAttribute('position', cushion);
-    this.cabin.add(new THREE.Mesh(inside, gear), this.helm);
+    this.cabin.add(new THREE.Mesh(inside, indoors(gear.clone())), this.helm);
     // Low-poly shadow proxy replaces ~88k high-poly hull/armour/frame/wheel triangles in every shadow pass.
     const shProxy = new THREE.Mesh(
       new Mesher().box(0, 0.22, -0.02, 2.15, 1.05, 4.9, '#fff').box(0, 1.08, -0.78, 1.85, 0.72, 2.75, '#fff').build(),

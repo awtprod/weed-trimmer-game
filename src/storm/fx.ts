@@ -144,7 +144,7 @@ void main(){
   vA = smoothstep(17.0, 9.0, dp) * smoothstep(0.6, 2.0, -mv.z) * pow(thin / wide, 0.8) * min(1.0, 0.62 / len) * (0.3 + 0.7 * smoothstep(0.05, 0.7, slant));
   if (vA < 0.01) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   vL = arcs() ? min(arcLight(p, vec3(0.0), 1.0) * 1.5, vec3(3.0)) : vec3(0.0); gl_Position = projectionMatrix * mv;
-}`, `varying vec3 vL; void main(){ if (vA < 0.01 || vZ < sceneZ()) discard; float a = (1.0 - abs(vQ.x)) * (1.0 - vQ.y * vQ.y); gl_FragColor = vec4(uCloudLight * 1.2 + uHorizon * 0.5 + uFlash * 0.4 + vL, a * vA * 0.62); }`, { uRainAmt: this.uRainAmt, uTruckI: this.uTruckI, uBlow: this.uBlow, uDrift: this.uDrift, ...arcU });
+}`, `varying vec3 vL; void main(){ if (vA < 0.01 || vZ < sceneZ()) discard; float a = (1.0 - abs(vQ.x)) * (1.0 - vQ.y * vQ.y); gl_FragColor = vec4(uCloudLight * 0.95 + uHorizon * 0.42 + uFlash * 0.4 + vL, a * vA * 0.42); }`, { uRainAmt: this.uRainAmt, uTruckI: this.uTruckI, uBlow: this.uBlow, uDrift: this.uDrift, ...arcU });
     // Past the drops you can pick out, two dozen fall together on one small sheet. That is what makes a downpour look solid. Where they are on it goes by vS, which has to be flat:
     // blended across the sheet it is off by a hair from pixel to pixel, and to a random number that is all the difference, so each streak would be a scatter of dots.
     this.rainFar = mk(quads(Math.round(1900 * density), 10), `
@@ -161,7 +161,7 @@ void main(){
   vec4 mv = viewMatrix * vec4(p + side * vQ.x + dir * vQ.y, 1.0); vZ = mv.z; gl_Position = projectionMatrix * mv;
 }`, `flat varying vec4 vS; varying vec3 vL; uniform float uRainAmt; void main(){ if (vA < 0.01 || vZ < sceneZ()) discard; float c = floor(vQ.x / 0.2), a = 0.0; // less rain is fewer drops on every sheet, not fewer sheets, or it would come in clumps
   for (int k = 0; k < 2; k++){ vec2 h = fract(sin(vec2(c * 12.9898 + vS.z + float(k) * 37.7, c * 78.233 + vS.w + float(k) * 11.3)) * 43758.5453); if (fract(h.x * 91.7 + h.y * 13.3) > uRainAmt) continue; vec2 q = abs(vQ - vec2((c + 0.5) * 0.2 + (h.x - 0.5) * 0.09, (h.y * 2.0 - 1.0) * (1.7 - vS.y))) / vS.xy; a = max(a, max(0.0, 1.0 - q.x) * max(0.0, 1.0 - q.y * q.y)); }
-  if (a < 0.01) discard; gl_FragColor = vec4(uCloudLight * 1.15 + uHorizon * 0.5 + uFlash * 0.4 + vL, a * vA * 0.5); }`, { uRainAmt: this.uRainAmt, uBlow: this.uBlow, uDrift: this.uDrift, ...arcU });
+  if (a < 0.01) discard; gl_FragColor = vec4(uCloudLight * 0.92 + uHorizon * 0.42 + uFlash * 0.4 + vL, a * vA * 0.40); }`, { uRainAmt: this.uRainAmt, uBlow: this.uBlow, uDrift: this.uDrift, ...arcU });
 
     this.hail = mk(quads(Math.round(2400 * density), 2, true), `
 uniform float uHailAmt; uniform float uHailCm; uniform mat4 uTruckI; uniform vec2 uRes; uniform vec2 uDrift[4]; uniform float uFell; varying float vZ; varying vec2 vQ; varying float vA;

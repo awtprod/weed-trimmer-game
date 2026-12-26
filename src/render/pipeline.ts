@@ -11,6 +11,7 @@ const COMP = /* glsl */ `
 precision highp float;
 in vec2 vUv; out vec4 outColor;
 uniform sampler2D uScene; uniform sampler2D uDepth; uniform sampler2D uAtmos; uniform sampler2D uAo; uniform float uAoOn; uniform vec2 uAoPx; uniform mat4 uViewProj; uniform float uTime; uniform highp sampler3D uNoise3; uniform float uSsr;
+uniform vec3 uTPos; uniform vec2 uTTop; uniform vec4 uCell; uniform float uPatch; uniform vec3 uShade;
 uniform float uBow; uniform float uPour; uniform float uLit; uniform vec2 uAtmosSize; uniform vec2 uSpot; uniform mat4 uInvViewProj; uniform vec3 uCam; uniform float uFar; uniform float uNear;
 ${GLSL_HAZE}
 ${GLSL_SANE}
@@ -101,6 +102,15 @@ void main(){
     float t = length(v);
     vec3 rd = v / t;
     if (uAoOn > 0.5 && t < 160.0){ float a = occ(ld); float lum = dot(c, vec3(0.3, 0.6, 0.1)); a = mix(a, 1.0, smoothstep(0.8, 2.0, lum)); c *= mix(vec3(a), sqrt(vec3(a)), clamp(c * 1.6, 0.0, 1.0)); }
+    // The storm's shadow lies on the land under it and under the rain: darker, cooler, with less colour. Beyond it the sun comes through in patches that wander over the fields.
+    {
+      vec2 q = uCam.xz + v.xz, o = q - uTPos.xz - uTTop; float r = length(o), al = dot(o, normalize(uRainDir)) / (r + 60.0), dark = max(1.0 - smoothstep(0.55, 1.0, r / (uCell.z * mix(0.18, 1.6, smoothstep(-0.75, 0.35, al)))), smoothstep(0.1, 0.45, al));
+      c = mix(c, mix(vec3(dot(c, vec3(0.3, 0.6, 0.1))), c, 0.86) * uShade, dark);
+      if (uPatch > 0.01 && t > 30.0){
+        float open = (1.0 - dark) * smoothstep(30.0, 110.0, t), n = textureLod(uNoise3, vec3((q - uTime * vec2(7.0, 3.0)) * 0.00125, 0.23), 0.0).r;
+        if (open > 0.0){ vec3 g = normalize(normalize(cross(dFdx(v), dFdy(v)) + 1e-9) * 0.7 + vec3(0.0, 1.0, 0.0)); c *= 1.0 + uSunCol * uPatch * open * smoothstep(0.50, 0.60, n) * (0.55 + 0.6 * max(0.0, dot(g, normalize(uSunDir + vec3(0.0, 0.25, 0.0))))); }
+      }
+    }
     float wet = clamp(sc.a - 1.0, 0.0, 1.0);
     if (wet > 0.02 && uSsr > 0.5 && t < 140.0){
       vec3 P = uCam + v; vec2 rp = P.xz * 1.1; float k = uRain * (1.0 - smoothstep(5.0, 45.0, t));
@@ -235,21 +245,25 @@ void main(){
   outColor = vec4(s * 0.25 + texture(uAdd, vUv).rgb, 1.0);
 }`;
 
-/** From light to what the screen shows. */
+/** From light to what the screen shows. `GRADES` are the values it goes by, `gradeBy` sets them. */
 export const TONE = /* glsl */ `
+uniform float uExposure; uniform float uSat; uniform vec3 uTint; uniform vec3 uCool; uniform vec3 uWarm;
+const float GAIN = 2.95;
+// What is dark goes toward one colour and what is bright toward the other, so that shade looks cool beside light.
+vec3 grade(vec3 c){ c *= uExposure; float l = dot(c, vec3(0.2126, 0.7152, 0.0722)); return mix(vec3(l), c, uSat) * uTint * mix(uCool, uWarm, smoothstep(0.02, 0.40, l)); }
 // AgX, after Troy Sobotka's transform with Benjamin Wrensch's fit: bright and strong colours fade toward white the way film does, instead of clipping to neon.
 vec3 agx(vec3 v){
   v = mat3(0.842479062253094, 0.0423282422610123, 0.0423756549057051, 0.0784335999999992, 0.878468636469772, 0.0784336, 0.0792237451477643, 0.0791661274605434, 0.879142973793104) * v;
   v = clamp((log2(max(v, 1e-6)) + 12.47393) / 16.5, 0.0, 1.0); vec3 x2 = v * v, x4 = x2 * x2;
   v = 15.5 * x4 * x2 - 40.14 * x4 * v + 31.96 * x4 - 6.868 * x2 * v + 0.4298 * x2 + 0.1191 * v - 0.00232;
-  float l = dot(v, vec3(0.2126, 0.7152, 0.0722)); v = pow(max(v, 0.0), vec3(1.52)); l = dot(v, vec3(0.2126, 0.7152, 0.0722)); v = l + 1.22 * (v - l);
+  float l = dot(v, vec3(0.2126, 0.7152, 0.0722)); v = pow(max(v, 0.0), vec3(1.66)); l = dot(v, vec3(0.2126, 0.7152, 0.0722)); v = l + 1.22 * (v - l);
   return clamp(mat3(1.19687900512017, -0.0528968517574562, -0.0529716355144438, -0.0980208811401368, 1.15190312990417, -0.0980434501171241, -0.0990297440797205, -0.0989611768448433, 1.15107367264116) * v, 0.0, 1.0);
 }`;
 
 const FINAL = /* glsl */ `
 precision highp float; in vec2 vUv; out vec4 outColor;
-uniform sampler2D uTex; uniform sampler2D uBloom; uniform float uBloomAmt; uniform float uTime2; uniform float uExposure;
-uniform float uLens; uniform float uShake; uniform float uSat; uniform vec3 uTint; uniform float uNight; uniform float uAspect; uniform float uMirror;
+uniform sampler2D uTex; uniform sampler2D uBloom; uniform float uBloomAmt; uniform float uTime2;
+uniform float uLens; uniform float uShake; uniform float uNight; uniform float uAspect; uniform float uMirror;
 float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 vec2 h22(vec2 p){ return fract(sin(vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)))) * 43758.5453); }
 vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
@@ -362,26 +376,31 @@ void main(){
   // A drop on the lens is far too close to be in focus, so what shows through it is upside down and soft. Sharp, it looked as if the truck itself were bent.
   if (drop > 0.0) col = mix(col, min(texture(uSoft, clamp(uv - bend, 0.004, 0.996)).rgb, vec3(14.0)), drop);
   if (uBloomAmt > 0.001) col += texture(uBloom, uv).rgb * uBloomAmt;
-  col *= uExposure;
-  col *= 1.0 + drop * 0.18;
-  float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
-  col = mix(vec3(lum), col, uSat) * uTint;
-  if (uTone > 0.5){ col = agx(col * 2.6); }
+  col = grade(col * (1.0 + drop * 0.18));
+  if (uTone > 0.5){ col = agx(col * GAIN); }
   else { col = aces(col);
   col = pow(col, vec3(1.0 / 2.2));
   col = mix(col, col * col * (3.0 - 2.0 * col), 0.28); }
   col *= 1.0 - 0.40 * pow(length(c * vec2(1.0, 0.86)) * 1.25, 3.2);
-  col += (h(gl_FragCoord.xy + fract(uTime2 * 7.13) * 911.0) - 0.5) * (0.014 + uNight * 0.03) * uGrain;
+  col += (h(gl_FragCoord.xy + fract(uTime2 * 7.13) * 911.0) - 0.5) * (0.014 + uNight * 0.012) * uGrain;
   outColor = vec4(col, 1.0);
 }`;
 
 const _sz = new THREE.Vector2();
 
-export interface Look { exposure: number; saturation: number; tint: [number, number, number]; night: number; bloom: number }
+export interface Look { exposure: number; saturation: number; tint: [number, number, number]; /** What the dark and the bright parts of the picture are multiplied by. */ cool: [number, number, number]; warm: [number, number, number]; night: number; bloom: number }
+export const GRADES = () => ({ uExposure: { value: 1 }, uSat: { value: 1 }, uTint: { value: new THREE.Vector3(1, 1, 1) }, uCool: { value: new THREE.Vector3(1, 1, 1) }, uWarm: { value: new THREE.Vector3(1, 1, 1) } });
+export const gradeBy = (u: Pass['u'], l: Look) => {
+  u.uExposure.value = l.exposure;
+  u.uSat.value = l.saturation;
+  u.uTint.value.set(...l.tint);
+  u.uCool.value.set(...l.cool);
+  u.uWarm.value.set(...l.warm);
+};
 export interface ViewOpts { direct?: boolean; /** Gathers the picture over several frames, see steady.ts. */ steady?: boolean; ao?: number; ssr?: boolean; samples: number; skySteps: number; funnelSteps: number; atmosScale: number; /** The storm is drawn at this share of its size each frame, each way, and filled in over several. */ rays?: number; bloomLevels: number }
 
 const haze = () => ({
-  uSunDir: U.uSunDir, uSunCol: U.uSunCol, uSunOut: U.uSunOut, uHorizon: U.uHorizon, uZenith: U.uZenith, uCloudDark: U.uCloudDark, uCloudLight: U.uCloudLight,
+  uSunDir: U.uSunDir, uSunCol: U.uSunCol, uSunOut: U.uSunOut, uCore: U.uCore, uHorizon: U.uHorizon, uZenith: U.uZenith, uCloudDark: U.uCloudDark, uCloudLight: U.uCloudLight,
   uFlash: U.uFlash, uFlashDir: U.uFlashDir, uCover: U.uCover, uStormR: U.uStormR, uFog: U.uFog, uRain: U.uRain, uVeil: U.uVeil, uRainDir: U.uRainDir,
 });
 
@@ -436,7 +455,7 @@ export class View {
   constructor(private r: THREE.WebGLRenderer, public opts: ViewOpts) {
     if (opts.steady) this.steady = new Steady();
     this.one = new Pass(ATMOS_FRAG, {
-      ...haze(), uTime: U.uTime, uNoise3: U.uNoise3, uStormN: U.uStormN, uBillow: U.uBillow, uTPos: U.uTPos, uTTop: U.uTTop, uTR: U.uTR, uTShape: U.uTShape, uTRot: U.uTRot, uTV: U.uTV, uSub: U.uSub, uSlant: U.uSlant, uEye: U.uEye, uWind: U.uWind, uTMove: U.uTMove, uDust: U.uDust, uCell: U.uCell, uForm: U.uForm, uTower: U.uTower, uBands: U.uBands, uPlate: U.uPlate, uRise: U.uRise, uGlow: U.uGlow, uTwin: U.uTwin, uArc: U.uArc, uArcCol: U.uArcCol, uMurk: U.uMurk,
+      ...haze(), uTime: U.uTime, uNoise3: U.uNoise3, uStormN: U.uStormN, uBillow: U.uBillow, uTPos: U.uTPos, uTTop: U.uTTop, uTR: U.uTR, uTShape: U.uTShape, uTRot: U.uTRot, uTV: U.uTV, uSub: U.uSub, uSlant: U.uSlant, uEye: U.uEye, uWind: U.uWind, uTMove: U.uTMove, uDust: U.uDust, uCell: U.uCell, uForm: U.uForm, uTower: U.uTower, uBands: U.uBands, uPlate: U.uPlate, uRise: U.uRise, uGlow: U.uGlow, uTwin: U.uTwin, uRim: U.uRim, uArc: U.uArc, uArcCol: U.uArcCol, uMurk: U.uMurk,
       uDepth: { value: null }, uInvViewProj: { value: this.inv }, uCam: { value: this.pos }, uFrame: { value: 0 }, uSkySteps: { value: 16 }, uFunnelSteps: { value: 40 }, uShift: { value: new THREE.Vector2() }, uPx: { value: new THREE.Vector2() },
     });
     this.ring = new Pass(`#define RING\n${ATMOS_FRAG}`, this.one.u);
@@ -445,11 +464,11 @@ export class View {
       ...haze(), uScene: { value: null }, uDepth: { value: null }, uAtmos: { value: null }, uAtmosSize: { value: new THREE.Vector2() },
       uInvViewProj: { value: this.invJ }, uCam: { value: this.pos }, uFar: { value: 1 }, uNear: { value: 1 }, uSpot: { value: new THREE.Vector2() },
     });
-    Object.assign(this.pComp.u, DUST, { uAo: { value: null }, uAoOn: { value: 0 }, uAoPx: { value: new THREE.Vector2() }, uViewProj: { value: this.vpJ }, uTime: U.uTime, uBow: U.uBow, uPour: U.uPour, uLit: U.uLit, uArc: U.uArc, uArcCol: U.uArcCol, uMurk: U.uMurk, uNoise3: U.uNoise3, uSsr: { value: 0 } });
+    Object.assign(this.pComp.u, DUST, { uTPos: U.uTPos, uTTop: U.uTTop, uCell: U.uCell, uPatch: U.uPatch, uShade: U.uShade, uAo: { value: null }, uAoOn: { value: 0 }, uAoPx: { value: new THREE.Vector2() }, uViewProj: { value: this.vpJ }, uTime: U.uTime, uBow: U.uBow, uPour: U.uPour, uLit: U.uLit, uArc: U.uArc, uArcCol: U.uArcCol, uMurk: U.uMurk, uNoise3: U.uNoise3, uSsr: { value: 0 } });
     this.pAo = new Pass(AO, { uDepth: { value: null }, uInvProj: { value: new THREE.Matrix4() }, uPx: { value: new THREE.Vector2() }, uScale: { value: 1 }, uFar: { value: 1 }, uNear: { value: 1 }, uN: { value: 8 }, uTurn: { value: 0 } });
     this.pFinal = new Pass(FINAL, {
-      uTex: { value: null }, uBloom: { value: null }, uBloomAmt: { value: 0.5 }, uTime2: { value: 0 }, uExposure: { value: 1 }, uLens: { value: 0 },
-      uShake: { value: 0 }, uSat: { value: 1 }, uTint: { value: new THREE.Vector3(1, 1, 1) }, uNight: { value: 0 }, uAspect: { value: 1.7 }, uMirror: { value: 0 }, uTone: { value: 1 }, uSharp: { value: 0 }, uFxaa: { value: 0 }, uGrain: { value: 1 }, uFx: { value: null }, uFxOn: { value: 0 }, uFlat: { value: 0 }, uSoft: { value: null }, uClear: { value: null },
+      uTex: { value: null }, uBloom: { value: null }, uBloomAmt: { value: 0.5 }, uTime2: { value: 0 }, ...GRADES(), uLens: { value: 0 },
+      uShake: { value: 0 }, uNight: { value: 0 }, uAspect: { value: 1.7 }, uMirror: { value: 0 }, uTone: { value: 1 }, uSharp: { value: 0 }, uFxaa: { value: 0 }, uGrain: { value: 1 }, uFx: { value: null }, uFxOn: { value: 0 }, uFlat: { value: 0 }, uSoft: { value: null }, uClear: { value: null },
       uDepth: { value: null }, uInvViewProj: { value: this.inv }, uPrevViewProj: { value: this.before }, uOwn: { value: [new THREE.Matrix4(), new THREE.Matrix4()] }, uOwnSize: { value: [new THREE.Vector3(), new THREE.Vector3()] }, uShutter: { value: 0 }, uAperture: { value: 0 }, uFocusAt: { value: new THREE.Vector2(0.5, 0.45) }, uFar: { value: 1 }, uNear: { value: 1 },
     });
   }
@@ -681,9 +700,7 @@ export class View {
     u.uBloom.value = this.ups[0]?.texture ?? this.comp.texture;
     u.uBloomAmt.value = this.ups.length > 1 ? look.bloom : 0;
     u.uTime2.value = U.uTime.value % 100;
-    u.uExposure.value = look.exposure;
-    u.uSat.value = look.saturation;
-    u.uTint.value.set(...look.tint);
+    gradeBy(u, look);
     u.uNight.value = look.night;
     u.uAspect.value = this.w / this.h;
     u.uFxaa.value = this.opts.samples === 0 && !this.opts.direct && !st ? 1 : 0;
