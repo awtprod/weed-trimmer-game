@@ -131,7 +131,9 @@ void main(){
     if (x > -0.6 && x < 1.6) k = max(1.0 - abs(vec3(0.84, 0.52, 0.18) - x) * vec3(3.0, 3.2, 3.4), 0.0) + vec3(0.25, 0.0, 0.2) * max(1.0 - abs(x - 0.02) * 6.0, 0.0);
     if (y > -0.6 && y < 1.6) k += max(1.0 - abs(vec3(0.84, 0.52, 0.18) - y) * vec3(3.0, 3.2, 3.4), 0.0) * 0.3;
     k += 0.05 * smoothstep(41.0, 30.0, a);
-    c += k * uSunCol * uBow * 0.11 * smoothstep(-0.03, 0.05, rd.y) * smoothstep(0.75, 0.35, rd.y) * (d >= 1.0 ? 1.0 : smoothstep(220.0, 900.0, ld));
+    float w = uBow * smoothstep(-0.03, 0.05, rd.y) * smoothstep(0.75, 0.35, rd.y) * (d >= 1.0 ? 1.0 : smoothstep(220.0, 900.0, ld));
+    // Light alone would hardly show against a bright sky, so what is not in the colour is taken away a little.
+    c = c * (1.0 - 0.3 * w * (max(k.r, max(k.g, k.b)) - k)) + k * mix(uSunCol, vec3(1.0), 0.35) * 0.2 * w;
   }
   if (arcs()){ vec4 p = uInvViewProj * vec4(vUv * 2.0 - 1.0, 0.5, 1.0); c += arcGlow(uCam, normalize(p.xyz / p.w - uCam), d >= 1.0 ? 5000.0 : ld); }
   outColor = vec4(sane(c, 32.0), by);

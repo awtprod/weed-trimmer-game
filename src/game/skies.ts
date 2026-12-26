@@ -112,7 +112,7 @@ export class Skies {
         this.left = 13 + Math.random() * 9;
         this.cost = 0;
         this.done.push(this.id);
-        const s = this.now, dry = (this.had = wx.raining) < 0.1, title = dry ? s.title : s.wet ?? s.title, a = Math.random() * 6.283;
+        const s = this.now, dry = (this.had = wx.raining) < 0.02, title = dry ? s.title : s.wet ?? s.title, a = Math.random() * 6.283;
         if (title) g.ui.pop(title, '#a9c7ff');
         this.blow.set(Math.cos(a), Math.sin(a)).multiplyScalar(s.wind ?? 0);
         // He says so once it comes down.

@@ -47,7 +47,7 @@ const base = { gap: 105, min: 7.5, max: 25, lunge: 21, traffic: 3, oncoming: 2, 
 export const MISSIONS: Mission[] = [
   {
     ...base, id: 'backup', place: 'mulch', form: 'classic', exit: '1', title: 'Back up!', kind: 'reach', mood: 'supercell', road: 'hwy9', s: 1510, dir: 1, length: 2150, shape: 'aloft', life: { arc: ['cone', 'dusty', 'stovepipe', 'multi', 'trunk', 'bowl', 'drill'], hold: 14, twins: 0.35 }, gap0: 190, max: 23, gap: 120, traffic: 2, oncoming: 1,
-    blurb: 'Reverse is the only good gear left and there is a tornado on the hood. Back up through Mulch to the gas station.', goal: 'Back up to the gas station', silver: 11000, gold: 17000, intro: ['backup', 'm1_weed', 'm1_dana'],
+    blurb: 'Reverse is the only good gear left and there is a tornado on the hood. Back up through Mulch to the gas station.', goal: 'Back up to the gas station', silver: 11000, gold: 17000, intro: ['backup', 'm1_dana', 'm1_weed'],
   },
   {
     ...base, id: 'shot', place: 'flint', form: 'mothership', exit: '2', title: 'Get the shot', kind: 'film', mood: 'golden', road: 'loop', s: 900, dir: 1, length: 0, shape: 'stovepipe', life: { arc: ['trunk', 'cone', 'multi', 'landspout', 'drill', 'dusty', 'bowl', 'needle', 'rope'], hold: 15, twins: 0.4 }, gap0: 230, gap: 95, max: 24, bolts: 0, rain: 0, traffic: 2, oncoming: 1,

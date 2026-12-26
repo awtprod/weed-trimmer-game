@@ -10,7 +10,7 @@ import type { Weather } from '../storm/fx';
 import type { Lighting } from '../storm/moods';
 import { through } from '../render/steady';
 import type { ArcKind } from '../storm/arcs';
-import { U } from '../storm/shared';
+import { funnelAt, U } from '../storm/shared';
 import { SHAPES, ShapeId, Tornado } from '../storm/tornado';
 import { dip } from '../storm/survey';
 import type { Gesture } from '../chars/person';
@@ -50,15 +50,18 @@ const _q2 = new THREE.Quaternion();
 const _e = new THREE.Euler();
 const _v2 = new THREE.Vector3();
 const _tint = new THREE.Color();
+const _f = { x: 0, z: 0, r: 0 };
 /** Top of the mattress on the roof. */
 const PAD_TOP = 1.95;
 /** What a side job pays. */
 const SIDE_PAY = 1500;
 /** Cows that may hit the ground before the job is lost. */
 const COWS_LOST = 8;
+/** Seconds for a cow to be carried up out of the dust. */
+const RISE = 5;
 
 interface Pickup { on: boolean; kind: 'drink' | 'wrench' | 'crate'; x: number; y: number; z: number; mesh: THREE.Group }
-interface Drop { cow: Cow; lat: number; x0: number; z0: number; x: number; y: number; z: number; t: number; T: number; ring: THREE.Mesh }
+interface Drop { cow: Cow; size: number; lat: number; x0: number; z0: number; h: number; vx: number; vz: number; x: number; y: number; z: number; t: number; T: number; ring: THREE.Mesh }
 
 /** Fallback camera spots for tight places: turn round the truck, height above it. */
 const NOOKS: [number, number][] = [[0, 2], [0, 1.8], [0, 1.6], [0, 2.8], [0.6, 2], [-0.6, 2], [1.3, 2], [-1.3, 2], [0.6, 1.6], [-0.6, 1.6], [1.3, 1.6], [-1.3, 1.6], [2.2, 2], [-2.2, 2], [Math.PI, 2]];
@@ -618,6 +621,7 @@ export class Game {
     this.side = this.first = null;
     this.tally = { grab: 0, smash: 0, honk: 0, loud: 0, close: 0, hits: 0, off: 0 };
     for (const d of this.drops) this.world.scene.remove(d.ring);
+    this.circling.length = 0;
     for (const p of this.probes) p.remove();
     this.hero.load(0);
     if (this.rocket) this.world.scene.remove(this.rocket.mesh);
@@ -1024,6 +1028,7 @@ export class Game {
     }
     this.traffic.update(dt, tr);
     this.roofCows(dt);
+    if (m.kind === 'cows') this.carry(dt);
     this.cattle.update(dt, tr, this.time);
     this.cattle.flush(dt);
     this.crowd.update(dt, tr);
@@ -1253,23 +1258,27 @@ export class Game {
       this.dropT = 6.2;
       const T = 3.5;
       const a = this.world.land.roads.at(this.road, this.s);
-      const wide = Math.min(3.2, this.road.half - 1);
+      const wide = Math.min(2.9, this.road.half - 1);
       const lat = (Math.random() - 0.5) * 2 * wide;
       const x = a.x - a.tz * lat;
       const z = a.z + a.tx * lat;
       const y = this.world.land.ground(x, z);
-      const cow = this.cattle.spawn(x, z);
+      // The one that is on its way round to this side.
+      const l = this.circling, far = (q: (typeof l)[0]) => (q.t < RISE ? 1e9 : hypot(q.cow.p.x - tr.p.x, q.cow.p.z - tr.p.z)), up = l.length ? l.reduce((a, q) => (far(q) < far(a) ? q : a)) : null;
+      const flown = !!up && far(up) < 1e9, cow = flown ? up!.cow : this.cattle.spawn(x, z);
       if (cow) {
+        if (flown) l.splice(l.indexOf(up!), 1);
+        else { cow.p.set(this.tornado.x, y + 135, this.tornado.z); cow.v.set(0, 0, 0); }
+        const h = cow.p.y - y, vx = cow.v.x, vz = cow.v.z;
         cow.state = 'air';
         cow.target = new THREE.Vector3(x, y, z);
-        cow.p.set(this.tornado.x, y + 135, this.tornado.z);
-        cow.v.set((x - cow.p.x) / T, (-135 + 0.5 * 9.8 * T * T) / T, (z - cow.p.z) / T);
+        cow.v.y = (-h + 0.5 * 9.8 * T * T) / T;
         cow.w.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(6);
         const ring = new THREE.Mesh(this.ringGeo, through(new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 2, 0.2), opacity: 0.9, depthTest: false })));
         ring.position.set(x, y + 0.25, z);
         ring.renderOrder = 20;
         this.world.scene.add(ring);
-        this.drops.push({ cow, lat, x0: this.tornado.x, z0: this.tornado.z, x, y, z, t: 0, T, ring });
+        this.drops.push({ cow, size: cow.size, lat, x0: cow.p.x, z0: cow.p.z, h, vx, vz, x, y, z, t: 0, T, ring });
         this.snd.moo(true, 0.8);
         this.soon('haz_cow_air', 3, 0.2, 3, 7);
       }
@@ -1283,7 +1292,8 @@ export class Game {
       d.ring.scale.setScalar(1 + Math.max(0, k) * 1.1);
       // The ring keeps pace along the road, in plain sight, so catching is all about being on the right side of it.
       if (k > 0) {
-        const e = k * k, t = Math.min(d.t, d.T);
+        // The storm lets go of her, she sails over and comes straight down at the end.
+        const e = k * k * (3 - 2 * k), t = Math.min(d.t, d.T), go = t * k * k * k;
         if (near && near.road === this.road) {
           const a = this.world.land.roads.at(this.road, this.s + this.mission.dir * 0.7);
           d.x = a.x - a.tz * d.lat;
@@ -1291,11 +1301,13 @@ export class Game {
           d.y = this.world.land.ground(d.x, d.z);
           d.ring.position.set(d.x, d.y + 0.25, d.z);
         }
-        d.cow.p.y = d.y + 135 + ((-135 + 0.5 * 9.8 * d.T * d.T) / d.T) * t - 4.9 * t * t;
-        d.cow.v.x = (-2 * k * (d.x0 - d.x)) / d.T;
-        d.cow.v.z = (-2 * k * (d.z0 - d.z)) / d.T;
-        d.cow.p.x = d.x + (d.x0 - d.x) * e;
-        d.cow.p.z = d.z + (d.z0 - d.z) * e;
+        const x = d.x + (d.x0 - d.x) * e + d.vx * go, z = d.z + (d.z0 - d.z) * e + d.vz * go;
+        d.cow.p.y = d.y + d.h + ((-d.h + 0.5 * 9.8 * d.T * d.T) / d.T) * t - 4.9 * t * t;
+        d.cow.v.x = ((d.x - d.x0) * 6 * k * (1 - k)) / d.T;
+        d.cow.v.z = ((d.z - d.z0) * 6 * k * (1 - k)) / d.T;
+        d.cow.p.x = x;
+        d.cow.p.z = z;
+        d.cow.size = 1 + (d.size - 1) * k * k;
       }
       const f = tr.forward(_s), off = (d.z - tr.p.z) * f.x - (d.x - tr.p.x) * f.z;
       const lined = Math.abs(off) < 1.5;
@@ -1305,6 +1317,7 @@ export class Game {
       const p = _u.copy(d.cow.p).applyMatrix4(inv);
       if (p.y < 2.3 && p.y > 0.2 && d.cow.v.y < 0 && Math.abs(p.x) < 2.2 && p.z > -4.2 && p.z < 2.8) {
         d.cow.state = 'roof';
+        d.cow.size = 1;
         d.cow.target = null;
         d.cow.slot = this.roof.length;
         d.cow.landed = 0;
@@ -1331,6 +1344,36 @@ export class Game {
       return true;
     });
     if (this.missed >= COWS_LOST) this.lose(`You let ${this.missed} cows hit the ground.`, 'cows');
+  }
+
+  /** Some of the cows go round the storm the whole time, clear of its dust, where they can be seen. The ones that come down are taken from these. */
+  private circling: { cow: Cow; a: number; r: number; h: number; t: number }[] = [];
+  private carry(dt: number) {
+    const T = this.tornado, l = this.circling;
+    if (T.strength < 0.4) {
+      for (const q of l) { q.cow.target = null; q.cow.size = 1; }
+      l.length = 0;
+      return;
+    }
+    while (l.length < 6) {
+      const cow = this.cattle.spawn(T.x, T.z);
+      if (!cow) break;
+      cow.state = 'air';
+      cow.target = new THREE.Vector3();
+      cow.w.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(4);
+      l.push({ cow, a: (l.length ? l[l.length - 1].a : Math.random() * 6.283) + 0.85 + Math.random() * 0.4, r: 18 + Math.random() * 26, h: 24 + Math.random() * 38, t: this.t < 1 ? RISE : 0 });
+    }
+    const y = this.world.land.terrain(T.x, T.z), v = 27;
+    for (const q of l) {
+      // A new one comes up out of the dust at the foot.
+      const k = sat((q.t += dt) / RISE), e = k * k * (3 - 2 * k), h = 3 + (q.h - 3 + Math.sin(this.time * 0.8 + q.h) * 3) * e, f = funnelAt(h, _f), r = f.r + q.r * (0.3 + 0.7 * e);
+      q.a += (v / r) * dt;
+      const s = Math.sin(q.a), c = Math.cos(q.a), x = f.x + s * r, z = f.z + c * r;
+      // Over the bluffs, not through them.
+      q.cow.p.set(x, Math.max(y + h, this.world.land.terrain(x, z) + 4), z);
+      q.cow.v.set(c * v, 0, -s * v);
+      q.cow.size = 1 + 3.4 * e;
+    }
   }
 
   private shedCow() {

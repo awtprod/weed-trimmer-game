@@ -840,6 +840,8 @@ export interface Cow {
   target: THREE.Vector3 | null; slot: number;
   /** Standing on a road until something comes. */
   road: boolean;
+  /** Drawn that many times as large: a cow a furlong up is a speck otherwise. */
+  size: number;
   /** Where it touched down on the truck, in the truck's own space. */
   from: THREE.Vector3; fromQ: THREE.Quaternion;
   animX: number; animY: number; gait: Gait;
@@ -857,7 +859,7 @@ export class Cattle {
 
   constructor(private world: World) {
     for (let i = 0; i < 34; i++)
-      this.cows.push({ i, on: false, state: 'graze', p: new THREE.Vector3(), v: new THREE.Vector3(), q: new THREE.Quaternion(), w: new THREE.Vector3(), heading: 0, speed: 0, t: 0, landed: 0, target: null, slot: 0, road: false, from: new THREE.Vector3(), fromQ: new THREE.Quaternion(), animX: 0, animY: 0, gait: new Gait() });
+      this.cows.push({ i, on: false, state: 'graze', p: new THREE.Vector3(), v: new THREE.Vector3(), q: new THREE.Quaternion(), w: new THREE.Vector3(), heading: 0, speed: 0, t: 0, landed: 0, target: null, slot: 0, road: false, size: 1, from: new THREE.Vector3(), fromQ: new THREE.Quaternion(), animX: 0, animY: 0, gait: new Gait() });
   }
   init() {
     if (this.herd) return;
@@ -891,6 +893,7 @@ export class Cattle {
     c.target = null;
     c.landed = 0;
     c.road = false;
+    c.size = 1;
     c.animX = 0;
     c.animY = 0;
     return c;
@@ -933,6 +936,7 @@ export class Cattle {
           c.q.premultiply(_q.setFromAxisAngle(_w.copy(c.w).divideScalar(l || 1), l * dt)).normalize();
           if (c.p.y < this.world.land.ground(c.p.x, c.p.z) + 0.2) {
             c.target = null;
+            c.size = 1;
             c.v.multiplyScalar(0.25);
             c.landed = 0;
             this.onLand(c);
@@ -1030,7 +1034,7 @@ export class Cattle {
     let n = 0, near = false;
     for (const c of this.cows) {
       if (!c.on) continue;
-      this.herd.mesh.setMatrixAt(n, _m.compose(c.p, c.q, _v.set(1, 1, 1)));
+      this.herd.mesh.setMatrixAt(n, _m.compose(c.p, c.q, _v.setScalar(c.size)));
       this.herd.anim.setXYZ(n, c.animX, c.animY, c.i);
       const { go, spin } = c.gait.look(c.p, c.q, dt), up = c.state === 'roof' ? 0 : 1;
       this.herd.go[0].setXYZ(n, go.x * up, go.y * up, go.z * up);

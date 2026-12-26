@@ -155,6 +155,8 @@ export function deal(m: Mission, save: Save, want: Want = {}, stay?: PlaceId): D
     for (const k of ['traffic', 'oncoming', 'parked'] as const) out[k] = Math.max(0, m[k] * jam.k * r.range(0.75, 1.25));
   }
   if (form !== 'classic' && m.kind !== 'film') out.rain = clamp(Math.max(out.rain * FORMS[form].rain, FORMS[form].wet * 0.7), 0, 1);
+  // It rains or it does not. A streak here and there only looks like scratches.
+  if (out.rain < 0.06) out.rain = 0;
   log.last = [...used, ...log.last.filter((q) => !used.includes(q))].slice(0, 60);
   const note = first ? '' : [kind || SKY[mood].name, jam.name].filter(Boolean).join(', ');
   return { m: out, place, form, n, moods: shuffle(DAY.concat('night')).filter((q) => q !== mood), events: shuffle(events), side, note, cars: jam.cars, newRoad: !first && route !== home };

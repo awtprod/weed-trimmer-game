@@ -16,7 +16,7 @@ export interface Fallen { kind: string; storm: boolean; x: number; z: number; ta
 /** How the last run went, for what is said at the start of the next. */
 export interface Past { job: string; won: boolean; why: End; place: string; road: string; form: string; health: number }
 
-const _d = new THREE.Vector3(), _w = new THREE.Vector3(), _a: Slice = { x: 0, z: 0, r: 0 }, _b: Slice = { x: 0, z: 0, r: 0 };
+const _d = new THREE.Vector3(), _w = new THREE.Vector3(), _u = new THREE.Vector3(), _a: Slice = { x: 0, z: 0, r: 0 }, _b: Slice = { x: 0, z: 0, r: 0 };
 const SIGHTS = ['gone', 'lost', 'seen', 'bold', 'plain'] as const;
 type Sight = (typeof SIGHTS)[number];
 const CARS = ['sedan', 'suv', 'news', 'tour', 'police'], HOMES = ['house', 'trailer'], WALLS = ['brick', 'wood', 'glass', 'metal'];
@@ -448,11 +448,16 @@ export class Truth {
     const w = this.wind, f = this.g.truck.forward(_d), T = this.g.tornado, p = this.g.truck.p;
     return w > 9 && (_w.x * f.x + _w.z * f.z) / w > 0.6 && (_w.x * (T.x - p.x) + _w.z * (T.z - p.z)) / (w * this.dist) > 0.45;
   }
-  /** A rainbow in the same picture as the tornado. */
+  /** A good piece of a rainbow stands in the big picture, clear of trees and hills. It goes 42 degrees round the point opposite the sun. */
   get bow() {
-    const s = U.uSunDir.value, c = this.g.cam, h = Math.atan(Math.tan((c.fov * Math.PI) / 360) * c.aspect);
-    c.getWorldDirection(_d);
-    return U.uBow.value > 0.6 && Math.abs(wrapAngle(Math.atan2(-s.x, -s.z) - Math.atan2(_d.x, _d.z))) < h + 0.55;
+    if (U.uBow.value < 0.8) return false;
+    const e = this.view.eye, p = e.cam.position, a = _d.copy(U.uSunDir.value).negate(), side = _w.set(a.z, 0, -a.x).normalize(), up = _u.crossVectors(a, side);
+    let n = 0;
+    for (let k = 0; k < 16; k++) {
+      const q = ((k + 0.5) / 16) * Math.PI, x = Math.cos(q) * 0.669, y = Math.sin(q) * 0.669, dy = a.y * 0.743 + up.y * y;
+      if (dy > 0.06 && dy < 0.6 && e.shows(p.x + (a.x * 0.743 + side.x * x + up.x * y) * 130, p.y + dy * 130, p.z + (a.z * 0.743 + side.z * x + up.z * y) * 130)) n++;
+    }
+    return n > 2;
   }
 
   // The truck
@@ -507,7 +512,7 @@ export class Truth {
   }
   /** Standing in the road, not beside it. */
   readonly inRoad = (c: Cow) => (c.state === 'graze' || c.state === 'run') && (this.g.world.land.roads.nearest(c.p.x, c.p.z, 9)?.dist ?? 9) < 5;
-  readonly aloft = (c: Cow) => c.state === 'air' && c.p.y - this.g.world.land.ground(c.p.x, c.p.z) > 5 && this.up(c.p, 2.4);
+  readonly aloft = (c: Cow) => c.state === 'air' && c.p.y - this.g.world.land.ground(c.p.x, c.p.z) > 5 && this.up(c.p, 2.4 * c.size);
   /** A car up there, large enough to be told from everything else that flies about, and through a wet windshield that has to be a good deal larger. */
   readonly flies = (c: Car, at = c.p) => !!(c.ride || c.fly) && this.up(at, c.model.len, 40 * (this.g.inCab ? 1.25 + this.rain : 1 + 0.4 * this.rain));
   /** The one he saw go up is one of these, and still in plain sight. */
@@ -645,7 +650,7 @@ const TABLE: [ids: string, when: Test][] = [
   ['rain_03', (t) => t.rain > 0.7 && t.gust > 7],
   ['rain_04', (t) => t.rain > 0.65],
   ['rain_05', (t) => t.rain > 0.25 && U.uSunOut.value > 0.25],
-  ['rain_06', (t) => t.bow && t.seen],
+  ['rain_06', (t) => t.bow && t.plain],
   // Hits, and things only just missed
   ['hit_02 hit_03 hit_04 hit_07 hit_08 hit_10 hit_11', hard(4)],
   ['hit_01 hit_05', hard(6)],
@@ -734,21 +739,22 @@ const TABLE: [ids: string, when: Test][] = [
   ['lose_10', (t) => t.why === 'probes'],
   ['dana_lose_02', (t) => t.why === 'caught' && t.game.truck.upright < -0.2],
   // The briefings
-  ['m1_dana', (t) => t.game.mission.reverseOnly && t.gap > 139 && t.gap < 168],
+  ['m1_dana', (t) => t.game.mission.reverseOnly && t.gap > 134 && t.gap < 172],
   ['m1_dana_2', (t) => /gas station/.test(t.game.mission.goal) && t.n > 0],
   ['m1_dana_3', (t) => t.down && t.shape.ground > 0.7],
   ['m1_weed', (t) => t.game.mission.reverseOnly],
   ['m1_weed_2', (t) => /gas station/.test(t.game.mission.goal) && t.past?.job === t.game.mission.id && t.past.place === t.place && t.wasGas],
   ['m2_dana', (t) => t.viewers < 6],
   ['m2_dana_2', (t) => t.viewers > 6 && t.viewers < 13],
-  ['m2_dana_3 m2_weed m2_weed_2 m3_earl m3_earl_2 m3_weed m3_weed_2 m4_dana m4_dana_2 m4_dana_3 m4_weed_2 m5_dana m5_dana_2 m5_dana_3 m5_weed m5_weed_2 m6_weed m7_dana_3 m8_dana_2 m8_dana_3 m8_weed', any],
+  ['m2_dana_3 m2_weed m2_weed_2 m3_earl m4_dana m4_dana_2 m4_dana_3 m4_weed_2 m5_dana m5_dana_2 m5_dana_3 m5_weed m5_weed_2 m6_weed m7_dana_3 m8_dana_2 m8_dana_3 m8_weed', any],
   ['m3_earl_3', (t) => t.mood !== 'night' && t.mood !== 'dawn'],
+  ['m3_earl_2 m3_weed m3_weed_2', (t) => t.cows(900, (c) => c.state === 'air' && t.up(c.p, 2.4 * c.size, 28)) > 1],
   ['m4_weed', (t) => !t.game.save.best.trailer],
   ['m6_dana m6_weed_2', (t) => t.game.mission.parked >= 5],
   ['m6_dana_2', (t) => t.game.mission.parked >= 3],
   ['m6_dana_3', (t) => t.game.mission.traffic >= 4 && t.game.mission.oncoming >= 3],
   ['m7_dana', (t) => t.night && t.game.mission.rain >= 0.6],
-  ['m7_dana_2', (t) => t.night],
+  ['m7_dana_2', (t) => t.night && !t.seen && !t.glimpsed],
   ['m7_weed', (t) => t.night && t.game.mission.bolts < 7],
   ['m7_weed_2', (t) => t.night && t.hidden],
   ['m8_dana m8_weed_2', (t) => t.shape.r0 > 80],
@@ -826,7 +832,7 @@ const TABLE: [ids: string, when: Test][] = [
   ['sky_02 sky_14', kind('mothership', (t) => t.dist > 250)],
   ['sky_03 sky_08', (t) => t.clouds],
   ['sky_06', (t) => t.game.forming && t.wall],
-  ['sky_09', kind('lp', (t) => t.rain < 0.12 && !t.stones && t.outlined(6))],
+  ['sky_09', kind('lp', (t) => t.rain < 0.03 && !t.stones && t.gap > 140 && t.outlined(6))],
   ['sky_10', kind('hp', (t) => t.curtain)],
   ['sky_11', kind('bell', (t) => t.dist > 480 && t.airy)],
   ['sky_12', (t) => t.form.smooth < 0.5 && t.slot],
@@ -880,7 +886,7 @@ const TABLE: [ids: string, when: Test][] = [
   ['in_road_01', (t) => t.fresh],
   ['in_road_02 in_road_dana_01', (t) => t.other],
   ['in_road_03', (t) => t.n > 0],
-  ['in_lp_01', view((t) => t.is('lp') && t.rain < 0.12 && !t.stones && t.dist > 220 && t.outlined(4))],
+  ['in_lp_01', view((t) => t.is('lp') && t.rain < 0.02 && !t.stones && t.dist > 220 && t.outlined(4))],
   ['in_hp_01', (t) => t.is('hp') && t.down && t.veiled],
   ['in_mothership_01 in_mothership_02', view((t) => t.is('mothership') && t.dist > 220)],
   ['in_plates_01', view((t) => t.is('plates') && t.dist > 480 && t.airy)],

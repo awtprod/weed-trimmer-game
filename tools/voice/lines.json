@@ -99,7 +99,7 @@
     {"id": "m5_weed", "who": "weed", "scream": 2, "text": "Drop a probe, then back up and let it run the probe over!"},
     {"id": "m6_dana", "who": "dana", "scream": 0, "text": "Every chaser in the state is on that road. Most of them are parked on it."},
     {"id": "m6_weed", "who": "weed", "scream": 3, "text": "Move! Everybody back up! Why is nobody else backing up?!"},
-    {"id": "m7_dana", "who": "dana", "scream": 0, "text": "It's after dark. It's rain wrapped. I would go home."},
+    {"id": "m7_dana", "who": "dana", "scream": 0, "text": "It's after dark. There's rain all around it. I would go home."},
     {"id": "m7_weed", "who": "weed", "scream": 2, "text": "Kill the dome light! Watch for the lightning!"},
     {"id": "m8_dana", "who": "dana", "scream": 0, "text": "It's a mile wide and it's headed for Mulch. Get everyone's attention."},
     {"id": "m8_weed", "who": "weed", "scream": 3, "text": "This is it! This is what we built her for! Straight through town! In reverse!"},
