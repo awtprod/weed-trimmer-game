@@ -152,7 +152,7 @@ q.y -= bt * bend * 0.55;
 q.y *= (1.0 - 0.75 * smoothstep(0.78, 1.0, d))${far ? ' * rise' : ''};
 vec3 transformed = vec3(tileO.x + lp.x, hr.x - 0.03 - 0.05 * min(H, 0.5), tileO.y + lp.y) + q;
 { vec2 go = normalize(w + 0.001) * t * t * H * 1.05 * bent; tell(transformed, vec3(go.x, -1.1 * t * t * H * bend * bent, go.y)); }
-float br = (0.8 + 0.4 * rnd.w);
+float br = (0.8 + 0.4 * rnd.w) * rows(ty, ld.a > 0.5 ? wp.x : wp.y, 0.0);
 // Further off a clump takes on the colour of the field, so the far ring joins the painted ground without dots.
 if (ty == 0 || ty == 5 || ty == 4) { vec3 gr = ty == 0 ? mix(uPal[0], uPal[1], 0.55) : ty == 4 ? mix(uPal[8], uPal[9], 0.4) : mix(uPal[10], uPal[11], 0.6); float fk = 0.75 * smoothstep(18.0, 85.0, distance(wp, cameraPosition.xz)); c0 = mix(c0, gr * 0.9, fk); c1 = mix(c1, gr * 1.15, fk); }
 vCol = c0 * br; vTop = mix(c0, c1, 0.70 + 0.32 * gw) * br * (ty == 0 || ty == 5 ? 0.86 : 1.05); if (ty != 5) { vec3 tone = mix(vec3(0.78, 0.86, 0.80), vec3(1.18, 1.07, 0.97), mod(ld.a * 255.0, 128.0) / 120.0); vCol *= tone; vTop *= tone; }
@@ -209,7 +209,8 @@ diffuseColor.rgb = mix(vCol, vTop, smoothstep(0.0, 0.65, vTip.y)) * mix(vec3(dot
 
 /** Tree meshes and the leaf picture, made by tools/art/trees.mjs, sprays.py and atlas.py. */
 interface Lod { v: number; nv: number; i: number; ni: number; big: boolean }
-interface Model { name: string; h: number; leaf: number; r: number; trunk: number; lods: Lod[] }
+/** `step`: the thin model has every so-manieth spray of leaves. */
+interface Model { name: string; h: number; leaf: number; step: number; r: number; trunk: number; lods: Lod[] }
 let file: ArrayBuffer | null = null;
 let leaves: THREE.Texture | null = null;
 /** Which way each leaf on a twig faces, bark, and grass seen from the side. */
@@ -229,11 +230,11 @@ export async function loadTrees() {
 }
 
 /** Models a planted kind can turn into: field tree, cottonwood, cedar, dead tree, bush, pine. */
-const OF = [[0, 1, 2], [3, 4], [5], [6], [7, 8], [9, 10]];
+const OF = [[0, 1, 2], [3, 4], [5], [6], [7, 8], [9, 10, 9, 10, 11]];
 const BUSH = OF[4], isBush = (k: number) => k === BUSH[0] || k === BUSH[1];
 /** What the light does to each kind of leaf: oak, elm, cottonwood, brush, cedar, pine, and none. */
 const TINT: [number, number, number][] = [
-  [2.5, 2.0, 1.9], [2.0, 1.8, 1.7], [2.3, 2.0, 2.0], [2.2, 2.0, 2.0], [2.3, 1.9, 1.8], [2.6, 2.1, 2.0], [1, 1, 1],
+  [2.5, 2.0, 1.9], [2.0, 1.8, 1.7], [2.3, 2.0, 2.0], [2.2, 2.0, 2.0], [2.3, 1.9, 1.8], [1.95, 1.62, 1.72], [1, 1, 1],
 ];
 const BARK = (leaf: number): [number, number, number] =>
   leaf < 0 ? [0.25, 0.225, 0.195] : leaf === 5 ? [0.21, 0.135, 0.095] : [0.15, 0.128, 0.105];
@@ -246,7 +247,7 @@ const PRESSED = `
   if (lie < c) { vec3 up = vec3(instanceMatrix[0].y, instanceMatrix[1].y, instanceMatrix[2].y); transformed += up * ((c * exp(max(lie / c - 1.0, -7.0)) - lie) / dot(up, up)); } }
 #endif`;
 /** How readily each model gives to the wind: broad crowns and brush most, a stiff cedar less, a dead tree with nothing on it to catch the wind least. */
-const LIMP = [1, 0.95, 1.05, 1.1, 1.1, 0.7, 0.4, 1.1, 1.1, 0.95, 0.95];
+const LIMP = [1, 0.95, 1.05, 1.1, 1.1, 0.7, 0.4, 1.1, 1.1, 0.95, 0.9, 1];
 /**
  * A tree in the wind. Pushed over it stays over, and swings about that at a rate that goes by how tall it is. The trunk keeps its length, so the top comes down as it goes
  * over. The side of the crown that faces the wind is pressed in, the rest streams out behind, and every limb thrashes out of step with the others. The full model, the thin
@@ -371,12 +372,12 @@ export class Forest {
     return this.rims[k];
   }
   /**
-   * The full model turns into the thin one on its way out to where that takes over, so there is no moment at which a tree changes. Every fifth spray of leaves is in
+   * The full model turns into the thin one on its way out to where that takes over, so there is no moment at which a tree changes. Every fifth spray of leaves (`step`) is in
    * both and grows into its larger self. The others shrink into their middles, and the finest wood, which the thin model has not got, shrinks into its core.
    */
   private turning(k: number) {
     const of = (g: THREE.BufferGeometry) => { const q = (n: string) => g.getAttribute(n).array as Float32Array, l = q('aLeaf'); let wood = 0; while (wood < l.length / 2 && l[wood * 2] < 0.5) wood++; return { p: q('position'), n: q('normal'), uv: q('uv'), l, wood }; };
-    const src = this.nearGeo[k], a = of(src), b = of(this.farGeo[k]), N = a.l.length / 2, to = new Int16Array(N * 4), turn = new Int8Array(N * 4), at = (o: typeof a, i: number) => `${o.p[i * 3]} ${o.p[i * 3 + 1]} ${o.p[i * 3 + 2]} ${o.uv[i * 2]} ${o.uv[i * 2 + 1]}`;
+    const step = this.models[k].step, src = this.nearGeo[k], a = of(src), b = of(this.farGeo[k]), N = a.l.length / 2, to = new Int16Array(N * 4), turn = new Int8Array(N * 4), at = (o: typeof a, i: number) => `${o.p[i * 3]} ${o.p[i * 3 + 1]} ${o.p[i * 3 + 2]} ${o.uv[i * 2]} ${o.uv[i * 2 + 1]}`;
     /** A point that the thin model also has gets how its shade changes, any other one a mark that it goes. 1 is no change, which is also what a mesh without these reads. */
     const goal = (i: number, x: number, y: number, z: number, w: number) => { to[i * 4] = Math.round((x - a.p[i * 3]) * 1500); to[i * 4 + 1] = Math.round((y - a.p[i * 3 + 1]) * 1500); to[i * 4 + 2] = Math.round((z - a.p[i * 3 + 2]) * 1500); to[i * 4 + 3] = w; };
     const stays = new Set<string>();
@@ -387,8 +388,8 @@ export class Forest {
     for (let i = 0; i < a.wood; i++) { const r = root(i) * 4; for (let e = 0; e < 3; e++) sum[r + e] += a.p[i * 3 + e]; sum[r + 3]++; }
     for (let i = 0; i < a.wood; i++) { const r = root(i) * 4, n = sum[r + 3]; if (stays.has(at(a, i))) to[i * 4 + 3] = 1; else goal(i, sum[r] / n, sum[r + 1] / n, sum[r + 2] / n, 1000); }
     for (let i = a.wood; i < N; i++) {
-      const c = i - a.wood, q = c >> 2, o = a.wood + q * 4, j = b.wood + (c - q * 4) + (q / 5) * 4;
-      if (q % 5) { const m = [0, 1, 2].map((e) => (a.p[o * 3 + e] + a.p[o * 3 + 3 + e] + a.p[o * 3 + 6 + e] + a.p[o * 3 + 9 + e]) / 4); goal(i, m[0], m[1], m[2], 1000); continue; }
+      const c = i - a.wood, q = c >> 2, o = a.wood + q * 4, j = b.wood + (c - q * 4) + (q / step) * 4;
+      if (q % step) { const m = [0, 1, 2].map((e) => (a.p[o * 3 + e] + a.p[o * 3 + 3 + e] + a.p[o * 3 + 6 + e] + a.p[o * 3 + 9 + e]) / 4); goal(i, m[0], m[1], m[2], 1000); continue; }
       goal(i, b.p[j * 3], b.p[j * 3 + 1], b.p[j * 3 + 2], 1 + Math.round((b.l[j * 2 + 1] - a.l[i * 2 + 1]) * 250));
       for (let e = 0; e < 3; e++) turn[i * 4 + e] = Math.round((b.n[j * 3 + e] - a.n[i * 3 + e]) * 63.5);
     }
@@ -469,7 +470,7 @@ if (vLeaf.x > 0.5) {
   // The picture has 4 by 3 kinds of twig. At the rim of one the next begins to show, as a hairline all round the card.
   vec4 tx = texture2D(map, vMapUv, uLod); vec2 cu = vMapUv * vec2(4.0, 3.0), rim = (0.5 - abs(fract(cu) - 0.5)) / max(fwidth(cu), vec2(1e-5)); tx.a *= clamp(min(rim.x, rim.y) - 0.5, 0.0, 1.0);
   // Far off, small gaps close up: ask for less of a leaf, or crowns thin out with distance.
-  if (tx.a < mix(0.45, 0.22, smoothstep(15.0, 90.0, length(vViewPosition)))) discard;
+  if (tx.a < mix(0.45, ${md.leaf === 5 ? '0.3' : '0.22'}, smoothstep(15.0, 90.0, length(vViewPosition)))) discard;
   float l = dot(tx.rgb, vec3(0.3, 0.55, 0.15));
   diffuseColor.rgb = mix(vec3(l), tx.rgb, 0.72) * uTint * mix(vec3(0.84, 0.94, 0.9), vec3(1.2, 1.08, 0.84), vLeaf.z) * vLeaf.y;
   trans = 0.6 * vLeaf.y;
@@ -497,12 +498,13 @@ vec3 nonPerturbedNormal = normal; float faceDirection = 1.0;`)
   reflectedLight.directDiffuse += directionalLights[0].color * diffuseColor.rgb * vec3(1.15, 1.25, 0.6) * bk * trans * 0.45; }
 #endif`);
     };
-    m.customProgramCacheKey = () => `tree-leaf-${state}`;
+    m.customProgramCacheKey = () => `tree-leaf-${state}-${md.leaf === 5}`;
     return m;
   }
 
   plant(x: number, y: number, z: number, kind: number, s: number, rot: number) {
     const o = OF[kind];
+    if (kind === 5) s *= 0.86;
     const t: Tree = { x, y, z, s, rot, kind, model: o[Math.floor(Math.abs(Math.sin(x * 12.9 + z * 78.2) * 43758.5)) % o.length], alive: true };
     this.trees.push(t);
     return t;

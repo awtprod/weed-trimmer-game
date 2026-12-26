@@ -254,6 +254,14 @@ float grainLod = 0.0;
 void grainFor(vec2 p){ grainLod = log2(max(max(length(dFdx(p)), length(dFdy(p))), 1e-4) * 64.0) - 1.0; }
 vec4 grainN(vec2 p, float k, float z){ return textureLod(uNoise3, vec3(p * k, z), grainLod + log2(k)); }`;
 
+/** One slice of the noise, the one the road goes by for its puddles, so that whatever drives through them knows as well. */
+const HOLLOW = new Uint8Array(64 * 64);
+/** The same as `grainN(p, k, 0.75).r` close by. */
+export function hollowAt(x: number, z: number) {
+  const u = x * 64 - 0.5, v = z * 64 - 0.5, i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j, t = (p: number, q: number) => HOLLOW[(q & 63) * 64 + (p & 63)];
+  return ((t(i, j) * (1 - a) + t(i + 1, j) * a) * (1 - b) + (t(i, j + 1) * (1 - a) + t(i + 1, j + 1) * a) * b) / 255;
+}
+
 /** Tiling 64^3 noise baked on the graphics card: R = billowy fbm, G = fine worley. With smaller copies of itself for the ground; the sky reads the full one, `airN` in atmos.glsl.ts. */
 export function buildNoise3(r: THREE.WebGLRenderer) {
   const N = 64;
@@ -285,6 +293,12 @@ export function buildNoise3(r: THREE.WebGLRenderer) {
     mat.uniforms.uZ.value = (z + 0.5) / N;
     r.setRenderTarget(rt, z);
     r.render(scene, cam);
+    // At 0.75 the card takes the middle between these two.
+    if (z === 47 || z === 48) {
+      const gl = r.getContext(), px = new Uint8Array(N * N * 4);
+      gl.readPixels(0, 0, N, N, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      for (let i = 0; i < N * N; i++) HOLLOW[i] += px[i * 4] / 2;
+    }
   }
   r.setRenderTarget(null);
   rt.texture.generateMipmaps = false;

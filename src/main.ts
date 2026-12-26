@@ -322,12 +322,12 @@ async function main() {
   const dir = new THREE.Vector3();
   const frustum = new THREE.Frustum();
   const projView = new THREE.Matrix4();
-  const look2 = () => ({ ...light.mood.look, bloom: 0 });
+  const look2 = () => ({ ...light.look, bloom: 0 });
   const draw = (dt: number) => {
     if (anew) { anew = false; size(); }
     const m = light.mood, still = frame === 0 || dt === 0;
     world.scene.environment = env(m);
-    world.scene.environmentIntensity = m.look.night ? 0.5 : 0.38;
+    world.scene.environmentIntensity = (m.look.night ? 0.5 : 0.38) * light.sunny;
     game.cam.updateProjectionMatrix();
     game.cam.updateMatrixWorld(true);
     game.cam.getWorldDirection(dir);
@@ -378,7 +378,7 @@ async function main() {
     u.uShake.value = save.rattle ? game.trauma : 0;
     // Drops on the lens when the camera is out in the rain; in the cab they are on the windshield.
     u.uLens.value = on && (!game.inCab || photo.on) ? Math.min(1, wx.rainAmount * 1.3) * 0.4 : 0;
-    view.present(photo.on ? photo.look(m.look) : m.look, null);
+    view.present(photo.on ? photo.look(light.look) : light.look, null);
     if (!$('hud').hidden && !game.cine) {
       // The two small pictures take turns, so every frame is about as much work as the last.
       if (still || frame % 2 === 0) {
@@ -414,18 +414,18 @@ async function main() {
         face.through(pip.comp.texture, game.pipCam, !game.pipMirror, world.scene.environment);
         face.render(cam2, r, !!tier.main.ao);
       }
-      cam2.present({ ...look2(), exposure: 1.05, tint: [1, 1, 1], cool: [1, 1, 1], warm: [1, 1, 1], night: m.look.night * 0.4 }, rFace);
+      cam2.present({ ...look2(), exposure: 1.05, tint: [1, 1, 1], cool: [1, 1, 1], warm: [1, 1, 1], night: light.look.night * 0.4 }, rFace);
     }
     // How well the tornado stands out where somebody would look for it: nobody remarks on what can hardly be seen.
     const q = photo.on ? null : game.truth.ask(), small = q?.eye === game.eye2;
-    if (q) gauge.take(small ? pip : view, small ? look2() : m.look, q.at, (dE) => q.eye.told(q.read(dE)), manual);
+    if (q) gauge.take(small ? pip : view, small ? look2() : light.look, q.at, (dE) => q.eye.told(q.read(dE)), manual);
     game.truth.blind = gauge.dead;
     frame++;
   };
 
   // Shaders come in two sets, by whether the truck's lamps are lit, so each is got ready before the first mission that needs it.
   world.scene.matrixWorldAutoUpdate = wx.scene.matrixWorldAutoUpdate = false;
-  const ready = new Set<string>(), shade = () => (light.mood.look.night > 0.01 ? 'night' : 'day');
+  const ready = new Set<string>(), shade = () => (light.look.night > 0.01 ? 'night' : 'day');
   const prime = () => {
     ready.add(shade());
     const cine = game.cine, crew = [game.hero.weed, game.hero.driver], near = crew.map((p) => p.detail);
@@ -440,7 +440,7 @@ async function main() {
       game.hero.driver.headless(true);
       draw(1 / 60);
       view.prime();
-      gauge.take(view, light.mood.look, [0.5, 0.5], () => undefined, true);
+      gauge.take(view, light.look, [0.5, 0.5], () => undefined, true);
     });
     game.hero.driver.headless(game.inCab);
     crew.forEach((p, i) => p.setDetail(near[i]));

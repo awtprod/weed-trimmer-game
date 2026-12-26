@@ -5,6 +5,7 @@ import type { Action, Input } from '../core/input';
 import { FORMS, type FormId } from '../storm/forms';
 import { PLACES, type PlaceId } from '../world/places';
 import { windAt } from '../world/debris';
+import { puddleAt } from '../world/terrain';
 import { clamp, damp, hypot, lerp, sat, smooth, TAU, wrapAngle } from '../core/math';
 import { Save, store } from '../core/save';
 import type { Weather } from '../storm/fx';
@@ -12,6 +13,7 @@ import type { Lighting } from '../storm/moods';
 import { through } from '../render/steady';
 import type { ArcKind } from '../storm/arcs';
 import { funnelAt, U } from '../storm/shared';
+import { SHINE } from '../storm/shine';
 import { storm as weather } from '../storm/state';
 import { SHAPES, ShapeId, Tornado } from '../storm/tornado';
 import { dip } from '../storm/survey';
@@ -504,12 +506,12 @@ export class Game {
     this.light.soil.setRGB(w(0), w(1), w(2));
     this.voice.away = id !== 'mulch';
   }
-  /** Sets the kind of parent storm, and the rain and anvil that go with it. */
-  private brew(id: FormId, now = true) {
+  /** Sets the kind of parent storm, and the rain and anvil that go with it: all at once, or bit by bit where somebody is looking. */
+  private brew(id: FormId, now = true, mood = this.light.id) {
     this.tornado.become(id, now, !this.vary);
     const f = this.tornado.toward;
-    this.light.form = { rain: f.rain, wet: f.wet, anvil: f.anvil };
-    this.skies.turn(id);
+    this.light.lean({ rain: f.rain, wet: f.wet, anvil: f.anvil }, now);
+    this.skies.turn(id, mood, false, now);
   }
   /** Where a stretch of road is, as a chaser would say it. */
   private whence(road: Road, s: number) {
@@ -546,8 +548,11 @@ export class Game {
     this.light.set(m.mood);
     if (m.kind === 'free') {
       Object.assign(this.tornado.seen, { x: this.truck.p.x, z: this.truck.p.z });
-      this.tornado.place(a.x + 500, a.z - 900, 'cone', 0);
-      this.freeT = 8;
+      const t = this.tornado, w = this.vary ? Math.random() * TAU : 2.6, d = 650 + 350 * (this.vary ? Math.random() : 0.5);
+      t.place(clamp(a.x + Math.sin(w) * d, -2600, 2600), clamp(a.z + Math.cos(w) * d, -2600, 2600), 'cone', 0, 0);
+      t.brewing = false;
+      t.wander = true;
+      this.freeT = 5;
     } else {
       const ts = m.s - m.dir * (m.gap0 + this.tornado.sized(m.shape).r0 * 1.15);
       const q = this.world.land.roads.at(this.road, ts);
@@ -1091,6 +1096,7 @@ export class Game {
     this.camera(dt, gap);
     this.traffic.clearLens(dt, this.cam.position, this.inCab ? null : tr.p);
     this.tyres(dt);
+    this.wakes(dt);
     this.readouts(dt, gap, storm, near);
   }
 
@@ -1248,13 +1254,10 @@ export class Game {
         this.tornado.morph(now);
         this.tornado.live({ arc: ['trunk', 'bowl', 'landspout', 'multi', 'dusty', now], hold: 16, twins: 0.35 }, 15);
         const mood = this.dealt.moods[(lv - 1) % this.dealt.moods.length];
-        // Swap the light on a lightning strike so the cut is hidden by the flash.
         this.wx.strike(this.cam.position, this.facing, 700);
-        this.light.set(mood);
-        this.brew(this.another());
+        this.light.set(mood, 9);
+        this.brew(this.another(), false, mood);
         Object.assign(m, { mood, rain: SKY[mood].rain, hail: SKY[mood].hail, bolts: mood === 'night' ? 3.5 : 9 });
-        this.wx.rainAmount = m.rain;
-        this.wx.hailAmount = m.hail;
         this.wx.boltEvery = m.bolts;
         this.ui.pop(`Stage ${lv + 1}: ${SHAPES[now].name}`, '#f0b51c');
         this.snd.good(lv);
@@ -1613,20 +1616,15 @@ export class Game {
         this.soon('drop', 5, 0.8, 9);
         this.ui.pop(`${SHAPES[t.id].name} on the ground`, '#f0b51c');
       } else if (t.want < 0.5) {
-        const a = Math.random() * TAU;
-        const d = 650 + Math.random() * 350;
-        const x = clamp(this.truck.p.x + Math.sin(a) * d, -2700, 2700);
-        const z = clamp(this.truck.p.z + Math.cos(a) * d, -2700, 2700);
         const shape = (['rope', 'cone', 'stovepipe', 'drill', 'multi', 'wedge', 'needle', 'landspout', 'dusty'] as ShapeId[])[Math.floor(Math.random() * 9)];
-        t.place(x, z, shape, 0);
+        t.renew(shape);
         t.live({ arc: ([['cone', 'bowl', 'wedge', 'multi', 'rope'], ['stovepipe', 'multi', 'cone', 'trunk'], ['trunk', 'drill', 'cone', 'bowl', 'trunk'], ['landspout', 'dusty', 'bowl', 'multi', 'needle']] as ShapeId[][])[Math.floor(Math.random() * 4)], hold: 20, twins: 0.35 }, 18);
-        // The last one has rained itself out. This one is a different storm.
+        // The last one has rained itself out. The same cloud grows into a different storm.
         if (this.freed++) this.brew(this.another(), false);
-        t.wander = true;
-        t.heading = Math.atan2(this.truck.p.x - x, this.truck.p.z - z) + (Math.random() - 0.5) * 0.8;
-        // The cloud over there turns for a while before anything comes out of it.
+        t.heading = Math.atan2(this.truck.p.x - t.x, this.truck.p.z - t.z) + (Math.random() - 0.5) * 0.8;
+        // It turns for a while and lets its wall cloud down before anything comes out of it.
         this.forming = true;
-        this.freeT = 5;
+        this.freeT = 8;
         this.soon('drop', 5, 0.3, 4);
       } else if (!this.roping) {
         this.roping = true;
@@ -1643,7 +1641,7 @@ export class Game {
     if (framed && gap < 650) this.filmed += dt * 42 * heat * (this.truck.long < -3 ? 2 : 1);
     h.goal = 'Open chase';
     h.big = `$${fmt(this.filmed)}`;
-    h.hint = t.want < 0.5 ? 'Nothing on the ground yet.' : framed && gap < 650 ? (this.truck.long < -3 ? 'Filming in reverse pays double.' : 'Filming. Back up to double it.') : 'Point the nose at the storm to film it.';
+    h.hint = t.want < 0.5 ? (t.layers.fun > 0.15 && !this.forming ? 'It is roping out. Another one may follow.' : 'Nothing on the ground yet.') : framed && gap < 650 ? (this.truck.long < -3 ? 'Filming in reverse pays double.' : 'Filming. Back up to double it.') : 'Point the nose at the storm to film it.';
     const g = this.world.places.gas;
     if (this.truck.health < 60) h.hint = `Stop at the gas station in ${this.world.place.town} to fix the truck.`;
     if (hypot(this.truck.p.x - g.x, this.truck.p.z - g.z) < 27 && this.truck.speed < 2 && this.truck.health < 100) {
@@ -1969,10 +1967,23 @@ export class Game {
       const k = w.surface === 'road' ? w.slip * 26 + (U.uWet.value > 0.4 ? tr.speed * 0.5 : 0) : tr.speed * 0.9;
       if (Math.random() > k * dt) continue;
       const kind = w.surface === 'road' ? (w.slip > 0.3 && U.uWet.value < 0.5 ? 'smoke' : 'splash') : U.uWet.value > 0.6 ? 'mud' : 'dust';
-      this.wx.puff(kind, w.gx, w.gy + 0.15, w.gz, tr.v.x * 0.3, kind === 'mud' ? 4 : 0.8, tr.v.z * 0.3, kind === 'mud' ? 1.4 : 1);
+      this.wx.puff(kind, w.gx, w.gy + 0.15, w.gz, tr.v.x * 0.3, kind === 'mud' ? 4 : 0.8, tr.v.z * 0.3, kind === 'mud' ? 1.4 : 1, kind === 'dust' ? this.dirtOf(w.surface) : undefined);
+    }
+    const wet = U.uWet.value;
+    // Standing water goes off to the side in a sheet as a wheel runs into it, and keeps flying while it is in there.
+    if (wet > 0.25 && tr.speed > 3) for (const [i, w] of tr.wheels.entries()) {
+      const deep = w.contact ? puddleAt(this.world.land, w.gx, w.gz) : 0, into = deep > 0.5 && !this.inWater[i];
+      this.inWater[i] = deep > (this.inWater[i] ? 0.25 : 0.5);
+      if (!into && (!this.inWater[i] || Math.random() > dt * 14)) continue;
+      const k = sat(tr.speed / 24) * sat(deep * 1.4) * (into ? 1 : 0.5), f = tr.forward(_v), out = w.x < 0 ? -1 : 1;
+      if (into) this.snd.splash(k);
+      for (let n = into ? 13 : 3; n > 0; n--) {
+        const o = (n % 4 ? out : -out) * (1 + 6.5 * k * Math.random() ** 0.7), up = (0.7 + 3.9 * k) * (0.35 + 0.65 * Math.random()), go = 0.25 + 0.4 * Math.random();
+        this.wx.puff('sheet', w.gx, w.gy + 0.08, w.gz, tr.v.x * go + f.z * o, up, tr.v.z * go - f.x * o, 0.7 + 1.2 * k);
+        if (n % 2) this.wx.puff('drops', w.gx, w.gy + 0.1, w.gz, tr.v.x * go + f.z * o * 1.25, up * 1.4, tr.v.z * go - f.x * o * 1.25, 1.2);
+      }
     }
     // On a wet road each tyre throws up a rooster tail, and the lot hangs behind as mist.
-    const wet = U.uWet.value;
     if (wet > 0.3 && tr.speed > 8) {
       const v = sat((tr.speed - 8) / 20) * wet;
       for (const w of tr.wheels) {
@@ -1988,6 +1999,68 @@ export class Game {
         const z = tr.p.z - f.x * s * 1.02 - f.z * 2.2;
         this.wx.puff('spark', x, tr.p.y + 1.6, z, tr.v.x * 0.6 + f.x * 5, 7, tr.v.z * 0.6 + f.z * 5, 2.4);
       }
+    }
+  }
+
+  /** Which wheels stand in water. */
+  private readonly inWater = [false, false, false, false];
+  /** What everyone else's tyres throw up: spray off a wet road, dust off a dry one that is not paved. */
+  private wakes(dt: number) {
+    const wet = U.uWet.value, eye = this.cam.position, look = this.cam.getWorldDirection(_u), R = Math.random;
+    let left = 5;
+    for (const c of this.traffic.cars) {
+      if (!c.on || !left || c.ride || c.fly) continue;
+      const v = hypot(c.v.x, c.v.z), dx = c.p.x - eye.x, dz = c.p.z - eye.z, d = hypot(dx, dz);
+      if (v < 6 || d > 150 || dx * look.x + dz * look.z < -6 || c.p.y > this.world.land.ground(c.p.x, c.p.z) + 1.2) continue;
+      const dirt = c.state === 'loose' ? !this.world.land.roads.nearest(c.p.x, c.p.z, 4.4) : c.road?.kind === 'dirt';
+      if (dirt ? wet > 0.75 : wet < 0.3) continue;
+      left--;
+      // Far off a few big ones do for many small.
+      const k = sat((v - 5) / 18), big = 1 + d / 70;
+      for (let n = (dt * 52 * (0.3 + 0.7 * k)) / big + R(); n > 1; n--) {
+      const fx = c.v.x / v, fz = c.v.z / v, s = (R() < 0.5 ? -1 : 1) * c.model.wid * 0.4, back = c.model.len * 0.42, x = c.p.x - fx * back + fz * s, z = c.p.z - fz * back - fx * s, y = this.world.land.ground(x, z) + 0.25;
+      if (dirt) this.wx.puff('dust', x, y, z, c.v.x * 0.3, 0.9, c.v.z * 0.3, (0.9 + 0.9 * k) * big, this.dirtOf('dirt'));
+      else this.wx.puff('spray', x, y, z, c.v.x * 0.55, 0.8 + 1.5 * k, c.v.z * 0.55, (1 + 1.1 * k * wet) * big);
+      }
+    }
+  }
+  private readonly dirt = { r: 1, g: 1, b: 1 };
+  /** What colour the dust off this kind of ground is here, against the red dirt at home. A gravel road gives a pale one, and grass hardly any but its own chaff. */
+  private dirtOf(on: 'road' | 'dirt' | 'grass') {
+    const s = this.light.soil, q = this.dirt;
+    if (on === 'grass') { q.r = 0.5 + 0.4 * s.r; q.g = 0.72 + 0.34 * s.g; q.b = 0.74 + 0.26 * s.b; }
+    else { q.r = 0.35 + 0.68 * s.r; q.g = 0.52 + 0.68 * s.g; q.b = 0.68 + 0.66 * s.b; }
+    return q;
+  }
+  /** The lamps that show in the wet road: our own at the back, and those of the nearest cars on the side that faces the camera. */
+  private shine() {
+    const L = SHINE.uLamp.value, C = SHINE.uLampCol.value, tr = this.truck, night = this.light.look.night, k = 0.5 + 0.9 * night, h = this.hero;
+    for (const q of L) q.w = 0;
+    SHINE.uWake.value.set(tr.p.x, tr.p.z, 0, tr.wheels.some((w) => w.contact) ? sat(tr.speed / 16) : 0);
+    if (U.uWet.value < 0.1 || this.inCab) return;
+    let n = 0;
+    const eye = this.cam.position, put = (x: number, y: number, z: number, w: number, r: number, g: number, b: number) => { if (n < L.length && w > 0.02) { L[n].set(x, y, z, w * k); C[n++].set(r, g, b); } };
+    const m = h.body.matrixWorld, f = tr.forward(_v), behind = (eye.x - tr.p.x) * f.x + (eye.z - tr.p.z) * f.z < 0;
+    for (const s of [-1, 1]) {
+      if (behind) {
+        _u.set(s * 0.965, 0.14, -2.5).applyMatrix4(m);
+        put(_u.x, _u.y, _u.z, h.rev.emissiveIntensity * 0.8, 1, 0.97, 0.9);
+        _u.set(s * 0.965, 0.46, -2.5).applyMatrix4(m);
+        put(_u.x, _u.y, _u.z, h.tail.emissiveIntensity * 0.55, 1, 0.05, 0.03);
+      } else {
+        _u.set(s * 0.755, 0.27, 2.45).applyMatrix4(m);
+        put(_u.x, _u.y, _u.z, h.head.emissiveIntensity * 1.1, 1, 0.92, 0.75);
+      }
+    }
+    const near = this.traffic.cars.filter((c) => c.on && c.state === 'drive' && !c.ride && !c.fly).map((c) => ({ c, d: hypot(c.p.x - eye.x, c.p.z - eye.z) })).filter((q) => q.d < 130).sort((a, b) => a.d - b.d);
+    for (const { c, d } of near) {
+      const fx = Math.sin(c.heading), fz = Math.cos(c.heading), front = (eye.x - c.p.x) * fx + (eye.z - c.p.z) * fz > 0, e = (c.model.len / 2) * (front ? 1 : -1), one = d > 45;
+      for (const s of one ? [0] : [-1, 1]) {
+        const o = s * c.model.wid * 0.36, w = one ? 1.5 : 1;
+        if (front) put(c.p.x + fx * e + fz * o, c.p.y + 0.7, c.p.z + fz * e - fx * o, 2.6 * w, 1, 0.92, 0.76);
+        else put(c.p.x + fx * e + fz * o, c.p.y + 0.75, c.p.z + fz * e - fx * o, 1.1 * w, 1, 0.05, 0.03);
+      }
+      if (n >= L.length) break;
     }
   }
 
@@ -2316,7 +2389,7 @@ export class Game {
   /** Runs in every phase: characters, effects, sound. */
   private shared(dt: number) {
     const tr = this.truck;
-    const night = this.light.mood.look.night;
+    const night = this.light.look.night;
     const gap = this.tornado.gapTo(tr.p.x, tr.p.z);
     if (this.phase === 'title') this.tornado.update(dt, { x: tr.p.x, z: tr.p.z, v: 0 });
     const panic = clamp(0.25 + this.tornado.strength * sat(1 - gap / 320), 0, 1);
@@ -2329,12 +2402,13 @@ export class Game {
     this.hero.weed.setDetail(near);
     this.hero.driver.setDetail(near);
     this.hero.root.updateMatrixWorld(true);
+    this.shine();
     this.shield.update(dt, this.wx.rainAmount);
     this.hero.weed.update(dt, this.time);
     this.hero.driver.update(dt, this.time);
     this.face.update(dt, this.time, -tr.long, this.voice.level, panic, this.save.rattle ? this.trauma : 0, night);
     this.wx.update(dt, this.cam, tr.v, this.phase === 'title' ? this.tornadoBearing() : Math.atan2(this.tornado.x - this.cam.position.x, this.tornado.z - this.cam.position.z));
-    this.light.update(_v.copy(tr.p).addScaledVector(_u.set(this.cam.getWorldDirection(_u).x, 0, _u.z), 26));
+    this.light.update(_v.copy(tr.p).addScaledVector(_u.set(this.cam.getWorldDirection(_u).x, 0, _u.z), 26), dt);
     this.music.intensity = damp(this.music.intensity, this.tornado.strength * sat(1.15 - gap / 330), 0.8, dt);
     this.music.update();
     this.voice.update(dt);

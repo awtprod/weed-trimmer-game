@@ -49,8 +49,8 @@ function strips(n: number, seg: number, seed: number) {
   return g;
 }
 
-export type Puff = 'smoke' | 'soot' | 'dust' | 'mud' | 'spark' | 'splash' | 'chip' | 'blue' | 'spray' | 'drops' | 'ice' | 'leaf' | 'drip';
-const MAXP = 700;
+export type Puff = 'smoke' | 'soot' | 'dust' | 'mud' | 'spark' | 'splash' | 'chip' | 'blue' | 'spray' | 'drops' | 'ice' | 'leaf' | 'drip' | 'sheet';
+const MAXP = 900;
 /** Big stones that can be in the air at once. */
 export const BIG = 1000;
 /** Pieces one strike of lightning may be made of. */
@@ -429,7 +429,8 @@ void main(){ if (vZ < sceneZ()) discard; float d = length(vec2(vP.x, vP.y - clam
     this.scene.add(this.bolt);
   }
 
-  puff(kind: Puff, x: number, y: number, z: number, vx = 0, vy = 0, vz = 0, scale = 1) {
+  /** `tint` is for dust: what the ground it comes off is like against red dirt. */
+  puff(kind: Puff, x: number, y: number, z: number, vx = 0, vy = 0, vz = 0, scale = 1, tint?: { r: number; g: number; b: number }) {
     const p = this.parts[this.pi];
     this.pi = (this.pi + 1) % MAXP;
     const r = Math.random;
@@ -439,6 +440,7 @@ void main(){ if (vZ < sceneZ()) discard; float d = length(vec2(vP.x, vP.y - clam
     else if (kind === 'dust') Object.assign(p, { max: 1.6 + r() * 1.4, s: 0.45 * scale, grow: 2.4 * scale, r: 0.72, gr: 0.5, b: 0.34, a: 0.3 });
     else if (kind === 'mud') Object.assign(p, { max: 0.9, s: 0.06 * scale, grow: 0.05, r: 0.16, gr: 0.1, b: 0.07, a: 1, g: 9.8, drag: 0.2, wind: 0.05 });
     else if (kind === 'splash') Object.assign(p, { max: 0.5 + r() * 0.3, s: 0.22 * scale, grow: 1.7 * scale, r: 0.85, gr: 0.88, b: 0.9, a: 0.34, g: 6, drag: 1, wind: 0.3 });
+    else if (kind === 'sheet') Object.assign(p, { max: 0.5 + r() * 0.3, s: 0.13 * scale, grow: 1.9 * scale, r: 0.9, gr: 0.93, b: 0.96, a: 0.5, g: 8, drag: 0.7, wind: 0.2 });
     else if (kind === 'spray') Object.assign(p, { max: 0.9 + r() * 0.8, s: 0.35 * scale, grow: 1.5 * scale, r: 0.8, gr: 0.84, b: 0.88, a: 0.15, g: 1.4, drag: 2.2, wind: 0.8 });
     else if (kind === 'drops') Object.assign(p, { max: 0.55, s: 0.028 * scale, grow: 0.02, r: 1, gr: 1.05, b: 1.1, a: 0.75, g: 9.8, drag: 0.25, wind: 0.1 });
     else if (kind === 'ice') Object.assign(p, { max: 0.7, s: 0.012 * scale + r() * 0.012, grow: 0, r: 1.25, gr: 1.3, b: 1.34, a: 1, g: 9.8, drag: 0.3, wind: 0.05 });
@@ -447,6 +449,7 @@ void main(){ if (vZ < sceneZ()) discard; float d = length(vec2(vP.x, vP.y - clam
     else if (kind === 'spark') Object.assign(p, { max: 0.35 + r() * 0.5, s: 0.035 * scale, grow: 0, r: 1, gr: 0.62, b: 0.22, a: 1, add: 1, g: 9.8, drag: 0.6, wind: 0 });
     else if (kind === 'drip') Object.assign(p, { max: 0.9 + r() * 0.9, s: 0.03 * scale, grow: 0, r: 1, gr: 0.72 + 0.2 * r(), b: 0.4 + 0.3 * r(), a: 1, add: 1, g: 9.8, drag: 0.35, wind: 0.12 });
     else Object.assign(p, { max: 0.3 + r() * 0.5, s: 0.09 * scale, grow: 0, r: 0.35, gr: 0.75, b: 1, a: 1, add: 1, g: 8, drag: 0.4, wind: 0 });
+    if (tint) { p.r *= tint.r; p.gr *= tint.g; p.b *= tint.b; }
   }
   burst(kind: Puff, n: number, x: number, y: number, z: number, sp: number, up: number, vx = 0, vz = 0, scale = 1) {
     for (let i = 0; i < n; i++) {

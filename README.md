@@ -7,13 +7,15 @@ A browser game about reversing away from tornadoes while storm chaser Weed Trimm
 | | |
 |---|---|
 | ![A wedge tornado under a dark green storm](docs/wedge.jpg) | ![Five cows on a mattress on the roof of the truck](docs/cows.jpg) |
-| ![Four separate vortices circling under a golden storm](docs/vortices.jpg) | ![A second, thinner tornado beside the first](docs/twin.jpg) |
+| ![Separate vortices circling under a golden storm](docs/vortices.jpg) | ![A second, thinner tornado beside the first](docs/twin.jpg) |
 
 Eight places, from the Texas Caprock to the Iowa corn, and six kinds of supercell. Every mission starts in its own and moves on after that, or you pick:
 
 ![The eight places, each under a different kind of storm](docs/places.jpg)
 
-The weather changes through a run: rain, downpours, hail from peas to softballs, and now and then the sun. You can look around in all three cameras, and nothing but you and the truck ever moves the view.
+A tornado starts as a cloud lowering under the storm. Dust goes round on the ground next, the funnel reaches down to meet it, and in the end it ropes out and the storm makes another. What it kicks up depends on what it stands on.
+
+Rain and hail come out of the dark core beside the storm as bands that cross the road, so you can see them coming, in the sky and on the radar, and drive out of them. Behind most storms there is a clear slot with sun on the road. Dry storms are clear and sharp; wet ones close in round the tornado. You can look around in all three cameras, and nothing but you and the truck ever moves the view.
 
 ![Downpour, softball hail on the windshield, a rainbow, hail bouncing on the road, blowing rain, baseball hail](docs/weather.jpg)
 
@@ -41,7 +43,9 @@ Needs WebGL 2. If it runs slowly it lowers its own resolution; Settings has four
 | `src/game/eye.ts` | What can be seen from the camera and in the mirror, past trees, houses, hills, dust and the frame of the windshield; `src/render/gauge.ts` measures how well the tornado stands out |
 | `src/game/missions.ts` | The eight missions, endless and open chase: goals, storm, traffic, medal scores |
 | `src/render/` | How a frame is put together; `steady.ts` gathers it over several, so wires, aerials and leaves hold still, and `limbs.ts` keeps heads, hands and the steering wheel sharp in that |
-| `src/storm/` | Tornado movement, cloud and funnel ray-marcher, rain, hail, lightning, dust and leaves on the wind, light moods |
+| `src/storm/` | Tornado movement and life, cloud and funnel ray-marcher, rain, hail, lightning, dust and leaves on the wind, light moods |
+| `src/storm/state.ts` | The one account of the storm: what falls where, what the radar gets back, where lightning strikes. Sky, radar, sound, truck and lines all go by it |
+| `src/storm/shine.ts` | What lamps and lightning do in a wet road, and the wakes of wheels in puddles |
 | `src/world/` | Terrain, roads, buildings, crops, trees, wires, and how they break |
 | `src/world/country.ts` | Gates, tractors, pylons, ponds, old barns and the rest of the countryside |
 | `src/world/sway.ts` | How poles, signs, roofs and houses give in the wind before they break |
@@ -117,6 +121,10 @@ These drive the real game in Chrome with a GPU. Start the dev server first.
     node tools/weather.mjs w pour@hp:cab        # any rain or hail in any storm from any camera; --flash=slap sets off a power flash, --film=6 films it
     node tools/bolt.mjs name 70@night 700@dusk  # the same strikes of lightning every time, from near to far
     node tools/versus.mjs <old url> <new url>   # what a frame costs the graphics card in two versions, scene by scene
+    node tools/grade.mjs name                   # how the picture is graded, in numbers: 24 scenes over every sky, storm, place and funnel
+    node tools/real.mjs name cows:9:8+14        # pictures out of ordinary runs: mission, seed, seconds
+    node tools/jumps.mjs                        # nothing in the sky may change all at once: place, size, light, rain
+    node tools/leans.mjs                        # do falling trees go through each other, a house or their own stump?
     node tools/pulse.mjs backup:cone:420 24 now # does the storm breathe? films it and measures how steady it holds
     node tools/talk.mjs 60 backup,cows          # how much he says, how much of it is new, and how often he is cut off
     node tools/lines.mjs                        # every line has a recording and a rule for when it is true, and every rule a line; needs no server

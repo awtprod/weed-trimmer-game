@@ -440,7 +440,10 @@ export class World {
     }
     this.garden(p.x, p.z, face, [[-3.8, 7.5], [-2.5, 7.7], [2.5, 7.7], [3.8, 7.5], [6.3, 2.5], [6.3, -1]], Math.round(x * 17 + z));
     p = at(16, -14);
-    this.reg(Kit.barn(f, r, p.x, y, p.z, face + r.range(-0.1, 0.1)));
+    // Told apart by their outlines: a broken roof or a raised middle, and beside half of them a tall silo. By place, so that nothing else on the map moves.
+    const luck = hash2(Math.round(x), Math.round(z) + 7);
+    this.reg(Kit.barn(f, r, p.x, y, p.z, face + r.range(-0.1, 0.1), luck < 0.42));
+    if ((luck * 10) % 1 < 0.55) { p = at(10.5, -28.6); this.reg(Kit.stave(f, p.x, y, p.z, face + 1.2, 13 + 5 * ((luck * 100) % 1), (luck * 1000) % 1 < 0.35)); }
     const n = r.int(1, 3);
     for (let i = 0; i < n; i++) {
       p = at(29 + (i % 2) * 6.5, -22 + i * 7);
@@ -526,7 +529,8 @@ export class World {
     spots(M.silo ?? 0, 40, 120, 34, (x, z, face) => {
       const n = r.int(3, 5), y = L.flatten(x, z, 24), c = Math.cos(face), s = Math.sin(face);
       L.paint(x, z, 26, Field.Yard, 0.7);
-      for (let i = 0; i < n; i++) { const q = (i - (n - 1) / 2) * 7.4; this.reg(Kit.silo(f, r, x + c * q, y, z - s * q), 5); }
+      const tops = Array.from({ length: n }, (_, i) => { const q = (i - (n - 1) / 2) * 7.4, b = this.reg(Kit.silo(f, r, x + c * q, y, z - s * q), 5), lid = b.parts.find((p) => p.prim === 'cone')!; return { x: lid.pos.x, y: lid.pos.y + 0.7, z: lid.pos.z }; });
+      this.reg(Kit.leg(f, x - s * 5.2, y, z - c * 5.2, face, tops), 4);
       this.addOccupied(x, z, 30);
     });
     spots(M.cotton ?? 0, 16, 60, 14, (x, z, face) => {
@@ -789,6 +793,7 @@ export class World {
           const b = new Builder(f, 'billboard', p.x, y, p.z, rot, 6);
           for (const q of [-4, 0, 4]) b.box(q, 2.4, -0.35, 0.24, 9.4, 0.24, Tex.BarnWood, '#77685a', { hold: 50 });
           b.box(0, 3.35, 0.3, 11, 0.1, 0.9, Tex.BarnWood, '#77685a', { hold: 40 });
+          for (const q of [3.95, 5.3, 6.7, 8.05]) b.box(0, q, -0.13, 10.7, 0.16, 0.12, Tex.BarnWood, '#6d6154', { hold: 42 }); // what the boards are nailed to
           for (const q of [-3.5, 0, 3.5]) b.box(q, 3.55, 1, 0.3, 0.16, 0.2, Tex.Plain, '#fff2cf', { hold: 36, emis: 0.8 });
           b.collide(0, 0, 4.6, 0.3, 8, 5000);
           this.hang(this.reg(b.st, 12), this.signs.billboard(p.x, y + 6, p.z, rot, (({ big, ...q }) => ({ ...q, big: big.replace('Mulch', this.place.name) }))(BILLBOARDS[bi++ % BILLBOARDS.length])));

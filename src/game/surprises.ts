@@ -78,7 +78,7 @@ export class Surprises {
     g.skies.murk = this.murk;
     g.skies.surging = this.gust > 0;
     if (this.gust > 0) this.surge(dt);
-    if (this.lost > 0 && (this.lost -= dt) <= 0) this.back(c);
+    if (this.lost > 0 && (this.lost -= dt) <= 0) this.back();
 
     this.wait -= dt;
     if (this.wait > 0 || !this.list.length) return;
@@ -222,7 +222,7 @@ export class Surprises {
       say('ev_wrap', 0.8, 6);
     } else if (e === 'gone') {
       g.truth.left = g.truth.gap;
-      g.tornado.want = 0;
+      g.tornado.slip();
       this.lost = 7;
       say('ev_gone', 1, 4);
     } else if (e === 'rfd') {
@@ -273,10 +273,10 @@ export class Surprises {
   }
 
   /** It comes down again, not where you left it. */
-  private back(c: Scene) {
+  private back() {
     const g = this.g, t = g.tornado;
     if (g.phase !== 'play') return;
-    t.redrop(c.s, c.dir, 80);
+    t.redrop();
     g.truth.note('back');
     g.soon('ev_back', 5, 0.6, 5);
     g.ui.pop('It is back on the ground', '#ff9d8c');

@@ -259,6 +259,15 @@ export class Sound {
     this.tone(430 + Math.random() * 380, 0.12 + Math.random() * 0.12, 'triangle', 0.05 + 0.05 * k, 390);
   }
 
+  private splashAt = 0;
+  /** A wheel goes through standing water. */
+  splash(k: number) {
+    if (!this.ctx || this.ctx.currentTime < this.splashAt) return;
+    this.splashAt = this.ctx.currentTime + 0.11;
+    this.hit(900 + 500 * Math.random(), 0.16 + 0.16 * k, 0.10 + 0.22 * k, 0.6);
+    this.hit(230, 0.1, 0.16 * k, 1.2);
+  }
+
   private hit(f: number, d: number, vol: number, q = 6) {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;

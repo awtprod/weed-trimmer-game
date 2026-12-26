@@ -31,7 +31,7 @@ const shot = async (name, d, up, a) => { if (Q !== 'pics') return; await p.evalu
 const say = (name, r, lim = 0.12) => { const ok = r.end < lim && r.worst < lim * 2.5 && !r.awake.length && r.low > -0.15; if (!ok) bad.push(name); console.log(`${ok ? 'ok  ' : 'BAD '} ${name}: deepest ${r.worst.toFixed(2)} m (${r.where || 'none'}), at rest ${r.end.toFixed(2)} m, ${r.hung} of ${r.trees} leaning on something, step ${r.ms[0].toFixed(2)}/${r.ms[1].toFixed(1)} ms${r.awake.length ? ', STILL MOVING ' + r.awake.slice(0, 4).join('; ') : r.more ? `, all still ${r.more.toFixed(0)} s later` : ''}`); };
 
 const part = process.env.LIMIT, want = (k) => !part || part === k;
-const MODELS = [0, 1, 2, 3, 4, 5, 6, 9, 10];
+const MODELS = [0, 1, 2, 3, 4, 5, 6, 9, 10, 11];
 // Each snapped by wind from several sides, then knocked over by the truck.
 for (const how of ['snapped by wind', 'hit by the truck']) {
   if (!want(how[0] === 's' ? 'wind' : 'truck')) continue;

@@ -20,7 +20,7 @@ Vertex colour is data, not colour. Traffic: red = paint, green = head lamp, blue
 
 ## Trees and surfaces
 
-    node $A/trees.mjs ez/package public/models/trees.bin          # EZ-Tree (npm pack @dgreenheck/ez-tree), two detail levels each
+    node $A/trees.mjs ez/package public/models/trees.bin          # broadleaf trees from EZ-Tree (npm pack @dgreenheck/ez-tree), pines and shrubs grown by the script itself; two detail levels each
     venv/bin/python $A/sprays.py …                                # leafy twigs and grass clumps, rendered from photographed leaves; see the top of the file
     venv/bin/python -I $A/atlas.py …                              # packs those into public/tex/twigs, twigs_n and blades
     venv/bin/python -I $A/surfaces.py tex/src public/tex           # ambientCG 1K-JPG folders, one per asset id listed in the script

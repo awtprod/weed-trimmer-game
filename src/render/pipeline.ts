@@ -4,6 +4,7 @@ import { GLSL_SANE, GLSL_SPOT } from './guard';
 import { GLSL_ARC } from '../storm/arcs';
 import { ATMOS_FRAG, GLSL_HAZE } from '../storm/atmos.glsl';
 import { DUST, GLSL_DUST } from '../storm/dust';
+import { GLSL_SHINE, SHINE } from '../storm/shine';
 import { Pass } from './pass';
 import { GLSL_HEAR, Steady, WIRE } from './steady';
 
@@ -19,6 +20,12 @@ ${GLSL_SPOT}
 ${GLSL_HEAR}
 ${GLSL_DUST}
 ${GLSL_ARC}
+${GLSL_SHINE}
+vec3 roll(ivec3 v){ uvec3 q = uvec3(v) * 1664525u + 1013904223u; q.x += q.y * q.z; q.y += q.z * q.x; q.z += q.x * q.y; q ^= q >> 16u; q.x += q.y * q.z; q.y += q.z * q.x; q.z += q.x * q.y; return vec3(q) / 4294967295.0; }
+// Drops on a wet road, one at a time in every square of a net and each time somewhere else in it: a fleck where it hits, then a ring that widens and is gone. px: how much of a square one pixel covers. Too small to be told apart, they are their average.
+float falls(vec2 p, float t, float px){
+  if (px > 0.5) return 0.10; vec2 i = floor(p); float u = t + roll(ivec3(i, 9)).x, n = floor(u), k = u - n; vec3 b = roll(ivec3(i, int(n))); float r = length(p - i - 0.22 - 0.56 * b.xy), w = 0.045 + 0.7 * px;
+  return mix(smoothstep(w + 0.06, w * 0.4, r) * smoothstep(0.45, 0.05, k) + 0.55 * smoothstep(w, 0.0, abs(r - 0.06 - 0.30 * k)) * (1.0 - k), 0.10, smoothstep(0.12, 0.5, px)); }
 float lin(float d){ return uNear * uFar / (uFar - d * (uFar - uNear)); }
 float occ(float z){
   float s = 0.0, w = 0.0;
@@ -113,18 +120,21 @@ void main(){
     }
     float wet = clamp(sc.a - 1.0, 0.0, 1.0);
     if (wet > 0.02 && uSsr > 0.5 && t < 140.0){
-      vec3 P = uCam + v; vec2 rp = P.xz * 1.1; float k = uRain * (1.0 - smoothstep(5.0, 45.0, t));
+      vec3 P = uCam + v; vec2 rp = P.xz * 1.1, wk = P.xz - uWake.xy; float k = uRain * (1.0 - smoothstep(5.0, 45.0, t)) + 1.8 * uWake.w * exp(-dot(wk, wk) / 40.0);
       vec3 nn = normalize(vec3((textureLod(uNoise3, vec3(rp, uTime * 0.9), 0.0).r - 0.5) * 0.10 * k + (textureLod(uNoise3, vec3(P.xz * 0.9, 0.3), 0.0).g - 0.5) * 0.05 * (1.0 - wet), 1.0, (textureLod(uNoise3, vec3(rp + 0.37, uTime * 0.9), 0.0).r - 0.5) * 0.10 * k));
       vec3 rr = reflect(rd, nn); rr.y = abs(rr.y) + 0.01;
       float F = 0.03 + 0.97 * pow(1.0 - clamp(-dot(rd, nn), 0.0, 1.0), 5.0);
       c = mix(c, mirror(P + vec3(0.0, 0.04, 0.0), normalize(rr)), clamp(F * wet * 1.15, 0.0, 0.92));
-      // A power flash stands on its head in the wet road.
+      // So do lamps, and lightning: in a wet road they are streaks.
+      { vec3 r = normalize(rr); vec3 s = shine(P, r); if (uFlash > 0.02) s += vec3(0.62, 0.70, 0.95) * uFlash * 1.5 * streak(r, vec3(uFlashDir.x, max(r.y, 0.05), uFlashDir.z), 0.05) * smoothstep(0.55, 0.25, r.y); c += s * wet * (0.10 + 0.9 * F); }
+      // A power flash stands on its head in it.
       if (arcs()) for (int i = 0; i < 3; i++){ vec3 l = uArc[i].xyz - P; float q = length(l); c += uArcCol[i] * uArc[i].w * 0.0022 * wet * (0.25 + F) * pow(max(0.0, dot(normalize(rr), l / q)), 160.0) * smoothstep(420.0, 120.0, q); }
     }
     // In heavy rain the road dances. Each drop throws up a little crown, and further off they run together into a pale skin.
     if (wet > 0.02 && uPour > 0.3){
-      vec3 P = uCam + v; float hit = smoothstep(0.52, 0.74, textureLod(uNoise3, vec3(P.xz * 2.3, uTime * 3.7), 0.0).r) * smoothstep(0.40, 0.66, textureLod(uNoise3, vec3(P.xz * 7.1 + 0.4, uTime * 6.1), 0.0).r);
-      c = mix(c, uHorizon * 0.62 + uCloudLight * 0.35, wet * smoothstep(0.3, 1.0, uPour) * mix(0.75 * hit, 0.17, smoothstep(6.0, 26.0, t)) * smoothstep(1.0, 4.0, t));
+      vec2 P = uCam.xz + v.xz; float px = max(length(dFdx(P)), length(dFdy(P)));
+      float hit = min(1.0, falls(P * 6.3, uTime * 6.0, px * 6.3) + falls(mat2(0.79, 0.61, -0.61, 0.79) * P * 9.1, uTime * 7.3 + 0.4, px * 9.1));
+      c = mix(c, uHorizon * 0.62 + uCloudLight * 0.35, wet * smoothstep(0.3, 1.0, uPour) * mix(0.8 * hit, 0.15, smoothstep(6.0, 26.0, t)) * smoothstep(1.0, 4.0, t));
     }
     if (uDusty > 0.5 && t < 165.0){ vec4 q = dusted(uCam + v, rd, t); c = mix(c, q.rgb, q.a); }
     // By the light of a power flash. What colour a thing is follows from how bright it looks in the light there is.
@@ -464,7 +474,7 @@ export class View {
       ...haze(), uScene: { value: null }, uDepth: { value: null }, uAtmos: { value: null }, uAtmosSize: { value: new THREE.Vector2() },
       uInvViewProj: { value: this.invJ }, uCam: { value: this.pos }, uFar: { value: 1 }, uNear: { value: 1 }, uSpot: { value: new THREE.Vector2() },
     });
-    Object.assign(this.pComp.u, DUST, { uTPos: U.uTPos, uTTop: U.uTTop, uCell: U.uCell, uPatch: U.uPatch, uOpen: U.uOpen, uShade: U.uShade, uAo: { value: null }, uAoOn: { value: 0 }, uAoPx: { value: new THREE.Vector2() }, uViewProj: { value: this.vpJ }, uTime: U.uTime, uBow: U.uBow, uPour: U.uPour, uLit: U.uLit, uArc: U.uArc, uArcCol: U.uArcCol, uMurk: U.uMurk, uNoise3: U.uNoise3, uSsr: { value: 0 } });
+    Object.assign(this.pComp.u, DUST, SHINE, { uTPos: U.uTPos, uTTop: U.uTTop, uCell: U.uCell, uPatch: U.uPatch, uOpen: U.uOpen, uShade: U.uShade, uAo: { value: null }, uAoOn: { value: 0 }, uAoPx: { value: new THREE.Vector2() }, uViewProj: { value: this.vpJ }, uTime: U.uTime, uBow: U.uBow, uPour: U.uPour, uLit: U.uLit, uArc: U.uArc, uArcCol: U.uArcCol, uMurk: U.uMurk, uNoise3: U.uNoise3, uSsr: { value: 0 } });
     this.pAo = new Pass(AO, { uDepth: { value: null }, uInvProj: { value: new THREE.Matrix4() }, uPx: { value: new THREE.Vector2() }, uScale: { value: 1 }, uFar: { value: 1 }, uNear: { value: 1 }, uN: { value: 8 }, uTurn: { value: 0 } });
     this.pFinal = new Pass(FINAL, {
       uTex: { value: null }, uBloom: { value: null }, uBloomAmt: { value: 0.5 }, uTime2: { value: 0 }, ...GRADES(), uLens: { value: 0 },
@@ -592,8 +602,9 @@ export class View {
     const a = this.pAtmos.u;
     a.uDepth.value = this.scene.depthTexture;
     a.uFrame.value = this.frame++;
-    a.uSkySteps.value = Math.round(this.opts.skySteps * this.care);
-    a.uFunnelSteps.value = Math.round(this.opts.funnelSteps * this.care) + (U.uTwin.value.w > 0.02 ? 10 : 0); // a thin second funnel is easily missed with few
+    const care = this.care * (1 - 0.32 * U.uVeil.value); // behind heavy rain nobody can tell a fine lump of cloud from a coarse one
+    a.uSkySteps.value = Math.round(this.opts.skySteps * care);
+    a.uFunnelSteps.value = Math.round(this.opts.funnelSteps * care) + (U.uTwin.value.w > 0.02 ? 10 : 0); // a thin second funnel is easily missed with few
     // Eight spots spread evenly over a pixel, in turn.
     const J = this.frame % 8 + 1, van = (n: number, b: number) => { let f = 1, v = 0; for (; n; n = Math.floor(n / b)) v += (f /= b) * (n % b); return v - 0.5; };
     (a.uShift.value as THREE.Vector2).set(van(J, 2) / atmos.width, van(J, 3) / atmos.height);

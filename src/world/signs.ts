@@ -218,11 +218,19 @@ export class Signs {
     const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55 });
     mat.onBeforeCompile = (s) => {
       swings(s);
-      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aRect; varying float vFace;')
-        .replace('#include <uv_vertex>', '#include <uv_vertex>\nvMapUv = aRect.xy + uv * aRect.zw; vFace = normal.z;');
+      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aRect; varying float vFace; varying vec3 vBack;')
+        .replace('#include <uv_vertex>', '#include <uv_vertex>\nvMapUv = aRect.xy + uv * aRect.zw; vFace = normal.z; { vec2 z = vec2(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz)); vBack = vec3((uv - 0.5) * z, z.x); }');
       s.fragmentShader = s.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying float vFace;')
-        .replace('#include <map_fragment>', 'if (vFace > 0.5) diffuseColor *= texture2D(map, vMapUv, uLod * 2.0); else diffuseColor.rgb = vec3(0.32, 0.33, 0.33);')
+        .replace('#include <common>', `#include <common>
+varying float vFace; varying vec3 vBack;
+/** What a sign is behind: bare metal, and on a billboard weathered boards side by side, no two of one grey, with dark gaps between them and rain stains running down. */
+vec3 behind(){
+  if (vBack.z < 5.0) return vec3(0.32, 0.33, 0.33);
+  vec2 q = vec2(vBack.x / 1.22, vBack.y / 2.4 + 9.0), i = floor(q), e = (0.5 - abs(q - i - 0.5)) * vec2(1.22, 2.4); float n = fract(sin(dot(i, vec2(12.9898, 78.233))) * 43758.5453), px = fwidth(vBack.x) + fwidth(vBack.y) + 1e-4;
+  float run = fract(sin(floor(vBack.x * 9.0) * 41.7) * 917.3) * smoothstep(-2.2, 2.0, vBack.y) * exp(-px * 14.0);
+  return mix(vec3(0.150, 0.141, 0.128), vec3(0.235, 0.226, 0.212), n) * (1.0 - 0.28 * run) * (1.0 - 0.7 * smoothstep(0.022 + px, 0.0, min(e.x, e.y)) * min(1.0, 0.03 / px));
+}`)
+        .replace('#include <map_fragment>', 'if (vFace > 0.5) diffuseColor *= texture2D(map, vMapUv, uLod * 2.0); else diffuseColor.rgb = behind();')
         .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += diffuseColor.rgb * 0.06;');
     };
     this.mesh = new THREE.InstancedMesh(geo, mat, this.list.length);

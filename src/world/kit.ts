@@ -193,12 +193,40 @@ export function ranch(f: PartField, r: Rng, x: number, y: number, z: number, rot
   return b.st;
 }
 
-export function barn(f: PartField, r: Rng, x: number, y: number, z: number, rot: number): Structure {
+/** The one with a raised middle: a tall narrow hall for the hay with a low shed along each side. */
+function hallBarn(b: Builder, w: number, d: number, col: string, roof: string) {
+  const h = 6.6, a = 2.7, low = 2.7, up = 4.5, rise = 2.6, n = Math.round(d / 2.6), sl = Math.atan2(up - low, a), sw = hypot(a, up - low) + 0.35, X = w / 2 + a;
+  for (const s of [-1, 1]) {
+    wall(b, (s * w) / 2, -d / 2, (s * w) / 2, d / 2, up - 0.4, h - up + 0.4, Tex.BarnWood, col, 2.6);
+    wall(b, s * X, -d / 2, s * X, d / 2, 0, low, Tex.BarnWood, col, 2.6);
+    for (let i = 0; i < n; i++) b.box(s * (w / 2 + a / 2 + 0.12), (low + up) / 2 + 0.06, -(d + 0.7) / 2 + ((i + 0.5) / n) * (d + 0.7), sw, 0.12, (d + 0.7) / n, Tex.Corrugated, roof, { rz: -s * sl, hold: 32, flap: { free: s > 0 ? '+x' : '-x', to: '+y', far: 0.09 } });
+    const z = (s * d) / 2;
+    wall(b, -w / 2, z, -1.9, z, 0, h, Tex.BarnWood, col, 2.3);
+    wall(b, 1.9, z, w / 2, z, 0, h, Tex.BarnWood, col, 2.3);
+    b.box(0, 3.9 + (h - 3.9) / 2, z, 3.8, h - 3.9, 0.18, Tex.BarnWood, col, { hold: 38 });
+    // The ends of the sheds, sawn off in steps below their roofs.
+    for (const q of [-1, 1]) {
+      for (let i = 0; i < 3; i++) { const t = low + (up - low) * ((i + 0.35) / 3); b.box(q * (X - (a * (i + 0.5)) / 3), t / 2, z, a / 3, t, 0.14, Tex.BarnWood, col, { hold: 37 }); }
+      b.box(q * (w / 2 + a / 2 + 0.1), (low + up) / 2 - 0.08, s * (d / 2 + 0.1), sw, 0.2, 0.07, Tex.Plain, TRIM, { rz: -q * sl, hold: 32 });
+      b.box(q * 0.95, 1.95, s * (d / 2 + 0.12), 1.86, 3.8, 0.12, Tex.BarnWood, col, { hold: 33, shake: 0.03 });
+      for (const k of [-1, 1]) b.box(q * 0.95, 1.95, s * (d / 2 + 0.2), 0.15, 4.2, 0.06, Tex.Plain, TRIM, { rz: 0.44 * k, hold: 33 });
+    }
+    b.box(0, h + 0.5, s * (d / 2 + 0.14), 1.5, 1.7, 0.1, Tex.BarnWood, '#3a2620', { hold: 36 });
+    b.box(0, h + rise - 0.1, s * (d / 2 + 0.7), 0.16, 0.2, 1.5, Tex.BarnWood, '#4a3a30', { hold: 34 });
+  }
+  gable(b, 0, h, 0, w, d, rise, roof, Tex.BarnWood, col, Tex.Corrugated);
+  b.collide(0, 0, X, d / 2, 8.6, 1e6);
+  return b.st;
+}
+
+/** `hall`: with a raised middle instead of the broken roof. */
+export function barn(f: PartField, r: Rng, x: number, y: number, z: number, rot: number, hall = false): Structure {
   const b = new Builder(f, 'barn', x, y, z, rot, 15);
   const red = r.chance(0.7);
   const col = red ? r.pick(['#9a3328', '#8a2f27', '#a53c2c']) : r.pick(['#d9d6cc', '#8b8478']);
   const w = r.range(11, 14);
   const d = r.range(16, 21);
+  if (hall) return hallBarn(b, w * 0.6, d, col, red ? '#b9bcb8' : '#7f3a30');
   const h = 4.4;
   wall(b, -w / 2, -d / 2, -w / 2, d / 2, 0, h, Tex.BarnWood, col, 2.3);
   wall(b, w / 2, -d / 2, w / 2, d / 2, 0, h, Tex.BarnWood, col, 2.3);
@@ -254,6 +282,39 @@ export function silo(f: PartField, r: Rng, x: number, y: number, z: number): Str
   b.add('cone', 0, n * 2.4 + 0.8, 0, R + 0.3, 1.6, R + 0.3, Tex.Corrugated, '#aeb4b1', { hold: 36, shake: 0.05 });
   b.box(R / 2 + 0.12, n * 1.2, 0, 0.1, n * 2.4, 0.5, Tex.Plain, '#6d716e');
   b.collide(0, 0, R / 2, 0, n * 2.4, 1e6);
+  return b.st;
+}
+
+/** The tall round one beside a barn: concrete staves held by hoops under a tin dome, or blue steel with a white band, and a chute up its side. */
+export function stave(f: PartField, x: number, y: number, z: number, rot: number, H: number, blue: boolean): Structure {
+  const b = new Builder(f, 'silo', x, y, z, rot, 4), D = blue ? 6.2 : 5.2, n = 6, h = H / n;
+  for (let i = 0; i < n; i++) {
+    b.add('cyl', 0, (i + 0.5) * h, 0, D, h, D, blue ? Tex.Plain : Tex.Concrete, blue ? (i === n - 1 ? '#d9dcd8' : '#1f3f63') : '#c9c4b5', { hold: 74 - i * 5 });
+    b.add('cyl', 0, (i + 0.5) * h, 0, D + 0.08, 0.09, D + 0.08, Tex.Plain, blue ? '#2c5580' : '#7c776b', { hold: 74 - i * 5 });
+  }
+  b.add('ball', 0, H - 0.05, 0, D * 1.01, D * (blue ? 0.34 : 0.72), D * 1.01, Tex.Corrugated, blue ? '#d9dcd8' : '#b4b9b6', { hold: 37, shake: 0.03 });
+  b.box(D / 2 + 0.3, H / 2 - 0.3, 0, 0.72, H - 0.8, 0.8, blue ? Tex.Plain : Tex.Corrugated, blue ? '#d9dcd8' : '#a4a9a5', { hold: 44 });
+  b.collide(0, 0, D / 2, 0, H, 1e6);
+  return b.st;
+}
+
+/** A grain leg: a bucket lift in a lattice tower, with spouts running from its head to the roofs of the bins, `to`, places in the world. The tallest thing for miles. */
+export function leg(f: PartField, x: number, y: number, z: number, rot: number, to: { x: number; y: number; z: number }[]): Structure {
+  const b = new Builder(f, 'leg', x, y, z, rot, 4), top = Math.max(...to.map((q) => q.y)) - y, reach = Math.max(...to.map((q) => hypot(q.x - x, q.z - z))), H = top + Math.max(6, reach * 0.62) + 2, n = 6, h = H / n, w = 0.85, G = '#a9afab', c = Math.cos(rot), s = Math.sin(rot);
+  for (let i = 0; i < n; i++) {
+    const o = { hold: 74 - i * 3 }, m = (i + 0.5) * h;
+    for (const p of [-1, 1]) for (const q of [-1, 1]) b.box(p * w, m, q * w, 0.1, h + 0.02, 0.1, Tex.Plain, G, o);
+    for (const q of [-1, 1]) { const t = Math.atan2(2 * w, h) * (i % 2 ? q : -q), l = hypot(2 * w, h); b.box(0, m, q * w, 0.06, l, 0.06, Tex.Plain, G, { ...o, rz: t }); b.box(q * w, m, 0, 0.06, l, 0.06, Tex.Plain, G, { ...o, rx: t }); b.box(q * 0.3, m, 0, 0.3, h + 0.02, 0.42, Tex.Corrugated, '#c3c8c4', o); }
+    b.box(0, (i + 1) * h - 0.05, 0, 2 * w + 0.1, 0.08, 2 * w + 0.1, Tex.Plain, '#8d938f', o);
+  }
+  b.box(0, H + 0.75, 0, 1.6, 1.5, 0.9, Tex.Corrugated, '#c3c8c4', { hold: 48 });
+  b.add('prism', 0, H + 1.8, 0, 1.6, 0.6, 0.9, Tex.Corrugated, '#b2b7b3', { hold: 46 });
+  b.box(0, 0.6, 0, 1.5, 1.2, 1.1, Tex.Corrugated, '#8f9591', { hold: 60 });
+  for (const q of to) {
+    const dx = q.x - x, dz = q.z - z, ex = dx * c - dz * s, ez = dx * s + dz * c, ey = q.y - y, y0 = H + 0.3, l = Math.hypot(ex, ey - y0, ez);
+    b.add('cyl', ex / 2, (y0 + ey) / 2, ez / 2, 0.3, l, 0.3, Tex.Corrugated, '#b9beba', { rx: Math.acos((y0 - ey) / l), ry: Math.atan2(-ex, -ez), hold: 42, shake: 0.03 });
+  }
+  b.collide(0, 0, w + 0.1, w + 0.1, H, 6e4);
   return b.st;
 }
 

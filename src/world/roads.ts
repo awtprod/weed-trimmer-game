@@ -340,6 +340,12 @@ export class RoadNet {
     this.hash.query(x, z, reach, (s) => (s.x - x) ** 2 + (s.z - z) ** 2 < reach * reach && f(s));
   }
 
+  /** How far a road lies below itself 36 m to either side: 0 on the level or a rise, 1 in a hollow where the water gathers. */
+  sag(road: Road, i: number) {
+    const ss = road.samples, n = ss.length - 1, y = (k: number) => ss[road.closed ? ((k % n) + n) % n : clamp(k, 0, n)].y;
+    return clamp(((y(i - 9) + y(i + 9)) / 2 - y(i)) / 0.45, 0, 1);
+  }
+
   /** Closest road within `reach` metres. */
   nearest(x: number, z: number, reach = 24, only?: Road): RoadHit | null {
     let best: RoadSample | null = null;

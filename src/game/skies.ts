@@ -98,7 +98,7 @@ export class Skies {
     if (on) this.send();
   }
   /** The parent storm is of this kind from now on. */
-  turn(form: FormId, mood: MoodId = this.g.light.id, first = false) {
+  turn(form: FormId, mood: MoodId = this.g.light.id, first = false, now = true) {
     const l = [...(FORM[form] ?? MIX)];
     // The first time through it builds up in order. After that it comes as it comes, only never straight into the worst.
     if (!first) for (let i = l.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [l[i], l[j]] = [l[j], l[i]]; }
@@ -107,7 +107,7 @@ export class Skies {
     this.list = mood === 'dust' ? l.filter((q) => q !== 'cover' && q !== 'pour') : l;
     this.at = 0;
     this.form = form;
-    this.g.light.air = HABIT[form].haze;
+    this.g.light.lean({ air: HABIT[form].haze }, now);
   }
   /** Picks what comes next and sets it off out of the core, so that its edge gets to the truck when this lull is over. It passes the storm on its right side and leaves behind the truck. */
   private send() {
@@ -210,8 +210,9 @@ export class Skies {
     const base = eye || this.id === 'dry' ? 0 : this.live ? Math.min(0.9, m.rain * m.rain * 0.8 * H.wet + (this.form === 'hp' ? 0.12 : 0)) : m.rain;
     const wave = smooth(-0.1, 0.9, Math.sin(g.time * 0.23) + 0.5 * Math.sin(g.time * 0.41 + 1)), wrap = this.live ? H.wrap * wave * t.strength * t.layers.fun : 0;
     const veil = eye ? 0 : Math.max(this.murk ? 1 : 0, (s?.veil ?? 0) * over * film, wrap * film);
-    wx.rainAmount = Math.max(base, s ? s.rain * over : 0, this.murk ? 0.95 : 0);
-    wx.hailAmount = s ? s.hail * over : this.live ? 0 : m.hail;
+    // It never sets in or lets up from one moment to the next.
+    wx.rainAmount = damp(wx.rainAmount, Math.max(base, s ? s.rain * over : 0, this.murk ? 0.95 : 0), 1.6, dt);
+    wx.hailAmount = damp(wx.hailAmount, s ? s.hail * over : this.live ? 0 : m.hail, 1.6, dt);
     wx.hailCm = damp(wx.hailCm, s && s.hail && !s.stones ? s.cm : 1.7, 3, dt);
     this.stones.cm = s?.cm ?? 4;
     this.stones.rate = (s?.stones ?? 0) * over;

@@ -98,6 +98,12 @@ export class Tornado {
   brewing = false;
   /** Seconds the funnel takes to come all the way down. */
   private slow = 9;
+  /** How far gone a dying one is, 0..1. It is drawn out into a rope that writhes, its foot comes up off the ground, and the rest goes up into the cloud. */
+  private gone = 0;
+  /** How fast the storm drifts away from the truck between two of them, m/s. */
+  private roam = 0;
+  /** It does none of that but whips up into the cloud, to come down again somewhere else. */
+  private sly = false;
   /** What it stands on right now, how much of that is loose, and its colour against the dust of the place. */
   private readonly soil = { r: 1, g: 1, b: 1, much: 1 };
   /** Peak wind right now, m/s. */
@@ -119,6 +125,8 @@ export class Tornado {
     this.z = z;
     Object.assign(this.layers, { wall: lerp(0.3, 1, born), dust: strength * born, fun: strength * born });
     this.brewing = strength < 0.5;
+    this.sly = false;
+    this.gone = this.roam = 0;
     this.slow = 9;
     this.shape = this.sized(shape);
     this.target = this.sized(shape);
@@ -139,9 +147,10 @@ export class Tornado {
   become(kind: FormId, now = true, plain = false) {
     this.kind = kind;
     this.toward = plain ? { ...FORMS[kind] } : build(kind);
-    if (now) this.form = { ...this.toward, stack: [...this.toward.stack] };
     this.size = SIZE[kind] ?? 1;
     this.target = this.sized(this.id);
+    if (!now) return; // it grows into it
+    this.form = { ...this.toward, stack: [...this.toward.stack] };
     if (this.strength < 0.05) this.shape = this.sized(this.id);
     this.write(0);
   }
@@ -156,18 +165,25 @@ export class Tornado {
     for (const f of ['r0', 'r1', 'rope', 'debris', 'dh'] as const) s[f] *= f === 'dh' ? Math.sqrt(k) : k;
     return s;
   }
-  /** Touches down again `gap` metres short of a truck at `s`, as something small that grows. */
-  redrop(s: number, dir: 1 | -1, gap: number) {
-    this.shape = this.sized('rope');
+  /** After the last has gone the same cloud makes another: it turns once more and lets its wall cloud down again, and nothing in the sky jumps. What comes of it comes down when `want` goes up. */
+  renew(shape: ShapeId) {
+    this.morph(shape);
+    this.brewing = true;
+    this.sly = false;
+    this.slow = 9;
+  }
+  /** Lifts off within a few seconds, for `redrop` to bring it down again. */
+  slip() {
+    this.want = 0;
+    this.sly = true;
+    this.target = this.sized('rope');
+  }
+  /** Touches down again wherever the storm has got to by now, as something small that grows. While it was up there the storm came on to about 80 m from the truck. */
+  redrop() {
     this.morph('cone');
     this.want = 1;
     this.slow = 6;
     this.lungeT = Math.max(this.lungeT, 10);
-    if (!this.chase) return;
-    this.s = s - dir * (gap + this.core);
-    const a = this.world.land.roads.at(this.chase.road, this.s);
-    this.x = a.x;
-    this.z = a.z;
   }
   /** Lets it change shape by itself, `first` seconds from now. */
   live(life: Life | null, first = 0) {
@@ -188,10 +204,11 @@ export class Tornado {
    */
   private grow(dt: number) {
     const L = this.layers, up = this.want > 0.5, to = (v: number, goal: number, rate: number) => (v < goal ? Math.min(goal, v + rate * dt) : Math.max(goal, v - rate * dt));
-    if (up) this.brewing = false;
+    if (up) this.brewing = this.sly = false;
+    this.gone = up || this.brewing || this.sly ? Math.max(0, this.gone - dt * 0.3) : Math.min(1, this.gone + dt / 15);
     L.wall = to(L.wall, up || this.brewing ? 1 : 0.2, up || this.brewing ? 0.11 : 0.04);
-    L.dust = to(L.dust, this.strength, up ? 0.24 : 0.5);
-    L.fun = to(L.fun, !up ? 0 : L.dust > 0.4 ? 1 : L.fun, up ? 1 / this.slow : 0.3);
+    L.dust = to(L.dust, this.strength, up ? 0.24 : this.sly ? 0.5 : 0.14);
+    L.fun = to(L.fun, !up ? 0 : L.dust > 0.4 ? 1 : L.fun, up ? 1 / this.slow : this.sly ? 0.3 : this.gone < 0.15 ? 0.04 : 0.1);
   }
   private age(dt: number) {
     const L = this.life;
@@ -258,7 +275,7 @@ export class Tornado {
     this.age(dt);
     { const q = 1 - Math.exp(-0.05 * dt); for (const f of FORM_KEYS) this.form[f] = lerp(this.form[f], this.toward[f], q); const a = this.form.stack, b = this.toward.stack; for (let i = 0; i < a.length; i++) a[i] = lerp(a[i], b[i], q); }
     const was = this.core;
-    const k = 1 - Math.exp(-0.3 * dt);
+    const k = 1 - Math.exp((this.gone > 0 ? -0.45 : -0.3) * dt);
     for (const f of ['r0', 'r1', 'h', 'tip', 'rope', 'debris', 'dh', 'power', 'ground', 'sub', 'spin'] as const) this.shape[f] = lerp(this.shape[f], this.target[f], k);
     // It grows away from the truck, not over it: the near edge stays where it was.
     const grew = this.core - was;
@@ -286,7 +303,9 @@ export class Tornado {
       // It keeps up with a clean run, sprints in a lunge, and only closes for good on mistakes.
       const cap = this.lunging > 0 ? Math.max(c.max, truck.v + 9) : c.max + clamp((gap - g) * 0.16, 0, 9);
       // It has a pace of its own, so speeding up opens the gap and slowing down closes it.
-      const v = clamp(lerp(c.max * 0.8, truck.v, this.lunging > 0 ? 0.8 : 0.35) + (gap - g) * 0.14, c.min, cap);
+      let v = clamp(lerp(c.max * 0.8, truck.v, this.lunging > 0 ? 0.8 : 0.35) + (gap - g) * 0.14, c.min, cap);
+      // Up in the cloud there is nothing to be seen of it, and the storm comes on to where it will be back.
+      if (this.sly && this.layers.fun < 0.15) v = clamp(truck.v + (gap - 80) * 0.7, -30, 70);
       let ahead = truck.s == null ? -1 : (truck.s - this.s) * c.dir;
       if (c.road.closed && truck.s != null) ahead = ((((ahead + c.road.length / 2) % c.road.length) + c.road.length) % c.road.length) - c.road.length / 2;
       // Leaving the road or slipping past it does not get you out of this.
@@ -327,6 +346,12 @@ export class Tornado {
       this.speed = damp(this.speed, 9 + Math.sin(this.t * 0.13) * 4 + (d > 1100 ? 9 : 0), 0.5, dt);
       this.x += Math.sin(this.heading) * this.speed * dt;
       this.z += Math.cos(this.heading) * this.speed * dt;
+      // With nothing on the ground the storm drifts to where the next one will be in reach of the truck, near but not on top of it, and over the county.
+      const free = 1 - Math.min(1, this.layers.fun * 4), go = this.want < 0.5 ? clamp((clamp(d, 680, 950) - d) * 0.3, -110, 42) * free : 0, l = d || 1;
+      this.roam = damp(this.roam, go, 0.8, dt);
+      this.x += ((this.x - truck.x) / l) * this.roam * dt;
+      this.z += ((this.z - truck.z) / l) * this.roam * dt;
+      if (this.want < 0.5) { this.x += (clamp(this.x, -2600, 2600) - this.x) * 0.3 * dt; this.z += (clamp(this.z, -2600, 2600) - this.z) * 0.3 * dt; }
     }
     this.write(dt, (this.x - px) / Math.max(dt, 1e-4), (this.z - pz) / Math.max(dt, 1e-4));
   }
@@ -397,7 +422,8 @@ export class Tornado {
     this.dip = Math.max(0, this.dip - dt);
     const lift = (this.dip > 0 ? Math.sin((this.dip / 5) * Math.PI) * 0.5 : 0) + 0.1 * Math.max(0, Math.sin(t * 0.23 + 1) - 0.4);
     const beat = calm * (0.65 * Math.sin(t * 0.26) + 0.35 * Math.sin(t * 0.61)), w0 = 1 - 0.06 * beat, w1 = 1 + calm * 0.05 * Math.sin(t * 0.09 + 1);
-    U.uTR.value.set(s.r0 * w0, s.r1 * w1, h, this.strength);
+    const thin = 1 - 0.45 * this.gone;
+    U.uTR.value.set(s.r0 * w0 * thin, s.r1 * w1 * thin, h, this.strength);
     // Its strength comes and goes. It draws in as it strengthens, a rush of inflow comes first, and a dying one breathes out along the ground.
     const rc0 = s.r0 * 1.4 + 12, dying = this.want < 0.5 && this.strength > 0.04 ? 1 : 0;
     this.peak = Math.min(95, 50 + rc0 * 0.22) * (1 + 0.1 * beat) * (1 - 0.14 * Math.min(1, s.sub * this.strength)); // the vortices bring their own share
@@ -422,8 +448,8 @@ export class Tornado {
     U.uRainDir.value.set(ax * 0.2 - az * 0.98, az * 0.2 + ax * 0.98).normalize();
     this.stir(dt);
     const L = this.layers, big = 0.72 + 0.28 * this.soil.much, bare = 1 - L.fun; // with no funnel over it yet, a wide loose whirl of dust is all there is
-    U.uTShape.value.set(s.rope * (1 + 0.2 * Math.sin(t * 0.13)), t * 0.45, Math.max(s.debris, 46 * bare) * big * (0.45 + 0.55 * L.dust) * (1 + 0.08 * Math.sin(t * 0.31)), Math.max(s.dh, 52 * bare) * big * big * (0.3 + 0.7 * L.dust) * (1 + 0.12 * Math.sin(t * 0.23 + 1)));
-    U.uLife.value.set(L.wall, L.dust * Math.min(1.15, 0.35 + 0.65 * this.soil.much) * (1 + 0.5 * bare), Math.min(1, L.fun * 3), calm * (1 - 0.6 * F.smooth) * this.rag);
+    U.uTShape.value.set(s.rope * (1 + 0.2 * Math.sin(t * 0.13)) * (1 + 0.8 * this.gone), t * 0.45, Math.max(s.debris, 46 * bare) * big * (0.45 + 0.55 * L.dust) * (1 + 0.08 * Math.sin(t * 0.31)), Math.max(s.dh, 52 * bare) * big * big * (0.3 + 0.7 * L.dust) * (1 + 0.12 * Math.sin(t * 0.23 + 1)));
+    U.uLife.value.set(L.wall, L.dust * Math.min(1.15, 0.35 + 0.65 * this.soil.much) * (1 + 0.5 * bare), Math.min(1, L.fun * 3), calm * (1 - 0.6 * F.smooth) * this.rag * (1 - 0.6 * U.uVeil.value));
     U.uTRot.value.x += dt * s.spin;
     U.uTRot.value.y = s.power;
     // Below zero there is nothing of it below the wall cloud.

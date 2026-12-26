@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { hypot } from '../core/math';
-import { GLSL_GRAIN, GLSL_HAIL, GLSL_STORM, linkStorm, U } from '../storm/shared';
+import { clamp, hypot } from '../core/math';
+import { GLSL_GRAIN, GLSL_HAIL, GLSL_STORM, hollowAt, linkStorm, U } from '../storm/shared';
 import { CELL, GRID, Land } from './land';
 import { GLSL_SURF, Surfaces, Tex } from './textures';
 import { HALF, Road, RoadSample, WORLD } from './roads';
@@ -13,6 +13,11 @@ vec4 heightAt4(vec2 p){
 }
 vec2 heightAt(vec2 p){ return heightAt4(p).rg; }
 vec4 landAt(vec2 p){ return texture(uLand, (p + ${HALF.toFixed(1)}) / ${WORLD.toFixed(1)}); }
+// Every pass of a planter or a combine comes out a little lighter or darker than the next, and so does every row in it. row: metres across them; wide: how wide one is; px: how much of
+// that a pixel covers, for they go before they get too thin to draw. -0.5 to 0.5.
+float strip(float row, float wide, float px){ return (fract(sin(floor(row / wide) * 12.9898) * 43758.5453) - 0.5) * (1.0 - smoothstep(0.3, 0.8, px / wide)); }
+// The two together for a crop: 1 wheat, 2 corn, 3 turned soil, 4 stubble.
+float rows(int t, float row, float px){ return 1.0 + (t == 1 ? 0.16 * strip(row, 12.0, px) : t == 2 ? 0.2 * strip(row, 9.5, px) + 0.16 * strip(row, 0.95, px) : t == 3 ? 0.13 * strip(row, 8.8, px) : t == 4 ? 0.12 * strip(row, 7.0, px) : 0.0); }
 `;
 
 /** Cells across one ring, and slices round it. */
@@ -119,13 +124,13 @@ void lay(vec2 p, float L, float sc, float k, bool dual, out vec3 c, out vec4 nr)
   if (w < 0.99){ c += sColG(u, L, gdx / sc, gdy / sc) * (1.0 - w); nr += sNrmG(u, L, gdx / sc, gdy / sc) * (1.0 - w); }
   if (w > 0.01){ vec2 a = TURN * gdx / s2, b = TURN * gdy / s2; c += sColG(q, L, a, b) * w; vec4 n = sNrmG(q, L, a, b); n.xy = n.xy * TURN; nr += n * w; } }
 vec3 fieldCol(int t, vec2 p, float dir, float n, float n2, float fine, float dist){
-  float row = dir > 0.5 ? p.x : p.y;
+  float row = dir > 0.5 ? p.x : p.y, px = fwidth(row), own = rows(t, row, px);
   float near = clamp(1.0 - dist / 160.0, 0.0, 1.0);
   if (t == 0) return mix(uPal[0], uPal[1], n2) * (0.65 + 0.6 * fine);
-  if (t == 1) return mix(uPal[2], uPal[3], n) * (0.7 + 0.45 * fine) * (1.0 - 0.22 * near * step(0.5, fract(row / 0.9)));
-  if (t == 2) return mix(uPal[4], uPal[5], n) * (0.6 + 0.6 * fine) * (0.72 + 0.38 * smoothstep(0.2, 0.5, abs(fract(row / 1.6) - 0.5)) );
-  if (t == 3) { float f = abs(fract(row / 1.1) - 0.5) * 2.0; return mix(uPal[6], uPal[7], mix(0.5, f, 0.35 + 0.65 * near)) * (0.65 + 0.55 * fine); }
-  if (t == 4) return mix(uPal[8], uPal[9], n) * (0.7 + 0.5 * fine) * (0.86 + 0.2 * step(0.5, fract(row / 7.0)));
+  if (t == 1) return own * mix(uPal[2], uPal[3], n) * (0.7 + 0.45 * fine) * (1.0 - 0.22 * near * step(0.5, fract(row / 0.9)));
+  if (t == 2) return own * mix(uPal[4], uPal[5], n) * (0.6 + 0.6 * fine) * mix(0.72 + 0.38 * smoothstep(0.2, 0.5, abs(fract(row / 0.95) - 0.5)), 0.85, smoothstep(0.25, 0.7, px / 0.95));
+  if (t == 3) { float f = abs(fract(row / 1.1) - 0.5) * 2.0; return own * mix(uPal[6], uPal[7], mix(0.5, f, (0.35 + 0.65 * near) * (1.0 - smoothstep(0.3, 0.8, px / 1.1)))) * (0.65 + 0.55 * fine); }
+  if (t == 4) return own * mix(uPal[8], uPal[9], n) * (0.7 + 0.5 * fine) * (0.86 + 0.2 * step(0.5, fract(row / 7.0)));
   // Mown once, then left: dead thatch showing through the green.
   return mix(mix(uPal[10], uPal[11], n), uPal[12], 0.7 * smoothstep(0.42, 0.72, fine * 0.65 + n * 0.45)) * (0.72 + 0.5 * fine);
 }`)
@@ -245,6 +250,14 @@ export function wornAt(x: number, s: number) {
   const q = Math.abs(x - trackAt(s)), g = (v: number) => Math.exp(-v * v);
   return -0.055 * g((q - 0.95) * 2.7) + 0.05 * g(q * 1.9) + 0.035 * g((q - 2.0) * 1.9) + 0.095 * g((Math.abs(x) - 3.25) * 2.1);
 }
+/** How much water stands in a puddle at a spot on a road, 0..1, as its shader has it. */
+export function puddleAt(land: Land, x: number, z: number) {
+  const q = U.uWet.value > 0.05 && land.roads.nearest(x, z, 5);
+  if (!q) return 0;
+  const e = (v: number) => Math.exp(-v * v), dirt = q.road.kind === 'dirt', t = Math.abs(q.side - trackAt(q.s)), a = Math.abs(q.side), sag = land.roads.sag(q.road, Math.round((q.s / q.road.length) * (q.road.samples.length - 1)));
+  const low = dirt ? 0.16 * (0.55 * e((t - 0.95) * 2.7) - 0.5 * e(t * 1.9) - 0.5 * e((a - 3.25) * 1.7)) : 0.055 * e((Math.abs(a - 2.1) - 0.85) * 2.2), k = clamp((0.5 - (hollowAt(x * 0.035, z * 0.035) - 0.09 * sag - low)) / 0.1, 0, 1);
+  return U.uWet.value * k * k * (3 - 2 * k);
+}
 const GLSL_WORN = /* glsl */ `
 float sq(float v){ return v * v; }
 float trackAt(float s){ return 0.26 * sin(s * 0.047) + 0.13 * sin(s * 0.131 + 1.7); }
@@ -272,18 +285,26 @@ export function buildRoads(land: Land, surf: Surfaces) {
     s.uniforms.uSurf = { value: surf.col };
     s.uniforms.uSurfN = { value: surf.nrm };
     s.vertexShader = s.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec4 aRoad; attribute vec2 aTan; varying vec4 vRoad; varying vec3 vW; varying vec2 vTan;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRoad = aRoad; vW = position; vTan = aTan;');
+      .replace('#include <common>', '#include <common>\nattribute vec4 aRoad; attribute float aSag; varying vec4 vRoad; varying vec3 vW; varying float vSag;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRoad = aRoad; vW = position; vSag = aSag;');
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>\nprecision highp sampler3D; uniform sampler3D uNoise3; ${GLSL_GRAIN}
- uniform float uWet; uniform vec3 uPal[23]; varying vec4 vRoad; varying vec3 vW; varying vec2 vTan; float gR; float gPud; vec2 gNx; uniform vec3 uSunDir;
+ uniform float uWet; uniform vec3 uPal[23]; varying vec4 vRoad; varying vec3 vW; varying float vSag; float gR; float gPud; vec2 gNx; uniform vec3 uSunDir;
 ${GLSL_SURF}
 ${GLSL_HAIL}
 ${GLSL_WORN}
-float crk(vec2 p, float w){ // edges of warped cells
+float crkE(vec2 p){ // how far from the edges of warped cells
   vec2 i = floor(p), f = fract(p); float a = 9.0, b = 9.0;
   for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++){ vec2 g = vec2(x, y); vec2 o = fract(sin(vec2(dot(i + g, vec2(127.1, 311.7)), dot(i + g, vec2(269.5, 183.3)))) * 43758.5); float d = length(g + o - f); if (d < a){ b = a; a = d; } else b = min(b, d); }
-  float e = b - a; return 1.0 - smoothstep(w, w + fwidth(e) + 0.01, e); }
+  return b - a; }
+float crk(vec2 p, float w){ float e = crkE(p); return 1.0 - smoothstep(w, w + fwidth(e) + 0.01, e); }
+// The share of a pixel that a stripe w metres to either side of d = 0 takes up, f being how wide a pixel is there.
+float bar(float d, float w, float f){ return clamp((min(d + 0.5 * f, w) - max(d - 0.5 * f, -w)) / f, 0.0, 1.0); }
+// Two tyres that left something behind, on one stretch in so many: how strong it is here. L: how long such a stretch is, k: the share of them that have any.
+float tracks(float x, float s, float L, float k, float seed, float w, float f, out float t){
+  float u = s / L, b = floor(u); vec2 h = h2r(vec2(b, seed)), q = h2r(vec2(b, seed + 5.4)); t = ((u - b) * L - 0.12 * L) / (L * (0.2 + 0.5 * h.y));
+  if (h.x > k || t < 0.0 || t > 1.0) return 0.0;
+  return bar(abs(x - (q.x > 0.5 ? 2.1 : -2.1) - (q.y - 0.5) * 1.3 - (h.y - 0.5) * 3.4 * t * t) - 0.76, w, f); }
 float aaL(float d, float w){ float f = fwidth(d) + 1e-4; return 1.0 - smoothstep(w - f, w + f, abs(d)); }`)
       .replace('#include <map_fragment>', `
 float x = vRoad.x, s = vRoad.y; int kind = int(floor(vRoad.z + 0.5)); float cr = vRoad.w;
@@ -297,7 +318,7 @@ float n = grainN(p, 0.021, 0.2).r, g = grainN(p, 1.9, 0.6).g;
 vec3 col; float L0 = kind == 1 ? ${Tex.Dirt}.0 : ${Tex.Asphalt}.0; float ts = kind == 1 ? 2.9 : 2.3;
 vec2 q2 = mat2(0.79, 0.61, -0.61, 0.79) * p / (ts * 1.41); float tw = smoothstep(0.4, 0.6, m);
 vec3 tc = mix(sCol(p / ts, L0), sCol(q2, L0), tw); vec4 tn = mix(sNrm(p / ts, L0), sNrm(q2, L0), tw); gNx = tn.xy * (kind == 1 ? 1.0 : 0.7);
-float low = 0.0;
+float low = 0.0, ruts = 0.0;
 if (kind == 1) {
   float big = grainN(p, 0.0083, 0.37).r, mid = grainN(p, 0.055, 0.66).r, bad = smoothstep(0.42, 0.6, big + (mid - 0.5) * 0.4), bare, hole, t2 = abs(x - trackAt(s));
   float crown = exp(-sq(t2 * 1.9)), bank = exp(-sq((abs(x) - 3.25) * 1.7));
@@ -337,16 +358,19 @@ if (kind == 1) {
   col *= 1.0 + 0.2 * worn;
   // Oil line down the middle of each lane, then repairs and cracking.
   col *= 1.0 - 0.22 * exp(-pow((abs(x) - 2.1) * 1.6, 2.0));
-  float ck = 0.0;
+  float ck = 0.0, tar = 0.0, fx = fwidth(x) + 0.004; ruts = worn;
+  // Some stretches have had their cracks poured shut: wide black smooth lines that wander over the road.
+  float poured = smoothstep(0.50, 0.53, grainN(p, 0.0067, 0.81).r);
   if (rdist < 50.0) {
     vec2 wp = p + (vec2(m, grainN(p, 0.16, 0.4).r) - 0.5) * 1.6;
     float bad = smoothstep(0.52, 0.66, grainN(p, 0.012, 0.55).r + (m - 0.5) * 0.25);
     float w1 = smoothstep(0.25, 0.8, worn) * bad * 0.7;
     if (w1 > 0.01) ck += crk(wp * 2.1, 0.012) * w1;
-    if (n >= 0.45) ck += crk(wp * 0.13, 0.004);
+    if (n >= 0.45 || poured > 0.0) { float e = crkE(wp * 0.13), fe = fwidth(e) + 0.002; ck += (1.0 - smoothstep(0.004, 0.014 + fe, e)) * (1.0 - poured) * step(0.45, n); tar = (1.0 - smoothstep(0.006 + 0.007 * g, 0.009 + 0.007 * g + fe, e)) * poured * smoothstep(50.0, 36.0, rdist); }
   }
   float jt = abs(fract(s / 13.7 + 0.012 * sin(x * 2.3 + s)) - 0.5) * 13.7, jd = abs(jt - 6.8), jw = fwidth(s) + 0.4 * fwidth(x) + 0.018; // thinner than a pixel from a few cars' lengths on, and then its share of one
-  ck = max(ck, clamp((min(jd + 0.5 * jw, 0.021) - max(jd - 0.5 * jw, -0.021)) / jw, 0.0, 1.0));
+  ck = max(ck, bar(jd, 0.021, jw));
+  tar = max(tar, bar(jd, 0.05 + 0.03 * g, jw) * step(0.5, fract(floor(s / 13.7 + 0.5) * 0.618)) * smoothstep(0.38, 0.5, m + 0.2 * n));
   col *= 1.0 - 0.5 * clamp(ck, 0.0, 1.0) * clamp(1.0 - rdist / 60.0, 0.25, 1.0);
   vec2 pc = floor(vec2(x / 2.3, s / 7.0)); float ph = fract(sin(dot(pc, vec2(12.9, 78.2))) * 43758.5); if (ph > 0.93) col *= 0.66;
   float paintWear = smoothstep(0.2, 0.5, tn.w * 0.35 + g * 0.3 + m * 0.42) * (1.0 - 0.6 * clamp(ck, 0.0, 1.0));
@@ -357,11 +381,22 @@ if (kind == 1) {
     float wl = aaL(abs(x) - (hw - 0.55), 0.06);
     lc = mix(vec3(0.62, 0.40, 0.055), vec3(0.62, 0.61, 0.57), step(0.5, wl)); lines = max(yl, wl);
   }
+  // Paint wears thin sooner on some stretches than on others.
+  paintWear *= mix(1.0, 0.42, smoothstep(0.48, 0.60, grainN(p, 0.0041, 0.4).r));
   col = mix(col, lc, lines * paintWear * (1.0 - cr) * 0.92);
-  gR = 0.72 + 0.25 * tn.z;
+  col = mix(col, vec3(0.017, 0.017, 0.019), 0.9 * tar);
+  // Rubber where somebody braked hard or got away in a hurry, and mud off a tractor.
+  float t; float rub = tracks(x, s, 61.0, 0.5, 3.7, 0.11, fx, t); rub *= smoothstep(0.0, 0.3, t) * smoothstep(1.0, 0.9, t) * smoothstep(0.30, 0.55, g * 0.5 + m * 0.5);
+  float mud = kind == 0 ? tracks(x, s, 149.0, 0.55, 8.2, 0.24, fx, t) : 0.0; mud *= smoothstep(0.0, 0.05, t) * smoothstep(1.0, 0.25, t) * smoothstep(0.36, 0.56, g * 0.62 + m * 0.42 - 0.18 * t);
+  col *= 1.0 - 0.6 * rub;
+  // Dirt blown in from the side lies along the edge, over the line.
+  float side = smoothstep(hw - 1.35, hw + 0.25, abs(x) + (m - 0.5) * 1.8 + (g - 0.5) * 0.5) * (0.25 + 0.6 * smoothstep(0.42, 0.62, n));
+  col = mix(col, mix(uPal[13], uPal[14], g) * (0.55 + 0.3 * tn.w), clamp(max(side * 0.75, mud * 0.85), 0.0, 1.0));
+  gR = mix(0.72 + 0.25 * tn.z, 0.46, tar);
 }
 float dip = uWet > 0.01 ? grainN(p, 0.035, 0.75).r : 0.5;
-gPud = uWet * smoothstep(0.50, 0.40, dip - (kind == 1 ? low * 0.16 : 0.0)) * (kind == 1 ? 1.0 : 0.85);
+// It stands where the ground is low: in the ruts that wheels have worn, and wherever the road dips.
+gPud = uWet * smoothstep(0.50, 0.40, dip - 0.09 * vSag - (kind == 1 ? low * 0.16 : 0.055 * ruts)) * (kind == 1 ? 1.0 : 0.85);
 col *= 1.0 - uWet * 0.42 - gPud * 0.25;
 gR = mix(mix(gR, 0.42, uWet * 0.8), 0.045, gPud);
 { float ice = hailOn(p, max(length(dFdx(p)), length(dFdy(p))), (0.35 + 0.9 * smoothstep(0.35, 0.65, m)) * (kind == 1 ? 1.0 : 1.0 - 0.6 * exp(-pow((abs(abs(x) - 2.1) - 0.85) * 2.2, 2.0)))); col = mix(col, vec3(0.62, 0.66, 0.68) * min(ice * 1.6, 1.0), clamp(ice * 1.4, 0.0, 0.95)); gPud *= 1.0 - ice; gR = mix(gR, 0.5, ice); }
@@ -371,6 +406,8 @@ diffuseColor.rgb = col;`)
 { float nf = clamp(1.0 - rdist / 70.0, 0.0, 1.0);
   if (nf > 0.0) { vec3 wn = vec3(gNx.x, 0.0, gNx.y) * (1.0 - gPud) * (1.0 - 0.45 * uWet) * nf;
   normal = normalize(normal + (viewMatrix * vec4(wn, 0.0)).xyz); } }`)
+      // A lamp close over a wet road would burn a white hole in the picture. What it looks like in there is drawn with the reflections, see shine.ts.
+      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directSpecular /= 1.0 + 10.0 * reflectedLight.directSpecular;')
       .replace('#include <dithering_fragment>', '#include <dithering_fragment>\ngl_FragColor.a = 1.0 + max(gPud, uWet * 0.42) * 0.95;');
   };
   const kindId = { highway: 0, dirt: 1, street: 2 } as const;
@@ -382,19 +419,19 @@ diffuseColor.rgb = col;`)
     const ss = road.samples, dirt = road.kind === 'dirt', across = dirt ? rough.map((v) => v / 3.6) : plain;
     for (let c = 0; c < ss.length - 1; c += CHUNK) {
       const end = Math.min(ss.length - 1, c + CHUNK);
-      const pos: number[] = [], nor: number[] = [], att: number[] = [], tan: number[] = [], idx: number[] = [];
+      const pos: number[] = [], nor: number[] = [], att: number[] = [], sag: number[] = [], idx: number[] = [];
       for (let i = c; i <= end; i++) {
         const q: RoadSample = ss[i];
         const prev = ss[Math.max(0, i - 1)];
         const next = ss[Math.min(ss.length - 1, i + 1)];
-        const slope = (next.y - prev.y) / Math.max(1, next.s - prev.s);
+        const slope = (next.y - prev.y) / Math.max(1, next.s - prev.s), low = land.roads.sag(road, i);
         for (const a of across) {
           const wob = dirt && Math.abs(a) < 0.6 ? trackAt(q.s) : 0, off = a * road.half + wob, fade = dirt ? 1 - q.cross : 0;
           const up = fade * wornAt(off, q.s), tilt = fade * (wornAt(off + 0.1, q.s) - wornAt(off - 0.1, q.s)) * 5;
           pos.push(q.x - q.tz * off, q.y + 0.1 + up + road.order * 0.004 * (road.kind === 'street' ? 0 : 1) - Math.abs(a) ** 2 * 0.05, q.z + q.tx * off);
           const nl = hypot(slope, 1);
           nor.push((-q.tx * slope) / nl - q.tz * (a * 0.03 - tilt), 1 / nl, (-q.tz * slope) / nl + q.tx * (a * 0.03 - tilt));
-          tan.push(q.tx, q.tz);
+          sag.push(low);
           att.push(off, q.s, kindId[road.kind], q.cross);
         }
       }
@@ -410,7 +447,7 @@ diffuseColor.rgb = col;`)
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
       g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-      g.setAttribute('aTan', new THREE.Float32BufferAttribute(tan, 2));
+      g.setAttribute('aSag', new THREE.Float32BufferAttribute(sag, 1));
       g.setAttribute('aRoad', new THREE.Float32BufferAttribute(att, 4));
       g.setIndex(idx);
       g.computeBoundingSphere();

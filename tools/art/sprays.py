@@ -113,15 +113,22 @@ def cedar(name):
     b.shoot(name, dark=0.25)
 
 def pine(name):
-    """Loblolly: long needles in brushes at the ends of the twigs."""
-    b = Build(); bark = (0.17, 0.14, 0.11); main = path((0, -0.02, 0), (rnd(-0.1, 0.1), 1, 0), 0.70, 8, -0.1); b.rod(main, 0.010, 0.005, bark); ends = [(main, 0.42)]
-    for i in range(14):
-        t = 0.06 + 0.86 * i / 14; p, d = at(main, t); s = 1 if i % 2 else -1; tw = path(p, (s * 0.9, 0.6 + 0.3 * t, rnd(-0.8, 0.8)), (0.40 - 0.18 * t) * rnd(0.75, 1.2), 5, -0.25); b.rod(tw, 0.007, 0.004, bark); ends.append((tw, 0.35))
+    """Loblolly: long needles in bundles, in a separate brush at the end of every twig, with bare twig and sky between the brushes. Drawn a little coarse, or it turns to a flat blob at 30 m."""
+    global R; R = np.random.default_rng(sum(map(ord, name)))
+    b = Build(); bark = (0.17, 0.14, 0.11); main = path((0, -0.02, 0), (rnd(-0.12, 0.12), 1, 0), 0.76, 8, -0.1, 0.1); b.rod(main, 0.011, 0.005, bark); tips = [(main, 1.1)]
+    for i in range(9):
+        t = 0.08 + 0.78 * (i + rnd(-0.2, 0.2)) / 9; p, d = at(main, max(t, 0.05)); s = 1 if i % 2 else -1
+        tw = path(p, (s * rnd(0.85, 1.2), 0.5 + 0.35 * t, rnd(-0.7, 0.7)), (0.43 - 0.22 * t) * rnd(0.8, 1.15), 5, -0.3); b.rod(tw, 0.007, 0.004, bark); tips.append((tw, rnd(0.85, 1.1)))
+        if t < 0.55: q, e = at(tw, rnd(0.4, 0.6)); sub = path(q, e + Vector((-e.y * s, e.x * s, 0)) * rnd(0.7, 1.1), rnd(0.10, 0.17), 4, -0.2); b.rod(sub, 0.005, 0.003, bark); tips.append((sub, rnd(0.7, 0.9)))
     V, F, C = b.stick
-    for pts, t0 in ends:
-        for _ in range(int(300 * (1.2 - t0))):
-            t = t0 + (1 - t0) * rnd(0, 1) ** 0.7; p, d = at(pts, min(t, 0.999)); u = Vector((rnd(-1, 1), rnd(-1, 1), rnd(-1, 1))); u = (u - d * u.dot(d)).normalized(); al = (d * rnd(0.35, 1.5) + u).normalized(); L = rnd(0.10, 0.17); sd = al.cross(Vector((rnd(-0.5, 0.5), rnd(-0.5, 0.5), 1))).normalized() * 0.0016
-            o = len(V); q = p + al * L * 0.55 + Vector((0, -0.004, 0)); e = p + al * L + Vector((0, -0.018, 0)); V += [p - sd, p + sd, q + sd, q - sd, e]; k = 0.7 + 0.5 * max(0, min(1, 0.5 + 3 * p.z)); c0 = tint(0.18, 0.12, (0.24 * k, 0.34 * k, 0.13 * k)); C += [c0] * 5; F += [(o, o + 1, o + 2, o + 3), (o + 3, o + 2, o + 4)]
+    for pts, size in tips:
+        own = tint(0.16, 0.08, (0.25, 0.35, 0.135)); (tip, d) = at(pts, 0.999)
+        for _ in range(int(62 * size)):
+            back = rnd(0, 1) ** 1.6 * 0.13 * size; p = tip - d * back; u = Vector((rnd(-1, 1), rnd(-1, 1), rnd(-1, 1))); u = (u - d * u.dot(d)).normalized(); fan = (d * (rnd(0.15, 1.7) if back > 0.02 else rnd(0.5, 3)) + u).normalized(); L = rnd(0.10, 0.155) * size
+            for _ in range(3):
+                al = (fan + Vector((rnd(-1, 1), rnd(-1, 1), rnd(-1, 1))) * 0.09).normalized(); sd = al.cross(Vector((rnd(-0.5, 0.5), rnd(-0.5, 0.5), 1))).normalized() * 0.0021
+                o = len(V); q = p + al * L * 0.55 + Vector((0, -0.003, 0)); e = p + al * L + Vector((0, -0.014, 0)); V += [p - sd, p + sd, q + sd, q - sd, e]
+                k = 0.62 + 0.55 * max(0, min(1, 0.5 + 2.2 * al.y * 0.5 + 1.6 * p.z)); c0 = tuple(x * k * rnd(0.86, 1.14) for x in own); C += [c0, c0, c0, c0, tuple(x * 1.25 for x in c0)]; F += [(o, o + 1, o + 2, o + 3), (o + 3, o + 2, o + 4)]
     b.shoot(name, ao=0.05, dark=0.45)
 
 GRASS = (0.92, 1.0, 0.72)

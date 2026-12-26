@@ -197,9 +197,10 @@ export class Hero {
   /** 1 in the picture in which the amber lamps go on or off. */
   private blink: { value: number };
   private lit = 0;
-  private rev: THREE.MeshStandardMaterial;
-  private tail: THREE.MeshStandardMaterial;
-  private head: THREE.MeshStandardMaterial;
+  /** Reversing, tail and head lamps. How bright they are is what the wet road shows of them. */
+  readonly rev: THREE.MeshStandardMaterial;
+  readonly tail: THREE.MeshStandardMaterial;
+  readonly head: THREE.MeshStandardMaterial;
   private lamps: THREE.SpotLight[] = [];
   private backLamp: THREE.SpotLight;
   /** What turns or swings on the truck, with the middle and half the size of the box it fills. */
