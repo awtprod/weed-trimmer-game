@@ -14,6 +14,7 @@ import { funnelAt, U } from '../storm/shared';
 import { SHAPES, ShapeId, Tornado } from '../storm/tornado';
 import { dip } from '../storm/survey';
 import type { Gesture } from '../chars/person';
+import type { CarKind } from '../vehicle/cars';
 import { CAB } from '../vehicle/cab';
 import { Hero, PAINTS } from '../vehicle/hero';
 import { Mesher } from '../vehicle/mesher';
@@ -68,6 +69,8 @@ const NOOKS: [number, number][] = [[0, 2], [0, 1.8], [0, 1.6], [0, 2.8], [0.6, 2
 
 /** How urgent it is to say what is in the way: he breaks off a remark for it, but nothing more than that. */
 const WARN = 3.5;
+/** What people come in to see a tornado. */
+const CHASERS: CarKind[] = ['suv', 'tour', 'pickup', 'news', 'police', 'sedan'];
 /** What he remarks on when it is there, and how many seconds he leaves between two remarks of a kind. Whether it is there is up to truth.ts. */
 const REMARKS: [group: string, every: number][] = [['where', 38], ['folk', 45], ['moo', 50], ['debris', 42], ['rain', 40], ['sky', 21]];
 
@@ -174,6 +177,8 @@ export class Game {
   private chatT = 2;
   private spawnT = 0;
   private popT = 0;
+  /** Nothing of this run has been on the screen yet, so people may turn up anywhere. */
+  private newcomers = false;
   private headS = 0;
   private pickS = 0;
   private pickups: Pickup[] = [];
@@ -581,6 +586,9 @@ export class Game {
     this.music.playing = true;
     this.music.station = this.radio === 2 ? 2 : m.mood === 'night' ? 1 : this.radio;
     this.fillRoad(true);
+    if (m.kind === 'convoy') this.gather();
+    this.popT = 0;
+    this.newcomers = true;
     this.ui.reset();
     this.openT = 0;
     this.slowT = this.slowAt = 0;
@@ -1722,6 +1730,8 @@ export class Game {
         const dz = c.p.z - tr.p.z;
         const al = -(dx * _v.x + dz * _v.z);
         const sd = Math.abs(dx * _v.z - dz * _v.x);
+        // On the shoulder beyond a bend it is in nobody's way, as long as the truck keeps to the road.
+        if (al > 16 && c.state === 'parked' && c.road === near.road && Math.abs(c.lane) > near.road.half + 0.8 && Math.abs(near.side) < near.road.half - 0.6) continue;
         if (al > 0 && al < 75 && sd < 2.6) {
           h.behind = Math.min(h.behind, al);
           if (al < 60 && vl < -7) {
@@ -1839,17 +1849,34 @@ export class Game {
       else this.spawnCar(this.road, this.headS, Math.random() < 0.5 ? 1 : -1, true);
     }
   }
+  /** Where a crowd of chasers is what it is about, they are the first thing to see: a row of them on the far shoulder, beside the truck and along the way out. */
+  private gather() {
+    const m = this.mission, r = this.road, L = this.world.land.roads, side = -m.dir;
+    // Straight behind the truck at any moment on the way there, it looks as if there is going to be a crash.
+    const inLine = (x: number, z: number, d: number) => {
+      for (let q = 0; q < d - 6; q += 5) { const a = L.at(r, m.s + m.dir * q), k = (m.dir * r.half) / 2; if (Math.abs((x - a.x + a.tz * k) * a.tz - (z - a.z - a.tx * k) * a.tx) < 4.6) return true; }
+      return false;
+    };
+    for (const d of [-14, -26, -38, -50, -62, 44, 62, 81]) for (let i = 0; i < 3; i++) {
+      const q = d + Math.sign(d) * i * 4 + Math.random() * 1.5, a = L.at(r, m.s + m.dir * q), k = side * (r.half + 1.25);
+      const c = inLine(a.x - a.tz * k, a.z + a.tx * k, q) ? null : this.park(r, m.s + m.dir * q, m.dir, side, CHASERS);
+      // Nobody stands about next to a car the wind is already shifting.
+      if (c) { c.odds.slide = Math.max(c.odds.slide, 52); break; }
+    }
+  }
+  /** On the shoulder of that side, off the road, nose the way they will want to leave. */
+  private park(road: Road, s: number, way: 1 | -1, side: number, kinds = this.dealt.cars ?? CHASERS) {
+    const a = this.world.land.roads.at(road, s), lane = side * (road.half + 1.25);
+    if (this.traffic.cars.some((c) => c.on && c.road === road && c.state === 'parked' && Math.abs(c.s - s) < 11) || a.bridge || (Math.abs(a.x) < 262 && Math.abs(a.z) < 165) || [-2.2, 0, 2.2].some((q) => !this.world.clear(a.x - a.tz * lane + a.tx * q, a.z + a.tx * lane + a.tz * q, 1.15))) return null;
+    return this.traffic.place(road, s, way, 'parked', 0, kinds, lane);
+  }
   private spawnCar(road: Road, s: number, dir: 1 | -1, parked: boolean) {
     for (const c of this.traffic.cars) if (c.on && c.road === road && Math.abs(c.s - s) < 15) return;
     if (parked) {
-      // On the right shoulder, off the road, nose the way they will want to leave.
-      const L = this.world.land.roads, way = this.mission.kind === 'free' ? dir : this.mission.dir, lane = way * (road.half + 1.25);
+      const way = this.mission.kind === 'free' ? dir : this.mission.dir;
       for (let i = 0; i < 4; i++, s += way * 13) {
-        const a = L.at(road, s);
         // Farther along there may be the end of the road, or the last one that found no room.
-        if (!road.closed && (s < 20 || s > road.length - 20)) return;
-        if (this.traffic.cars.some((c) => c.on && c.road === road && c.state === 'parked' && Math.abs(c.s - s) < 11) || a.bridge || (Math.abs(a.x) < 262 && Math.abs(a.z) < 165) || [-2.2, 0, 2.2].some((q) => !this.world.clear(a.x - a.tz * lane + a.tx * q, a.z + a.tx * lane + a.tz * q, 1.15))) continue;
-        return void this.traffic.place(road, s, way, 'parked', 0, this.dealt.cars ?? ['suv', 'tour', 'pickup', 'news', 'police', 'sedan'], lane);
+        if ((!road.closed && (s < 20 || s > road.length - 20)) || this.park(road, s, way, way)) return;
       }
     }
     else this.traffic.place(road, s, dir, 'drive', this.mission.kind === 'convoy' ? 5 + Math.random() * 7 : 8 + Math.random() * 7, road.kind === 'dirt' ? ['pickup', 'tractor', 'suv'] : this.dealt.cars);
@@ -1907,7 +1934,8 @@ export class Game {
     const b = this.truck.forward(_v).multiplyScalar(-1);
     if (this.mission.kind !== 'cows') this.cattle.populate(this.truck.p, b.x, b.z, 9);
     const town = Math.max(Math.abs(this.truck.p.x), Math.abs(this.truck.p.z)) < 380;
-    this.crowd.populate(this.truck.p, b.x, b.z, this.cam, town || this.mission.kind === 'convoy');
+    this.crowd.populate(this.truck.p, b.x, b.z, this.cam, town || this.mission.kind === 'convoy', this.newcomers);
+    this.newcomers = false;
   }
 
   private tyres(dt: number) {

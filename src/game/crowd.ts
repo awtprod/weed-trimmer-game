@@ -213,7 +213,7 @@ export class Crowd {
   }
 
   /** Fills the places along the way with people, out of sight or far enough off, and lets go of those left behind. */
-  populate(at: THREE.Vector3, dx: number, dz: number, cam: THREE.PerspectiveCamera, town: boolean) {
+  populate(at: THREE.Vector3, dx: number, dz: number, cam: THREE.PerspectiveCamera, town: boolean, unseen = false) {
     if (!this.cast.length) return;
     this.arrive();
     let n = 0;
@@ -227,7 +227,7 @@ export class Crowd {
     for (const c of this.traffic.cars) {
       if (!c.on || c.men >= 0 || c.state !== 'parked' || c.spot || !c.road || n > most + 6) continue;
       const d = hypot(c.p.x - at.x, c.p.z - at.z);
-      if (d > 290 || !hidden(c.p.x, c.p.z) || Math.abs(c.lane) < c.road.half + 0.8 || this.rimTo(c.p.x, c.p.z) < 150) continue;
+      if (d > 290 || !(unseen || hidden(c.p.x, c.p.z)) || Math.abs(c.lane) < c.road.half + 0.8 || this.rimTo(c.p.x, c.p.z) < 150) continue;
       this.crew(c);
       n += Math.max(0, c.men);
     }

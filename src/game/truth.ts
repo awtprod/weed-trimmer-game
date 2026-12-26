@@ -260,6 +260,8 @@ export class Truth {
   }
   /** A car on the ground, or a cow, that anybody would know for one. */
   readonly isCar = (c: Car) => this.plainly(c.p, 1.5, c.model.len, 36, 20, c.heading, c.model.wid);
+  /** One of a row of them along the road. Several are known for what they are when each is too small to be. */
+  readonly inRow = (c: Car) => this.plainly(c.p, 1.5, c.model.len, 24, 14, c.heading, c.model.wid);
   readonly isCow = (c: Cow) => (c.state === 'graze' || c.state === 'run') && this.plainly(c.p, 1.5, 2.4, 36, 20, c.heading, 1.1);
   /** A power pole that goes down there can be seen to do it. */
   topples({ x, y, z }: { x: number; y: number; z: number }) {
@@ -750,12 +752,14 @@ const TABLE: [ids: string, when: Test][] = [
   ['m1_weed_2', (t) => /gas station/.test(t.game.mission.goal) && t.past?.job === t.game.mission.id && t.past.place === t.place && t.wasGas],
   ['m2_dana', (t) => t.viewers < 6],
   ['m2_dana_2', (t) => t.viewers > 6 && t.viewers < 13],
-  ['m2_dana_3 m2_weed m2_weed_2 m3_earl m4_dana m4_dana_2 m4_dana_3 m4_weed_2 m5_dana m5_dana_2 m5_dana_3 m5_weed m5_weed_2 m6_weed m7_dana_3 m8_dana_2 m8_dana_3 m8_weed', any],
+  ['m2_dana_3 m2_weed m2_weed_2 m3_earl m4_dana m4_dana_2 m4_dana_3 m4_weed_2 m5_dana m5_dana_2 m5_dana_3 m5_weed m5_weed_2 m7_dana_3 m8_dana_2 m8_dana_3 m8_weed', any],
   ['m3_earl_3', (t) => t.mood !== 'night' && t.mood !== 'dawn'],
   ['m3_earl_2 m3_weed', (t) => t.cows(900, (c) => t.aloft(c)) > 1],
   ['m3_weed_2', (t) => t.game.coming],
   ['m4_weed', (t) => !t.game.save.best.trailer],
-  ['m6_dana m6_weed_2', (t) => t.game.mission.parked >= 5],
+  ['m6_weed', (t) => t.cars(130, t.inRow) > 1],
+  ['m6_dana', (t) => t.game.mission.parked >= 5 && t.cars(150, (c) => c.state === 'parked') > 2 && t.cars(130, t.inRow) > 0],
+  ['m6_weed_2', (t) => t.cars(150, (c) => c.state === 'parked' && t.inRow(c)) > 1],
   ['m6_dana_2', (t) => t.game.mission.parked >= 3],
   ['m6_dana_3', (t) => t.game.mission.traffic >= 4 && t.game.mission.oncoming >= 3],
   ['m7_dana', (t) => t.night && t.game.mission.rain >= 0.6],
@@ -770,7 +774,7 @@ const TABLE: [ids: string, when: Test][] = [
   ['dana_half dana_half_02 dana_half_03', any],
   ['dana_dmg dana_dmg_02', (t) => t.health < 40],
   // While nothing else is going on
-  ['ramble_01 ramble_09 ramble_11 ramble_23 ramble_25 ramble_36', (t) => t.seen],
+  ['ramble_01 ramble_09 ramble_11 ramble_23 ramble_25 ramble_30 ramble_36', (t) => t.seen],
   ['ramble_02', (t) => t.seen && t.mood !== 'dawn'],
   ['ramble_03', (t) => t.subs >= 3],
   ['ramble_04', (t) => t.down && t.gap < 90],
@@ -781,7 +785,10 @@ const TABLE: [ids: string, when: Test][] = [
   ['ramble_10', just('cross', 2.5, (t) => t.gap < 320 && t.seen)],
   ['ramble_12', (t) => t.rev > 2],
   ['ramble_14', just('swing', 4, (t) => t.times('swing', 26) > 1 && t.seen)],
-  ['ramble_15 ramble_18 ramble_20 ramble_21 ramble_24 ramble_27 ramble_29 ramble_30 ramble_37 ramble_39 ramble_41 ramble_45 ramble_46', any],
+  ['ramble_15 ramble_18 ramble_20 ramble_27 ramble_29 ramble_37 ramble_39 ramble_41 ramble_46', any],
+  ['ramble_21', (t) => t.health < 80],
+  ['ramble_24', (t) => t.down],
+  ['ramble_45', (t) => t.down && t.gap < 330],
   ['ramble_26', (t) => t.down && t.aside > 2.2],
   ['ramble_47', (t) => t.down && t.gap < 330 && t.aside < 0.45],
   ['ramble_48', (t) => t.down && t.day && t.rain > 0.5 && t.veiled],
