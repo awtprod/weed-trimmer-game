@@ -296,6 +296,19 @@ void main(){ vec3 pa = aA, pb = aB; vGo = vec2(0.0);
     for (const r of this.runs) { const q = hypot((r.a.x + r.b.x) / 2 - x, (r.a.z + r.b.z) / 2 - z); if (!r.stays && !this.down.has(r) && q < d) { d = q; best = r; } }
     return best;
   }
+  /** Where the wires of each span within `r` of a spot hang right now, in the middle of it, the nearest first. Only those that are all still up. */
+  hanging(x: number, z: number, r: number) {
+    const l: { d: number; p: THREE.Vector3 }[] = [];
+    for (const q of this.runs) {
+      const d = hypot((q.a.x + q.b.x) / 2 - x, (q.a.z + q.b.z) / 2 - z);
+      if (q.stays || d > r || this.down.has(q)) continue;
+      const w = q.wires[1], k = (w.start + (w.n >> 1)) * N;
+      for (let c = 0; c < 3; c++) _mid[c] = this.all[k + c];
+      this.swung(_mid, 0, this.all, k, 0.5);
+      l.push({ d, p: new THREE.Vector3().fromArray(_mid) });
+    }
+    return l.sort((a, b) => a.d - b.d).map((q) => q.p);
+  }
   /** Whether a pole still has current, and cuts it for a while. The fuse goes, and that stretch stays dark. */
   cut(s: Structure, secs = 25) {
     let on = false;

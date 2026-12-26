@@ -47,6 +47,7 @@ const n = await p.evaluate(async ({ view, want, events, only, again, most }) => 
     if (/^debris/.test(res.id)) for (const d of g.world.debris.pieces) if (d.on && !d.rest && T.piece(d) >= 10) ring(d.p.x, d.p.y, d.p.z, T.piece(d));
     if (/^(folk|town|jam_02)/.test(res.id)) g.crowd.near(P.x, P.z, 60, (q) => (T.plainly(q, 1.7, 1.7, 48, 1e9) && ring(q.x, q.y + 0.9, q.z, 60), false));
     if (/^jam/.test(res.id)) for (const c of g.traffic.cars) if (c.on && !c.farm && near(c.p, 130) && T.isCar(c)) ring(c.p.x, c.p.y + 0.7, c.p.z, e.size(c.p.x, c.p.y, c.p.z, 3));
+    if (/^(haz_cow_air|m3_)/.test(res.id)) for (const c of g.cattle.cows) if (c.on && T.aloft(c)) ring(c.p.x, c.p.y, c.p.z, e.size(c.p.x, c.p.y, c.p.z, 2.4 * c.size));
     if (/^(moo|offroad_08|haz_cow|ev_herd)/.test(res.id)) for (const c of g.cattle.cows) if (c.on && T.isCow(c)) ring(c.p.x, c.p.y + 0.7, c.p.z, e.size(c.p.x, c.p.y, c.p.z, 2));
   };
   return list.length;

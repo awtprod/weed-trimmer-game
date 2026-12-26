@@ -816,12 +816,13 @@ if (aLimb.x != 0.0) {
   a *= smoothstep(0.0, 0.14, ${HIP} - position.y); vec2 q = vec2(position.y - ${HIP}, position.z - aLimb.z);
   transformed.y = ${HIP} + q.x * cos(a) + q.y * sin(a); transformed.z = aLimb.z + q.y * cos(a) - q.x * sin(a);
 }`);
-      // Some of the herd are red Holsteins.
+      // Some of the herd are red Holsteins. The fraction of the number says how much larger than life one is drawn: far off in the dust her light patches need some help to stand out.
       s.fragmentShader = s.fragmentShader
         .replace('#include <common>', '#include <common>\nvarying float vId;')
         .replace('#include <map_fragment>', `#include <map_fragment>
 float lum = dot(diffuseColor.rgb, vec3(0.3, 0.6, 0.1));
-if (fract(vId * 0.37) > 0.62) diffuseColor.rgb = mix(vec3(0.17, 0.062, 0.028) + diffuseColor.rgb * 0.6, diffuseColor.rgb, smoothstep(0.05, 0.3, lum));`);
+if (fract(floor(vId + 0.001) * 0.37) > 0.62) diffuseColor.rgb = mix(vec3(0.17, 0.062, 0.028) + diffuseColor.rgb * 0.6, diffuseColor.rgb, smoothstep(0.05, 0.3, lum));`)
+        .replace('#include <opaque_fragment>', 'outgoingLight *= 1.0 + 1.2 * max(0.0, fract(vId + 0.001) - 0.001);\n#include <opaque_fragment>');
     };
     this.mesh = new THREE.InstancedMesh(geo, followed(mat), n);
     this.mesh.frustumCulled = false;
@@ -1034,8 +1035,10 @@ export class Cattle {
     let n = 0, near = false;
     for (const c of this.cows) {
       if (!c.on) continue;
-      this.herd.mesh.setMatrixAt(n, _m.compose(c.p, c.q, _v.setScalar(c.size)));
-      this.herd.anim.setXYZ(n, c.animX, c.animY, c.i);
+      // However large, she turns about her own middle.
+      const big = c.size - 1;
+      this.herd.mesh.setMatrixAt(n, _m.compose(big > 0 ? _w.set(0, -0.95 * big, 0).applyQuaternion(c.q).add(c.p) : c.p, c.q, _v.setScalar(c.size)));
+      this.herd.anim.setXYZ(n, c.animX, c.animY, c.i + Math.min(0.9, big * 0.27));
       const { go, spin } = c.gait.look(c.p, c.q, dt), up = c.state === 'roof' ? 0 : 1;
       this.herd.go[0].setXYZ(n, go.x * up, go.y * up, go.z * up);
       this.herd.go[1].setXYZ(n, spin.x * up, spin.y * up, spin.z * up);

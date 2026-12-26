@@ -38,7 +38,7 @@ export class Truth {
   /** The last thing the truck hit, the last thing that came down, the last power flash, how far off the last lightning struck, and what was picked up. */
   hit = { kind: '', speed: 0, soft: false };
   broke: Fallen = { kind: '', storm: false, x: 0, z: 0, tall: 0, wide: 0 };
-  arc = { kind: '', far: 999, seen: false, storm: false };
+  arc = { kind: '', far: 999, seen: false, storm: false, x: 0, y: 0, z: 0 };
   bolt = 9999;
   lifted: Car | null = null;
   /** The tree that was seen up there. */
@@ -245,7 +245,10 @@ export class Truth {
   /** Somebody or something this tall and this wide stands where it can be seen, in the mirror only if it is no more than `r` metres off. */
   there(p: { x: number; z: number }, tall: number, r: number, wide = 0) { return this.shown(p.x, p.z, 0.2, tall, wide, r); }
   /** So much larger than on a clear day something small has to look in the rain, in the dark, and through the windshield, to be told for what it is. */
-  private get haze() { return (this.g.inCab ? 1.2 + 0.9 * this.rain : 1 + 0.8 * this.rain) + (this.night && !this.lit ? 0.6 : 0); }
+  private get haze() {
+    const wet = Math.min(1, this.rain + 0.5 * this.g.wx.hailing);
+    return (this.g.inCab ? 1.2 + 0.9 * wet : 1 + 0.8 * wet) + (this.night && !this.lit ? 0.6 : 0);
+  }
   /** Somebody or something this tall and this long can be told for what it is without a hint: it looks that many pixels long in a picture 1080 high, and more than that through the rain, or
    *  so many in the mirror. What lies that way and is so wide looks no longer than that end on. */
   plainly(p: { x: number; z: number }, tall: number, long: number, px = 36, mirror = 20, way = 0, wide = long) {
@@ -512,7 +515,8 @@ export class Truth {
   }
   /** Standing in the road, not beside it. */
   readonly inRoad = (c: Cow) => (c.state === 'graze' || c.state === 'run') && (this.g.world.land.roads.nearest(c.p.x, c.p.z, 9)?.dist ?? 9) < 5;
-  readonly aloft = (c: Cow) => c.state === 'air' && c.p.y - this.g.world.land.ground(c.p.x, c.p.z) > 5 && this.up(c.p, 2.4 * c.size);
+  /** A cow up there that can be known for one, through the rain too. Far off that takes a storm that can be made out as well: the same air hangs in front of both. */
+  readonly aloft = (c: Cow, px = 32) => c.state === 'air' && c.p.y - this.g.world.land.ground(c.p.x, c.p.z) > 5 && (this.seen || hypot(c.p.x - this.g.truck.p.x, c.p.z - this.g.truck.p.z) < 60) && this.up(c.p, 2.4 * c.size, px * this.haze);
   /** A car up there, large enough to be told from everything else that flies about, and through a wet windshield that has to be a good deal larger. */
   readonly flies = (c: Car, at = c.p) => !!(c.ride || c.fly) && this.up(at, c.model.len, 40 * (this.g.inCab ? 1.25 + this.rain : 1 + 0.4 * this.rain));
   /** The one he saw go up is one of these, and still in plain sight. */
@@ -614,7 +618,7 @@ const TABLE: [ids: string, when: Test][] = [
   ['haz_bridge_02', (t) => t.bridge < 20 && t.onRoad],
   ['haz_cow', (t) => t.cows(62, (c) => (c.state === 'graze' || c.state === 'run') && t.there(c.p, 1.5, 62)) > 0],
   ['haz_cow_02', (t) => t.cows(90, (c) => t.inRoad(c) && t.there(c.p, 1.5, 60)) >= 2],
-  ['haz_cow_air haz_cow_air_02', (t) => t.cows(900, t.aloft) > 0],
+  ['haz_cow_air haz_cow_air_02', (t) => t.cows(900, (c) => t.aloft(c, 36)) > 0],
   ['haz_car', (t) => t.coming],
   ['haz_car_02', (t) => t.coming && t.car!.v.length() < 0.8],
   ['haz_car_03 haz_car_04', (t) => t.coming && t.car!.state === 'drive' && t.car!.v.length() > 2],
@@ -672,9 +676,9 @@ const TABLE: [ids: string, when: Test][] = [
   ['fast_01', (t) => t.rev > 26.6 && t.rev < 28.8],
   ['fast_02', (t) => t.rev > 31.1 && t.rev < 33.3],
   // Power
-  ['flash_01 flash_04', just('arc', 2.5, (t) => t.arc.seen)],
-  ['flash_02', just('arc', 2.5, (t) => t.arc.kind === 'can' && t.arc.storm && t.arc.seen)],
-  ['flash_03', just('arc', 2.5, (t) => (t.arc.kind === 'can' || t.arc.kind === 'snap') && t.arc.seen)],
+  ['flash_01 flash_04', just('arc', 1.8, (t) => t.arc.seen && t.arc.far < 420 - 180 * t.rain && t.shown(t.arc.x, t.arc.z, 0, 14, 4, 140))],
+  ['flash_02', just('arc', 1.8, (t) => t.arc.kind === 'can' && t.arc.storm && t.arc.seen)],
+  ['flash_03', just('arc', 1.8, (t) => (t.arc.kind === 'can' || t.arc.kind === 'snap') && t.arc.seen)],
   // On the ground, or not
   ['drop_01', (t) => t.down && t.seen],
   ['drop_02', (t) => t.game.forming && t.offRoad < 80 && t.clouds && t.wall],
@@ -748,7 +752,8 @@ const TABLE: [ids: string, when: Test][] = [
   ['m2_dana_2', (t) => t.viewers > 6 && t.viewers < 13],
   ['m2_dana_3 m2_weed m2_weed_2 m3_earl m4_dana m4_dana_2 m4_dana_3 m4_weed_2 m5_dana m5_dana_2 m5_dana_3 m5_weed m5_weed_2 m6_weed m7_dana_3 m8_dana_2 m8_dana_3 m8_weed', any],
   ['m3_earl_3', (t) => t.mood !== 'night' && t.mood !== 'dawn'],
-  ['m3_earl_2 m3_weed m3_weed_2', (t) => t.cows(900, (c) => c.state === 'air' && t.up(c.p, 2.4 * c.size, 28)) > 1],
+  ['m3_earl_2 m3_weed', (t) => t.cows(900, (c) => t.aloft(c)) > 1],
+  ['m3_weed_2', (t) => t.game.coming],
   ['m4_weed', (t) => !t.game.save.best.trailer],
   ['m6_dana m6_weed_2', (t) => t.game.mission.parked >= 5],
   ['m6_dana_2', (t) => t.game.mission.parked >= 3],

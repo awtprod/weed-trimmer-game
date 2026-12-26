@@ -385,8 +385,11 @@ export class Game {
       // What somebody says is there had better be there.
       if (l?.id === 'rad_03') this.hero.signal = true;
       else if (l?.id === 'rad_12r') this.sights.blow();
+      else if (l?.id === 'flash_01' || l?.id === 'flash_04') this.rearc = this.time + 0.3 + Math.random() * 0.25;
     };
   }
+  /** When the last power flash strikes again. The breaker down the line closes a second or two after a fault to see whether it has cleared, and there it is once more: just as he calls it. */
+  private rearc = 1e9;
 
   /** A power flash: its light, the molten metal that rains out of it, and its noise, which takes its time to get here. If it is not its turn there are only sparks. */
   private arc(kind: ArcKind, x: number, y: number, z: number, k = 1, kept = false, storm = false) {
@@ -409,9 +412,9 @@ export class Game {
       else if (kind === 'earth') this.wx.burst('smoke', 4, x, y, z, 1, 1, 0, 0, 0.7);
     }
     this.snd.arc(kind, d, k);
-    this.truth.arc = { kind, far: d, seen: this.truth.shown(x, z, 0, 14, 4, 140), storm };
+    this.truth.arc = { kind, far: d, seen: this.truth.shown(x, z, 0, 14, 4, 140), storm, x, y, z };
     this.truth.note('arc');
-    if (d < 700 && this.phase === 'play') this.soon('flash', 3, 0, 2.3, 16);
+    if (d < 420 && this.phase === 'play') this.soon('flash', 3, 0, 1.7, 16);
   }
 
   /** Has him say something about it when it is true, within so many seconds. */
@@ -640,7 +643,7 @@ export class Game {
       p.mesh.visible = false;
     }
     Object.assign(this, {
-      t: 0, prog: 0, feet: 0, score: 0, mult: 1, near: 0, top: 0, scream: 1, viewers: 4, peak: 4, caughtT: 0, endT: 0, reason: '', stillT: 0, pinT: 0, camK: 1, fwdT: 0, gearT: 0, far: 0, cues: [], forming: false, roping: false, plucked: 0, rolled: false, hold: 0, help: 0, edgeT: 0, chatT: 2, spawnT: 0, drops: [], probes: [], probeHits: 0, probeStock: 9,
+      t: 0, prog: 0, feet: 0, score: 0, mult: 1, near: 0, top: 0, scream: 1, viewers: 4, peak: 4, caughtT: 0, endT: 0, reason: '', stillT: 0, pinT: 0, camK: 1, fwdT: 0, gearT: 0, far: 0, cues: [], rearc: 1e9, forming: false, roping: false, plucked: 0, rolled: false, hold: 0, help: 0, edgeT: 0, chatT: 2, spawnT: 0, drops: [], probes: [], probeHits: 0, probeStock: 9,
       roof: [], missed: 0, cue: null, sway: { x: 0, z: 0, vx: 0, vz: 0, lx: 0, lz: 0 }, dropT: 5, endless: 0, stage: 0, strain: 0, strainV: 0, insideT: 0, rocket: null, freeT: 0, filmed: 0, freed: 0, trauma: 0, hitAt: -9, holdT: 0,
     });
     this.hud.balance = null;
@@ -1281,6 +1284,7 @@ export class Game {
         this.drops.push({ cow, size: cow.size, lat, x0: cow.p.x, z0: cow.p.z, h, vx, vz, x, y, z, t: 0, T, ring });
         this.snd.moo(true, 0.8);
         this.soon('haz_cow_air', 3, 0.2, 3, 7);
+        if (!this.roof.length && !this.missed) this.soon('m3_weed', 4, 0.3, 1.6);
       }
     }
     this.hero.root.updateMatrixWorld(true);
@@ -1346,7 +1350,10 @@ export class Game {
     if (this.missed >= COWS_LOST) this.lose(`You let ${this.missed} cows hit the ground.`, 'cows');
   }
 
-  /** Some of the cows go round the storm the whole time, clear of its dust, where they can be seen. The ones that come down are taken from these. */
+  /** One of them is on its way down, with time left to get under her. */
+  get coming() { return this.drops.some((d) => d.t < d.T * 0.6); }
+  /** Some of the cows go round the storm the whole time, clear of its dust. Behind it they fly high, on the side of the truck low and wide, near enough to be known for cows even through
+   *  a wet windshield. The ones that come down are taken from these. */
   private circling: { cow: Cow; a: number; r: number; h: number; t: number }[] = [];
   private carry(dt: number) {
     const T = this.tornado, l = this.circling;
@@ -1363,16 +1370,16 @@ export class Game {
       cow.w.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(4);
       l.push({ cow, a: (l.length ? l[l.length - 1].a : Math.random() * 6.283) + 0.85 + Math.random() * 0.4, r: 18 + Math.random() * 26, h: 24 + Math.random() * 38, t: this.t < 1 ? RISE : 0 });
     }
-    const y = this.world.land.terrain(T.x, T.z), v = 27;
+    const tr = this.truck.p, y = this.world.land.terrain(T.x, T.z), to = Math.atan2(tr.x - T.x, tr.z - T.z), d = hypot(tr.x - T.x, tr.z - T.z);
     for (const q of l) {
-      // A new one comes up out of the dust at the foot.
-      const k = sat((q.t += dt) / RISE), e = k * k * (3 - 2 * k), h = 3 + (q.h - 3 + Math.sin(this.time * 0.8 + q.h) * 3) * e, f = funnelAt(h, _f), r = f.r + q.r * (0.3 + 0.7 * e);
-      q.a += (v / r) * dt;
-      const s = Math.sin(q.a), c = Math.cos(q.a), x = f.x + s * r, z = f.z + c * r;
-      // Over the bluffs, not through them.
-      q.cow.p.set(x, Math.max(y + h, this.world.land.terrain(x, z) + 4), z);
-      q.cow.v.set(c * v, 0, -s * v);
-      q.cow.size = 1 + 3.4 * e;
+      // A new one comes up out of the dust at the foot. `w`: how far round to the side of the truck it is.
+      const k = sat((q.t += dt) / RISE), e = k * k * (3 - 2 * k), w = e * ((1 + Math.cos(q.a - to)) / 2) ** 2;
+      const h = lerp(3 + (q.h - 3 + Math.sin(this.time * 0.8 + q.h) * 3) * e, 5 + q.h * 0.2, w), f = funnelAt(h, _f), near = f.r + q.r * (0.3 + 0.7 * e), r = near + Math.max(0, d - 70 - q.r - near) * w;
+      q.a += (27 / r) * dt;
+      const x = f.x + Math.sin(q.a) * r, z = f.z + Math.cos(q.a) * r, land = this.world.land.terrain(x, z), p = _u.set(x, Math.max(lerp(y, land, w) + h, land + 4), z);
+      if (q.t > dt && dt > 0) q.cow.v.copy(p).sub(q.cow.p).divideScalar(dt).clampLength(0, 60);
+      q.cow.p.copy(p);
+      q.cow.size = 1 + (clamp(hypot(x - tr.x, z - tr.z) / 23, 1, 4.4) - 1) * e;
     }
   }
 
@@ -1642,6 +1649,15 @@ export class Game {
     const intro = this.t < 2, v = this.voice;
     const calm = !storm || gap > 700;
     for (const c of this.cues) if (this.time >= c.from && v.say(c.group, c.pri, c.every)) c.to = 0;
+    if (this.time > this.rearc) {
+      this.rearc = 1e9;
+      const a = this.truth.arc, land = this.world.land;
+      // It jumps on the nearest stretch that still hangs and is in the big picture, or in the mirror if there is none, or else from the wire on the ground.
+      const l = [...(a.kind === 'slap' ? [a] : []), ...this.world.wires.hanging(a.x, a.z, 150)].map((q) => ({ q, up: q.y - land.terrain(q.x, q.z), far: hypot(q.x - this.cam.position.x, q.z - this.cam.position.z) })).filter((q) => q.far > 40 && q.far < 260);
+      const { q } = l.find((c) => this.truth.sees(c.q.x, c.q.z, c.up - 2, c.up)) ?? l.find((c) => this.truth.shown(c.q.x, c.q.z, c.up - 2, c.up, 0, 140)) ?? {};
+      if (q) this.arc('slap', q.x, q.y, q.z, 1, true);
+      else this.arc('earth', a.x, land.terrain(a.x, a.z) + 0.3, a.z, 1, true);
+    }
     this.cues = this.cues.filter((c) => this.time < c.to);
     if (!intro && !calm && this.stage === 0) {
       if (gap < 38) v.say('close', 4, 4.5);
