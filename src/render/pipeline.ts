@@ -455,7 +455,7 @@ export class View {
   constructor(private r: THREE.WebGLRenderer, public opts: ViewOpts) {
     if (opts.steady) this.steady = new Steady();
     this.one = new Pass(ATMOS_FRAG, {
-      ...haze(), uTime: U.uTime, uNoise3: U.uNoise3, uStormN: U.uStormN, uBillow: U.uBillow, uTPos: U.uTPos, uTTop: U.uTTop, uTR: U.uTR, uTShape: U.uTShape, uTRot: U.uTRot, uTV: U.uTV, uSub: U.uSub, uSlant: U.uSlant, uEye: U.uEye, uWind: U.uWind, uTMove: U.uTMove, uDust: U.uDust, uCell: U.uCell, uForm: U.uForm, uTower: U.uTower, uBands: U.uBands, uPlate: U.uPlate, uRise: U.uRise, uGlow: U.uGlow, uTwin: U.uTwin, uRim: U.uRim, uArc: U.uArc, uArcCol: U.uArcCol, uMurk: U.uMurk,
+      ...haze(), uTime: U.uTime, uNoise3: U.uNoise3, uStormN: U.uStormN, uBillow: U.uBillow, uTPos: U.uTPos, uTTop: U.uTTop, uTR: U.uTR, uTShape: U.uTShape, uTRot: U.uTRot, uTV: U.uTV, uSub: U.uSub, uSlant: U.uSlant, uEye: U.uEye, uWind: U.uWind, uTMove: U.uTMove, uDust: U.uDust, uCell: U.uCell, uForm: U.uForm, uTower: U.uTower, uBands: U.uBands, uPlate: U.uPlate, uRise: U.uRise, uGlow: U.uGlow, uTwin: U.uTwin, uRim: U.uRim, uArc: U.uArc, uArcCol: U.uArcCol, uMurk: U.uMurk, uLife: U.uLife, uSoil: U.uSoil,
       uDepth: { value: null }, uInvViewProj: { value: this.inv }, uCam: { value: this.pos }, uFrame: { value: 0 }, uSkySteps: { value: 16 }, uFunnelSteps: { value: 40 }, uShift: { value: new THREE.Vector2() }, uPx: { value: new THREE.Vector2() },
     });
     this.ring = new Pass(`#define RING\n${ATMOS_FRAG}`, this.one.u);

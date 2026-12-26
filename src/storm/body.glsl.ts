@@ -42,7 +42,7 @@ float gDeck; // how far off the cloud is
 // Most storms have one funnel, and to know how to draw more slows down every ray, whether there are more or not. So there are three programs: RING knows the small ones that go round in a
 // big one, TWIN a second beside the first. Without either this is all there is to say about them.
 #ifdef RING
-uniform vec4 uSlant[6]; // of each small one: xy how far its middle shifts over 240 m of height, zw its own way to wobble
+uniform vec4 uSlant[6]; // of each small one: xy how far its middle shifts over 270 m of height, zw its own way to wobble
 float gVor; // how much of it is suction vortex
 #else
 const float gVor = 0.0;
@@ -57,13 +57,14 @@ const float gOwn = 0.0, gKnit = 1.0, gWho = 0.0;
 #ifdef TWIN
 float gTwo; // how far off the second funnel is
 #endif
+float gDim; // how near the middle of the cloud, 0 out at its rim and on funnels
 float gRag; // how torn the cloud is here, 0..1: at the foot of the wall cloud and along the clear slot
 
 #ifdef RING
 /** Suction vortices, where windAt has them: narrow at the ground, wider higher up, each leaning back into the parent at a slant of its own.
     One that is only just coming or nearly gone is held back, or it would be a hair drawn across the picture. */
 float vortices(vec2 d, float h, out vec3 own, out float who){
-  float u = h / 240.0, hf = 1.0 - smoothstep(0.72, 1.0, u), sd = 1e3, K = (0.36 + 0.8 * u) * (0.4 + 0.6 * hf); own = vec3(d, 8.0); int n = -1;
+  float u = h / 270.0, hf = 1.0 - smoothstep(0.72, 1.0, u), sd = 1e3, K = (0.36 + 0.8 * u) * (0.4 + 0.6 * hf); own = vec3(d, 8.0); int n = -1;
   vec2 w = vec2(sin(h * 0.04 - uTime * 1.9), cos(h * 0.034 - uTime * 1.6)) * (1.2 + 9.0 * u), v = vec2(-w.y, w.x);
   for (int i = 0; i < 6; i++){
     vec4 q = uSub[i], s = uSlant[i]; if (q.w < 0.02) continue;
@@ -107,12 +108,12 @@ float mass(vec3 p, float up){
   float Rf = gRf * foot1, sF = smax((rf - Rf - over * 1.0) * 0.88, y - uCell.y - 60.0, 80.0);
 #ifdef RING
   // With strong ones going round in it the big one ends high up, broad and level. They hang from there each by itself, with daylight between them.
-  if (uTRot.w > 0.55){ float a = atan(df.y, df.x) + uTime * 0.09; sF = smax(sF, (136.0 * smoothstep(0.55, 0.95, uTRot.w) + 15.0 * sin(a * 2.0) + 9.0 * sin(a * 3.0 + 1.7 - uTime * 0.05) - 26.0 * min(1.0, rf / (Rf + 1.0)) - y) * 0.7, 62.0); }
-  if (uTRot.w > 0.01 && y < 240.0 && rf < uTR.x * 1.9 + 70.0) {
+  if (uTRot.w > 0.55){ float a = atan(df.y, df.x) + uTime * 0.09; sF = smax(sF, (168.0 * smoothstep(0.55, 0.95, uTRot.w) + 15.0 * sin(a * 2.0) + 9.0 * sin(a * 3.0 + 1.7 - uTime * 0.05) - 26.0 * min(1.0, rf / (Rf + 1.0)) - y) * 0.7, 62.0); }
+  if (uTRot.w > 0.01 && y < 270.0 && rf < uTR.x * 1.9 + 80.0) {
     vec3 o; float who, v = vortices(df, y, o, who), a = v - sF; gOwn = gVor = smoothstep(14.0, 0.0, v - max(sF, 0.0) * 0.1); gKnit = smoothstep(0.0, 24.0, abs(a)); if (a < 0.0){ gOff = o.xy; gRf = o.z; gWho = who; } sF = smin(sF, v, 9.0);
   }
 #endif
-  float melt = 46.0 + 0.62 * min(uTR.y, 190.0); // over how many metres it runs into the cloud above
+  float melt = 26.0 + 0.50 * min(uTR.y, 190.0); // over how many metres it runs into the cloud above
 
   if (y < H - 175.0 - melt) return hollow(sF, df, rf, y);
 
@@ -132,8 +133,8 @@ float mass(vec3 p, float up){
   if (r > RW * 1.5 + 330.0) sW = r - (RW * 1.5 + 230.0);
   else {
     float nw = airN(vec3(qw * 0.0017, 0.6 + y * 0.0006)).r, hy = clamp((y - H + 40.0) / (uCell.y - H + 40.0), 0.0, 1.5);
-    float R = RW * (0.92 + 0.10 * (qw.y * 0.8253356 + qw.x * 0.5646425) / (r + 0.01) + (nw - 0.5) * 0.62) + 74.0 * hy * hy, foot = H - 30.0 + (nw - 0.5) * 78.0 + 34.0 * min(r / RW, 1.4) - 0.09 * clamp(al, -RW, RW);
-    sW = smax(smax((r - R) * 0.9, foot - y, 58.0), y - uCell.y - 70.0, 60.0); // it ends inside the base. Going on up, it would come out of a slender tower
+    float R = RW * (0.92 + 0.10 * (qw.y * 0.8253356 + qw.x * 0.5646425) / (r + 0.01) + (nw - 0.5) * 0.62) + 74.0 * hy * hy, foot = mix(uCell.y - 10.0, H - 34.0, uLife.x) + (nw - 0.5) * 70.0 + 20.0 * min(r / RW, 1.4) - 0.11 * clamp(al, -RW, RW);
+    sW = smax(smax((r - R) * 0.9, foot - y, 40.0), y - uCell.y - 70.0, 60.0); // it ends inside the base. Going on up, it would come out of a slender tower
   }
   // The slot goes some way up into the base. Above that the tower hangs over. There is none of it among the rain, and far from any cloud it does not matter.
   float by = max(smoothstep(170.0, 60.0, sB), smoothstep(80.0, 20.0, sW)), cut = hh > 640.0 || (al > 0.75 * r && r > 600.0) || by <= 0.0 ? 1e3 : smax(slot(d, r, n, dir), hh - 330.0 - 260.0 * (n - 0.5), 110.0); sB = smax(sB, -cut, 36.0);
@@ -156,7 +157,7 @@ float mass(vec3 p, float up){
     }
   }
   sT += 120.0 * smoothstep(0.3, 0.9, uForm.x); // smooth storms have neither
-  float sC = smin(smin(sB, sW, 96.0), sT, 54.0); gDeck = sC;
+  float sC = smin(smin(sB, sW, 66.0), sT, 54.0); gDeck = sC;
   gFun = clamp(0.5 + 0.5 * (sC - sF) / melt, 0.0, 1.0); gFun = gFun * gFun * (3.0 - 2.0 * gFun);
   s = smin(sC, sF, melt);
 #ifdef RING
@@ -164,7 +165,7 @@ float mass(vec3 p, float up){
 #endif
   gSafe = max(sH, uForm.x > 0.99 ? sB * (up + 0.3) : -1e3) / (up + 0.3); gSafe = min(gSafe, min(sW, sT) / 1.05); 
   gLip = mix(rise / 30.0 * smoothstep(240.0, 90.0, hh) * (smoothstep(0.35, 0.62, f) * smoothstep(1.0, 0.8, f) - 0.75 * smoothstep(0.86, 1.0, f) - 0.75 * smoothstep(0.16, 0.0, f)), lip * 1.25, uForm.x) * smoothstep(-30.0, 50.0, min(sW, sF) - sB);
-  gEdge = smoothstep(0.35, 1.25, k * (1.0 - 0.72 * ws)); gEdge = mix(gEdge, 0.08 + 0.5 * smoothstep(0.35, 1.05, r / uTower.x) + 0.42 * clamp(hh / 620.0, 0.0, 1.0), uForm.x) * (1.0 - 0.5 * uForm.x * uForm.w * smoothstep(-0.1, 0.9, al / (r + 1.0))); gEdge = max(gEdge, 0.7 * smoothstep(64.0, 0.0, cut) * (1.0 - gFun)); gWall = 0.5 * by * smoothstep(110.0, 10.0, cut);
+  gEdge = smoothstep(0.35, 1.25, k * (1.0 - 0.72 * ws)); gEdge = mix(gEdge, 0.08 + 0.5 * smoothstep(0.35, 1.05, r / uTower.x) + 0.42 * clamp(hh / 620.0, 0.0, 1.0), uForm.x) * (1.0 - 0.5 * uForm.x * uForm.w * smoothstep(-0.1, 0.9, al / (r + 1.0))); gEdge = max(gEdge, 0.42 * smoothstep(110.0, 0.0, cut) * (1.0 - gFun) * (0.35 + 0.65 * smoothstep(260.0, 700.0, r))); gWall = 0.5 * by * smoothstep(110.0, 10.0, cut);
   gRag = max(clamp(0.5 + 0.5 * (sB - sW) / 60.0, 0.0, 1.0), smoothstep(90.0, 10.0, cut)) * (1.0 - 0.6 * uForm.x);
   return hollow(s, df, rf, y);
 }
@@ -205,12 +206,27 @@ float skin(vec3 p, float t, float big, inout vec3 g){
   return s;
 }
 
+/**
+ * Shreds of cloud torn off a funnel, that go round and up with it a little way out: thick and many against its side, a few thin ones farther off. s is how far off its side this
+ * spot is. It goes by what skin() has worked out for the same spot.
+ */
+float shred(float s, float y, float t, float fringe){
+  float near = smoothstep(fringe * 1.6, 0.0, s), n = 0.0, lod = log2(max(1.0, t * gPix * 128.0 * 0.019)); vec2 d = gOff;
+  for (int i = 0; i < 2; i++){
+    float tau = i == 0 ? gP3.x : gP3.y, w = i == 0 ? gP3.z : gP3.w; if (w < 0.07) continue;
+    vec2 k = i == 0 ? gT3.xy : gT3.zw, e = vec2(k.x * d.x - k.y * d.y, k.y * d.x + k.x * d.y);
+    n += w * (textureLod(uStormN, vec3(e * 0.019, (y - 17.0 * tau) * 0.0085 + (i == 0 ? gQ3.x : gQ3.y)), lod).r - 0.5);
+  }
+  return smoothstep(0.25 - 0.23 * near, 0.36 - 0.17 * near, n) * smoothstep(0.0, 0.15, near);
+}
+
 /** The one light on all of it. n which way the surface faces, ao how open the spot is, sun how freely the bright side of the sky reaches it. */
 vec3 stormLight(vec3 n, float ao, float sun, float deep, vec2 sunH){
   // Under a storm nearly all light comes in level, from the clear sky at the horizon. What faces sideways gets it, what faces the ground does not.
   float side = dot(n.xz, sunH), level = 1.0 - n.y * n.y, lit = 0.10 + 0.27 * level + 0.52 * max(0.0, side * 0.72 + 0.28) * sun + 0.14 * max(0.0, n.y);
   lit = clamp(lit * ao * sqrt(ao) * 1.08 * (0.44 + 0.97 * gEdge) * (1.0 + 0.32 * gLip) * clamp(1.0 - deep, 0.4, 1.4), 0.0, 1.0);
   lit = mix(lit, lit * lit * (3.0 - 2.0 * lit), 0.55); // folds go darker and what stands out of them brighter
+  lit /= 1.0 + 0.5 * lit * gDim; // but not in the middle of the storm, the darkest part of it: pale lumps there look like light coming through
   // The sun gets no further than the rim, and only onto what faces it.
   float rim = max(0.0, side); return mix(gDark * 0.42, (uCloudLight * 1.02 + uHorizon * 0.05) * gHue, lit) + uRim * rim * rim * level * gEdge * gEdge * sun * ao * 0.42;
 }

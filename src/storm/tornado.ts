@@ -1,5 +1,6 @@
 import { clamp, damp, hypot, lerp, TAU } from '../core/math';
 import type { Road } from '../world/roads';
+import { Field } from '../world/land';
 import type { World } from '../world/world';
 import { build, FORM_KEYS, Form, FormId, FORMS } from './forms';
 import { U } from './shared';
@@ -10,21 +11,28 @@ import { U } from './shared';
  */
 export interface Shape { name: string; r0: number; r1: number; h: number; tip: number; rope: number; debris: number; dh: number; power: number; ground: number; sub: number; spin: number }
 export const SHAPES = {
-  rope: { name: 'Rope', r0: 9, r1: 46, h: 290, tip: 0.62, rope: 50, debris: 32, dh: 34, power: 2.7, ground: 1, sub: 0, spin: 3.4 },
-  needle: { name: 'Needle', r0: 9, r1: 74, h: 290, tip: 0.32, rope: 34, debris: 26, dh: 26, power: 1.8, ground: 0.95, sub: 0, spin: 3.6 },
-  cone: { name: 'Cone', r0: 20, r1: 142, h: 290, tip: 0.55, rope: 14, debris: 60, dh: 50, power: 1.12, ground: 1, sub: 0, spin: 2.5 },
-  stovepipe: { name: 'Stovepipe', r0: 32, r1: 66, h: 290, tip: 0.9, rope: 14, debris: 92, dh: 66, power: 2.6, ground: 1, sub: 0, spin: 2.1 },
+  rope: { name: 'Rope', r0: 9, r1: 40, h: 290, tip: 0.62, rope: 50, debris: 32, dh: 34, power: 2.7, ground: 1, sub: 0, spin: 3.4 },
+  needle: { name: 'Needle', r0: 9, r1: 58, h: 290, tip: 0.32, rope: 34, debris: 26, dh: 26, power: 1.8, ground: 0.95, sub: 0, spin: 3.6 },
+  cone: { name: 'Cone', r0: 20, r1: 98, h: 290, tip: 0.55, rope: 17, debris: 60, dh: 50, power: 1.1, ground: 1, sub: 0, spin: 2.5 },
+  stovepipe: { name: 'Stovepipe', r0: 32, r1: 60, h: 290, tip: 0.9, rope: 18, debris: 92, dh: 66, power: 2.6, ground: 1, sub: 0, spin: 2.1 },
   drill: { name: 'Drillbit', r0: 14, r1: 62, h: 290, tip: 0.36, rope: 22, debris: 46, dh: 44, power: 1.1, ground: 1, sub: 0, spin: 3.8 },
   landspout: { name: 'Landspout', r0: 17, r1: 58, h: 290, tip: 0.9, rope: 16, debris: 34, dh: 235, power: 1.5, ground: 0.42, sub: 0, spin: 2.8 },
-  dusty: { name: 'Dust column', r0: 34, r1: 150, h: 288, tip: 0.8, rope: 10, debris: 92, dh: 165, power: 1.2, ground: 0.4, sub: 0, spin: 2 },
-  multi: { name: 'Multi-vortex', r0: 62, r1: 195, h: 280, tip: 0.85, rope: 8, debris: 108, dh: 38, power: 1.3, ground: 0.42, sub: 1, spin: 1.5 },
-  trunk: { name: 'Elephant trunk', r0: 15, r1: 82, h: 290, tip: 0.8, rope: 40, debris: 48, dh: 46, power: 2.1, ground: 1, sub: 0, spin: 3 },
-  aloft: { name: 'Funnel cloud', r0: 21, r1: 118, h: 288, tip: 0.3, rope: 20, debris: 58, dh: 50, power: 1.15, ground: 0.5, sub: 0, spin: 2.7 },
-  bowl: { name: 'Big cone', r0: 44, r1: 215, h: 284, tip: 0.8, rope: 12, debris: 112, dh: 70, power: 1.05, ground: 1, sub: 0, spin: 1.8 },
-  wedge: { name: 'Wedge', r0: 118, r1: 335, h: 275, tip: 1, rope: 6, debris: 195, dh: 84, power: 1.05, ground: 1, sub: 0.5, spin: 1.05 },
+  dusty: { name: 'Dust column', r0: 34, r1: 108, h: 288, tip: 0.8, rope: 10, debris: 92, dh: 165, power: 1.2, ground: 0.4, sub: 0, spin: 2 },
+  multi: { name: 'Multi-vortex', r0: 62, r1: 150, h: 285, tip: 0.85, rope: 8, debris: 108, dh: 52, power: 1.3, ground: 0.42, sub: 1, spin: 1.5 },
+  trunk: { name: 'Elephant trunk', r0: 15, r1: 66, h: 290, tip: 0.8, rope: 40, debris: 48, dh: 46, power: 2.1, ground: 1, sub: 0, spin: 3 },
+  aloft: { name: 'Funnel cloud', r0: 21, r1: 88, h: 288, tip: 0.3, rope: 20, debris: 58, dh: 50, power: 1.15, ground: 0.62, sub: 0, spin: 2.7 },
+  bowl: { name: 'Big cone', r0: 44, r1: 158, h: 284, tip: 0.8, rope: 12, debris: 112, dh: 70, power: 1.05, ground: 1, sub: 0, spin: 1.8 },
+  wedge: { name: 'Wedge', r0: 118, r1: 268, h: 275, tip: 1, rope: 6, debris: 195, dh: 84, power: 1.05, ground: 1, sub: 0.5, spin: 1.05 },
 } satisfies Record<string, Shape>;
 export type ShapeId = keyof typeof SHAPES;
 
+/**
+ * What there is to throw up from each kind of ground: how it colours the dust, and how much and how high it goes. Bare earth gives a tall brown cloud, stubble a pale one full of straw,
+ * grass and corn hold on to theirs, and gravel is light and does not go far.
+ */
+const SOIL: Record<Field, [r: number, g: number, b: number, much: number]> = {
+  [Field.Pasture]: [0.84, 0.86, 0.90, 0.84], [Field.Wheat]: [1.10, 1.07, 1.0, 1.0], [Field.Corn]: [0.74, 0.78, 0.80, 0.88], [Field.Plowed]: [1.0, 0.95, 0.90, 1.28], [Field.Cut]: [1.16, 1.12, 1.04, 1.08], [Field.Yard]: [1.10, 1.14, 1.24, 0.86],
+};
 /** What a storm turns into next, and for how long. It works through `arc` in order, then starts over. */
 export interface Life { arc: ShapeId[]; /** Mean seconds in each shape. */ hold: number; /** Chance that a change also drops a second funnel. */ twins: number }
 
@@ -81,6 +89,16 @@ export class Tornado {
   private dip = 0;
   /** Suction vortices: angle, how far round it keeps pace, distance out and size as shares of the core, full strength, strength now, and seconds left. */
   private subs = Array.from({ length: 6 }, () => ({ a: 0, pace: 0.65, out: 0.85, size: 0.2, top: 1, k: 0, t: 0 }));
+  /** How far each layer of it has come, 0..1: the wall cloud let down out of the base, dust going round on the ground, the funnel reaching down to meet it. */
+  /** How much cloud is torn off its sides, 0..1. Slower machines do without. */
+  rag = 1;
+  readonly layers = { wall: 1, dust: 1, fun: 1 };
+  /** The cloud is turning up there and something will come of it. */
+  brewing = false;
+  /** Seconds the funnel takes to come all the way down. */
+  private slow = 9;
+  /** What it stands on right now, how much of that is loose, and its colour against the dust of the place. */
+  private readonly soil = { r: 1, g: 1, b: 1, much: 1 };
   /** Peak wind right now, m/s. */
   peak = 60;
   private glow = { t: 2, n: 0, k: 0 };
@@ -92,9 +110,13 @@ export class Tornado {
 
   constructor(private world: World) {}
 
-  place(x: number, z: number, shape: ShapeId, strength: number) {
+  /** `born`: how far along it is, 0 a cloud that has only begun to turn, 1 all there. */
+  place(x: number, z: number, shape: ShapeId, strength: number, born = 1) {
     this.x = x;
     this.z = z;
+    Object.assign(this.layers, { wall: lerp(0.3, 1, born), dust: strength * born, fun: strength * born });
+    this.brewing = strength < 0.5;
+    this.slow = 9;
     this.shape = { ...SHAPES[shape] };
     this.target = { ...SHAPES[shape] };
     this.strength = this.want = strength;
@@ -128,6 +150,7 @@ export class Tornado {
     this.shape = { ...SHAPES.rope };
     this.morph('cone');
     this.want = 1;
+    this.slow = 6;
     this.lungeT = Math.max(this.lungeT, 10);
     if (!this.chase) return;
     this.s = s - dir * (gap + this.core);
@@ -148,6 +171,17 @@ export class Tornado {
     this.twin.r = clamp(this.shape.r0 * 0.4, 8, 17) * (0.85 + Math.random() * 0.4);
     this.onTwin();
   }
+  /**
+   * It comes in order: the cloud over it is let down and turns, then dust goes round on the ground with nothing to be seen above it, then the funnel reaches down to meet it.
+   * It ends the other way about.
+   */
+  private grow(dt: number) {
+    const L = this.layers, up = this.want > 0.5, to = (v: number, goal: number, rate: number) => (v < goal ? Math.min(goal, v + rate * dt) : Math.max(goal, v - rate * dt));
+    if (up) this.brewing = false;
+    L.wall = to(L.wall, up || this.brewing ? 1 : 0.2, up || this.brewing ? 0.11 : 0.04);
+    L.dust = to(L.dust, this.strength, up ? 0.24 : 0.5);
+    L.fun = to(L.fun, !up ? 0 : L.dust > 0.4 ? 1 : L.fun, up ? 1 / this.slow : 0.3);
+  }
   private age(dt: number) {
     const L = this.life;
     if (!L || this.want < 0.5) return;
@@ -162,6 +196,8 @@ export class Tornado {
     }
     if (this.twin.t <= 0 && Math.random() < L.twins) this.split();
   }
+  /** The wall cloud is on its way down. */
+  get lowering() { return this.layers.wall > 0.4 && this.layers.wall < 0.97 && (this.brewing || this.want > 0.5); }
   /** Radius inside which the truck is lifted. */
   get core() {
     return this.shape.r0 * 1.15 + 7;
@@ -186,6 +222,7 @@ export class Tornado {
     this.seen.x = truck.x;
     this.seen.z = truck.z;
     this.strength = damp(this.strength, this.want, 0.7, dt);
+    this.grow(dt);
     this.age(dt);
     { const q = 1 - Math.exp(-0.05 * dt); for (const f of FORM_KEYS) this.form[f] = lerp(this.form[f], this.toward[f], q); const a = this.form.stack, b = this.toward.stack; for (let i = 0; i < a.length; i++) a[i] = lerp(a[i], b[i], q); }
     const was = this.core;
@@ -301,6 +338,15 @@ export class Tornado {
     }
   }
 
+  /** Picks up what lies under its foot. It takes a second or two for the whole cloud of it to turn over. */
+  private stir(dt: number) {
+    const [r, g, b, much] = SOIL[this.world.land.field(this.x, this.z)], wet = U.uWet.value, s = this.soil, k = dt ? 1 - Math.exp(-0.9 * dt) : 1;
+    // Over a river it is all spray, and wet ground is dark and holds on to most of its dirt.
+    const q = this.world.land.roads.riverAt(this.x, this.z, 40), to = q.dist < q.w * 0.9 ? [1.5, 1.75, 2.1, 1] : [r, g, b, much].map((v, i) => v * (i < 3 ? 1 - 0.42 * wet : 1 - 0.3 * wet));
+    s.r = lerp(s.r, to[0], k); s.g = lerp(s.g, to[1], k); s.b = lerp(s.b, to[2], k); s.much = lerp(s.much, to[3], k);
+    const d = U.uDust.value; U.uSoil.value.setRGB(d.r * s.r, d.g * s.g, d.b * s.b);
+  }
+
   private write(dt: number, vx = 0, vz = 0) {
     const s = this.shape;
     const y = this.world.land.terrain(this.x, this.z);
@@ -308,7 +354,7 @@ export class Tornado {
     const go = Math.min(1, 30 / (hypot(vx, vz) + 0.01));
     U.uTMove.value.set(damp(U.uTMove.value.x, vx * go, 1.5, dt), damp(U.uTMove.value.y, vz * go, 1.5, dt));
     // Close to the truck the funnel leans back under its parent storm, so the wall cloud and base stand in view behind it instead of straight overhead.
-    const eye = U.uEye.value;
+    const eye = U.uEye.value, L0 = this.layers;
     const dx = this.x - this.seen.x, dz = this.z - this.seen.z, d = hypot(dx, dz);
     if (d > 20) {
       const q = dt ? 1 - Math.exp(-0.55 * dt) : 1;
@@ -316,7 +362,7 @@ export class Tornado {
       this.away.z = lerp(this.away.z, dz / d, q);
     }
     const al = hypot(this.away.x, this.away.z) || 1, ax = this.away.x / al, az = this.away.z / al;
-    const wall = clamp(s.r1 * 1.2 + 140, 220, 480);
+    const wall = clamp(s.r1 * 1.15 + 112, 185, 420);
     const h = s.h + eye * 260;
     // Never quite the same from one moment to the next: it tightens a little as it strengthens, and lifts its foot now and then. The parent
     // storm is far too big to change in seconds, so nothing about its size may come and go on a beat: that looks like breathing.
@@ -330,9 +376,10 @@ export class Tornado {
     this.peak = Math.min(95, 50 + rc0 * 0.22) * (1 + 0.1 * beat) * (1 - 0.14 * Math.min(1, s.sub * this.strength)); // the vortices bring their own share
     const V = U.uTV.value;
     V.set(s.tip, this.peak, damp(V.z, dying ? -1 : 1 + 0.4 * calm * Math.cos(t * 0.26 - 0.5), 1.2, dt), 0);
-    this.swirl(dt, rc0, s.sub * this.strength);
+    const many = s.sub * this.strength * clamp(L0.fun * 2 - 0.5, 0, 1); // the small ones come last
+    this.swirl(dt, rc0, many);
     const F = this.form, wc = wall * (1 - 0.4 * F.smooth);
-    U.uCell.value.set(wc, h + 165 + F.base, (780 + wall) * F.wide, (640 + 90 * Math.sin(t * 0.021)) * (1 - 0.45 * F.smooth));
+    U.uCell.value.set(wc, h + 165 + F.base, (860 + wall * 0.8) * F.wide, (640 + 90 * Math.sin(t * 0.021)) * (1 - 0.45 * F.smooth));
     U.uForm.value.set(F.smooth, F.cut * calm * 0.93, F.twist, F.deck);
     U.uTower.value.set(F.out * 0.93, F.waist, F.tall, F.lip);
     U.uRise.value.set(F.up, F.thread, F.skirt * F.tall);
@@ -346,11 +393,15 @@ export class Tornado {
     U.uTTop.value.y = dt ? damp(U.uTTop.value.y, tz, 0.7, dt) : tz;
     // Rain falls to the right of the storm as the truck sees it, leaving a bright slot behind the funnel.
     U.uRainDir.value.set(ax * 0.2 - az * 0.98, az * 0.2 + ax * 0.98).normalize();
-    U.uTShape.value.set(s.rope * (1 + 0.2 * Math.sin(t * 0.13)), t * 0.45, s.debris * (0.6 + 0.4 * this.strength) * (1 + 0.08 * Math.sin(t * 0.31)), s.dh * (1 + 0.12 * Math.sin(t * 0.23 + 1)));
+    this.stir(dt);
+    const L = this.layers, big = 0.72 + 0.28 * this.soil.much, bare = 1 - L.fun; // with no funnel over it yet, a wide loose whirl of dust is all there is
+    U.uTShape.value.set(s.rope * (1 + 0.2 * Math.sin(t * 0.13)), t * 0.45, Math.max(s.debris, 46 * bare) * big * (0.45 + 0.55 * L.dust) * (1 + 0.08 * Math.sin(t * 0.31)), Math.max(s.dh, 52 * bare) * big * big * (0.3 + 0.7 * L.dust) * (1 + 0.12 * Math.sin(t * 0.23 + 1)));
+    U.uLife.value.set(L.wall, L.dust * Math.min(1.15, 0.35 + 0.65 * this.soil.much) * (1 + 0.5 * bare), Math.min(1, L.fun * 3), calm * (1 - 0.6 * F.smooth) * this.rag);
     U.uTRot.value.x += dt * s.spin;
     U.uTRot.value.y = s.power;
-    U.uTRot.value.z = s.ground * this.strength * (1 - lift * calm);
-    U.uTRot.value.w = s.sub * this.strength;
+    // Below zero there is nothing of it below the wall cloud.
+    U.uTRot.value.z = lerp(-0.4, s.ground * (1 - lift * calm), Math.sqrt(L.fun)); // it is quick up there where hardly anybody sees it, and takes its time over the last stretch
+    U.uTRot.value.w = many;
     // The second funnel hangs off the first and circles it, staying on the side away from the truck.
     const q = this.twin;
     q.t = Math.max(0, q.t - dt);

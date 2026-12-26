@@ -38,7 +38,7 @@ export const U = {
   uTV: { value: new THREE.Vector4(1, 60, 1, 0) },
   /** Suction vortices: xy offset from the middle, z radius of strongest wind, w strength 0..1. */
   uSub: { value: Array.from({ length: 6 }, () => new THREE.Vector4(0, 0, 10, 0)) },
-  /** Of each small one: xy how far its middle shifts over 240 m of height, zw its own way to wobble. */
+  /** Of each small one: xy how far its middle shifts over 270 m of height, zw its own way to wobble. */
   uSlant: { value: Array.from({ length: 6 }, (_, i) => new THREE.Vector4(0, 0, Math.cos(i * 2), Math.sin(i * 2))) },
   /** The parent storm: x wall cloud radius, y base height, z base radius, w tail cloud length */
   uCell: { value: new THREE.Vector4(240, 400, 1000, 620) },
@@ -56,6 +56,10 @@ export const U = {
   uGlow: { value: new THREE.Vector4(0, 400, 0, 0) },
   /** Second funnel: xy offset of its foot, z radius, w strength. */
   uTwin: { value: new THREE.Vector4(0, 0, 12, 0) },
+  /** The layers it comes in, each 0..1: x how far the wall cloud has been let down, y how much dust goes round at the foot, z how solid the funnel is, w how many shreds of cloud go round with it. */
+  uLife: { value: new THREE.Vector4(1, 1, 1, 1) },
+  /** What it is throwing up right now: the dirt, crops, gravel or water under it. */
+  uSoil: { value: new THREE.Color(0.32, 0.22, 0.14) },
   /** 0..1, hollows out the funnel for the finale. */
   uEye: { value: 0 },
   uWind: { value: new THREE.Vector2(3, 1) },
@@ -111,6 +115,9 @@ export const U = {
 export const leanAt = (t: number) => t * (0.5 + t * (1.5 - t));
 /** How far it snakes sideways there: most in its lower half, easing out well before the cloud so it never enters on an elbow. */
 export const snakeAt = (t: number) => 4.3 * t * (1 - t) ** 1.5;
+/** It is wider here and narrower there, and what is wide goes up it. unevenOf below is the same. */
+const ease = (a: number, b: number, v: number) => { const q = Math.min(1, Math.max(0, (v - a) / (b - a))); return q * q * (3 - 2 * q); };
+export const unevenAt = (t: number, turn: number) => 1 + (0.12 * Math.sin(t * 10 - turn * 1.3) + 0.08 * Math.sin(t * 23 - turn * 2.1 + 2)) * ease(0.03, 0.2, t) * (1 - ease(0.6, 0.95, t));
 /** A slice of a funnel: its middle and its radius. */
 export interface Slice { x: number; z: number; r: number }
 /** The big one at a height, as funnelCenter and funnelRadius below have it. */
@@ -118,7 +125,7 @@ export function funnelAt(h: number, out: Slice) {
   const p = U.uTPos.value, top = U.uTTop.value, R = U.uTR.value, S = U.uTShape.value, t = Math.min(1, Math.max(0, h / R.z)), k = leanAt(t), w = snakeAt(t) * S.x, q = -9 * t - S.y * 2.3, foot = R.x * U.uTV.value.x;
   out.x = p.x + top.x * k + w * (Math.sin(t * 3.3 + S.y) + 0.17 * Math.cos(q));
   out.z = p.z + top.y * k + w * (Math.cos(t * 2.8 + S.y * 0.83) + 0.17 * Math.sin(q));
-  out.r = foot + (R.y - foot) * t ** U.uTRot.value.y;
+  out.r = (foot + (R.y - foot) * t ** U.uTRot.value.y) * unevenAt(t, S.y);
   return out;
 }
 /** The second one, as twinAt in body.glsl.ts has it. */
@@ -131,7 +138,7 @@ export function twinAt(h: number, out: Slice) {
 }
 /** One of the small ones that go round in it, as vortices in body.glsl.ts has it, up to where it runs into the big one some 170 m up. */
 export function vortexAt(i: number, h: number, out: Slice) {
-  const q = U.uSub.value[i], s = U.uSlant.value[i], u = h / 240;
+  const q = U.uSub.value[i], s = U.uSlant.value[i], u = h / 270;
   funnelAt(h, out);
   out.x += q.x + s.x * u;
   out.z += q.y + s.y * u;
@@ -148,6 +155,7 @@ uniform vec4 uTR;
 uniform vec4 uTShape;
 uniform vec4 uTRot;
 uniform vec4 uTV;
+uniform vec4 uLife; // its layers: x how far the wall cloud is down, y dust at the foot, z how solid the funnel is, w shreds round it
 uniform vec4 uSub[6];
 uniform float uEye;
 uniform vec2 uWind; uniform vec2 uGust;
@@ -161,9 +169,10 @@ vec2 funnelCenter(float h){
   float q = -9.0 * t - uTShape.y * 2.3;
   return uTPos.xz + uTTop * k + w * (vec2(sin(t * 3.3 + uTShape.y), cos(t * 2.8 + uTShape.y * 0.83)) + 0.17 * vec2(cos(q), sin(q)));
 }
+float unevenOf(float t){ return 1.0 + (0.12 * sin(t * 10.0 - uTShape.y * 1.3) + 0.08 * sin(t * 23.0 - uTShape.y * 2.1 + 2.0)) * smoothstep(0.03, 0.2, t) * (1.0 - smoothstep(0.6, 0.95, t)); }
 float funnelRadius(float h){
   float t = clamp(h / uTR.z, 0.0, 1.0);
-  return mix(uTR.x * uTV.x, uTR.y, pow(t, uTRot.y));
+  return mix(uTR.x * uTV.x, uTR.y, pow(t, uTRot.y)) * unevenOf(t);
 }
 // Horizontal wind in m/s at a ground position: ambient plus the vortex, counter-clockwise from above.
 vec2 stormWind(vec2 p){
@@ -193,7 +202,7 @@ vec2 shake(float slow, float fast, float at, float sp){
 export function linkStorm(shader: { uniforms: Record<string, THREE.IUniform> }) {
   Object.assign(shader.uniforms, {
     uHailG: U.uHailG, uStep: U.uStep, uTick: U.uTick, uLod: U.uLod,
-    uTime: U.uTime, uTPos: U.uTPos, uTTop: U.uTTop, uTR: U.uTR, uTShape: U.uTShape, uTRot: U.uTRot, uTV: U.uTV, uSub: U.uSub, uEye: U.uEye, uWind: U.uWind, uGust: U.uGust, uTMove: U.uTMove, uWet: U.uWet, uPal: U.uPal, uGrow: U.uGrow, uVeg: U.uVeg,
+    uTime: U.uTime, uTPos: U.uTPos, uTTop: U.uTTop, uTR: U.uTR, uTShape: U.uTShape, uTRot: U.uTRot, uTV: U.uTV, uLife: U.uLife, uSub: U.uSub, uEye: U.uEye, uWind: U.uWind, uGust: U.uGust, uTMove: U.uTMove, uWet: U.uWet, uPal: U.uPal, uGrow: U.uGrow, uVeg: U.uVeg,
   });
 }
 

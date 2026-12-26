@@ -203,6 +203,8 @@ export class Game {
   private freeT = 0;
   /** An open chase: the cloud is turning and nothing has come down yet, and at the other end, it is thinning out and about to lift. */
   forming = false;
+  /** The funnel has come all the way down, and that has been remarked on. */
+  private landed = true;
   private roping = false;
   private filmed = 0;
   /** Storms so far in an open chase. */
@@ -549,7 +551,8 @@ export class Game {
       // Near the end of an open road the storm starts out past it, in the field.
       const over = this.road.closed ? 0 : ts < 0 ? ts : Math.max(0, ts - this.road.length);
       Object.assign(this.tornado.seen, { x: this.truck.p.x, z: this.truck.p.z });
-      this.tornado.place(q.x + q.tx * over, q.z + q.tz * over, m.shape, 1);
+      this.tornado.place(q.x + q.tx * over, q.z + q.tz * over, m.shape, 1, m.kind === 'finale' ? 1 : 0.25);
+      this.landed = m.kind === 'finale';
       this.tornado.follow({ road: this.road, dir: m.dir, gap: m.gap, min: m.min, max: m.kind === 'trailer' && this.save.help === 'off' ? 11.5 : m.max, lunge: m.lunge, sway: m.kind === 'probes' ? 34 : m.kind === 'trailer' ? 9 : 18 }, ts);
       this.tornado.live(m.life, 9);
     }
@@ -651,7 +654,7 @@ export class Game {
       p.mesh.visible = false;
     }
     Object.assign(this, {
-      t: 0, prog: 0, feet: 0, score: 0, mult: 1, near: 0, top: 0, scream: 1, viewers: 4, peak: 4, caughtT: 0, endT: 0, reason: '', stillT: 0, pinT: 0, camK: 1, fwdT: 0, gearT: 0, far: 0, cues: [], rearc: 1e9, forming: false, roping: false, plucked: 0, rolled: false, hold: 0, help: 0, edgeT: 0, chatT: 2, spawnT: 0, drops: [], probes: [], probeHits: 0, probeStock: 9,
+      t: 0, prog: 0, feet: 0, score: 0, mult: 1, near: 0, top: 0, scream: 1, viewers: 4, peak: 4, caughtT: 0, endT: 0, reason: '', stillT: 0, pinT: 0, camK: 1, fwdT: 0, gearT: 0, far: 0, cues: [], rearc: 1e9, forming: false, landed: true, roping: false, plucked: 0, rolled: false, hold: 0, help: 0, edgeT: 0, chatT: 2, spawnT: 0, drops: [], probes: [], probeHits: 0, probeStock: 9,
       roof: [], missed: 0, cue: null, sway: { x: 0, z: 0, vx: 0, vz: 0, lx: 0, lz: 0 }, dropT: 5, endless: 0, stage: 0, strain: 0, strainV: 0, insideT: 0, rocket: null, freeT: 0, filmed: 0, freed: 0, trauma: 0, hitAt: -9, holdT: 0,
     });
     this.hud.balance = null;
@@ -910,6 +913,10 @@ export class Game {
     else this.play(dt);
     this.shared(dt);
     // He looks before he speaks: it takes a few pictures to find out what there is to see.
+    if (!this.landed && this.phase === 'play' && this.tornado.layers.fun > 0.86) {
+      this.landed = true;
+      this.soon('drop', 4.5, 0, 7);
+    }
     if (this.first && (this.truth.looked || this.phase !== 'play' || (this.firstT += dt) > 1.4)) {
       const say = this.first;
       this.first = null;
@@ -2255,7 +2262,7 @@ export class Game {
     h.health = tr.health;
     h.gapFt = gap * FT;
     h.hideStorm = !storm;
-    h.stormName = `${SHAPES[this.tornado.id].name}${this.mult > 1 ? `, score x${this.mult}` : ''}`;
+    h.stormName = `${this.tornado.strength > 0.3 && this.tornado.layers.fun < 0.3 ? 'Touching down' : SHAPES[this.tornado.id].name}${this.mult > 1 ? `, score x${this.mult}` : ''}`;
     h.danger = storm ? sat(1 - gap / 75) * (1 - U.uEye.value) : 0;
     h.steer = tr.steer;
     h.viewers = this.viewers;

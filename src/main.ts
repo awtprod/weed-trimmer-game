@@ -124,6 +124,7 @@ async function main() {
   const face = new FaceCam();
   const game = new Game(world, light, wx, snd, music, voice, input, hud, face, save, tier.main.samples > 0);
   game.vary = !manual;
+  game.tornado.rag = { low: 0, medium: 0.7, high: 1, ultra: 1 }[save.quality];
   const pip = new View(r, tier.pip);
   const gauge = new Gauge(r);
   const cam2 = new View(r, { direct: true, samples: tier.pip.samples, skySteps: 0, funnelSteps: 0, atmosScale: 0, bloomLevels: 0 });

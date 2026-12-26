@@ -14,6 +14,9 @@ export const DUST = {
   uDusty: { value: 0 }, uAir: { value: null as THREE.Texture | null }, uRun: { value: 0 }, uFells: { value: null as THREE.Texture | null }, uGone: { value: new THREE.Vector2() }, uDust: U.uDust, uWet: U.uWet,
 };
 
+/** How high the ground is at a spot. */
+export const GLSL_FELL = /* glsl */ `uniform highp sampler2D uFells; float fell(vec2 p){ return textureLod(uFells, (clamp((p + ${HALF.toFixed(1)}) / ${CELL.toFixed(4)}, 0.0, ${(GRID - 1.001).toFixed(3)}) + 0.5) / ${GRID.toFixed(1)}, 0.0).r; }`;
+
 /**
  * Dust and spray in thin fast snakes over road and field. It is laid over the ground as the picture shows it, so it lies on road, kerb and ditch alike and round the foot of
  * everything, and it is there before the picture is gathered (steady.ts), or the crest of every bank would cut it off in steps. Needs GLSL_HAZE and uNoise3.
@@ -37,5 +40,5 @@ vec4 dusted(vec3 P, vec3 dir, float far){
   // Gusts, carried along with the air.
   float gust = smoothstep(0.32, 0.68, textureLod(uNoise3, vec3((P.xz - uGone) * 0.0085, 0.31), 0.0).r), thin = smoothstep(0.52 - 0.1 * gust, 0.80 - 0.12 * gust, n), film = 1.0 - exp(-0.05 / down);
   float a = k * exp(-h * h * 3.4) * smoothstep(165.0, 105.0, far) * smoothstep(1.0, 4.0, far) * clamp((0.25 + 0.75 * gust) * (0.8 * thin + 0.4 * film), 0.0, 0.78);
-  vec3 dry = uDust * (0.55 + 0.8 * n) * (0.3 + uCloudLight * 1.5), wet = uCloudLight * 0.9 + uHorizon * 0.36; return vec4(mix(dry, wet, uWet * 0.8) + uFlash * 0.06, a * (1.0 - 0.35 * uWet));
+  vec3 dry = uDust * (0.55 + 0.8 * n) * (0.3 + uCloudLight * 1.5), wet = uCloudLight * 0.72 + uHorizon * 0.22; return vec4(mix(dry, wet, uWet * 0.8) + uFlash * 0.06, a * (1.0 - 0.35 * uWet));
 }`;

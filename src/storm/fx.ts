@@ -5,6 +5,7 @@ import { windAt } from '../world/debris';
 import type { World } from '../world/world';
 import { Arcs, GLSL_ARC } from './arcs';
 import { Blown } from './blown';
+import { DUST, GLSL_FELL } from './dust';
 import { GLSL_STORM, U } from './shared';
 
 /** How fast something at p that flies at v crosses the view, which moves and turns itself. Whatever is drawn out along its way goes by this, or it would seem to hang there while the camera swings past. */
@@ -18,7 +19,7 @@ float sceneZ(){ float d = texture2D(uDepthTex, gl_FragCoord.xy / uRes).r; return
 `;
 const PROJ = /* glsl */ `uniform mat4 projectionMatrix; float projZ(float d){ return -projectionMatrix[3][2] / (d * 2.0 - 1.0 + projectionMatrix[2][2]); }`;
 
-const stormU = () => ({ uTime: U.uTime, uTPos: U.uTPos, uTTop: U.uTTop, uTR: U.uTR, uTShape: U.uTShape, uTRot: U.uTRot, uTV: U.uTV, uSub: U.uSub, uWind: U.uWind, uGust: U.uGust, uTMove: U.uTMove, uCell: U.uCell });
+const stormU = () => ({ uTime: U.uTime, uTPos: U.uTPos, uTTop: U.uTTop, uTR: U.uTR, uTShape: U.uTShape, uTRot: U.uTRot, uTV: U.uTV, uLife: U.uLife, uSub: U.uSub, uWind: U.uWind, uGust: U.uGust, uTMove: U.uTMove, uCell: U.uCell });
 const arcU = { uArc: U.uArc, uArcCol: U.uArcCol, uMurk: U.uMurk };
 const litU = () => ({ uHorizon: U.uHorizon, uCloudLight: U.uCloudLight, uFlash: U.uFlash, uDust: U.uDust, uCloudDark: U.uCloudDark, uGlow: U.uGlow });
 
@@ -32,6 +33,18 @@ function quads(n: number, seed: number, sorted = false) {
   for (let i = 0; i < a.length; i++) a[i] = sorted && i % 4 === 3 ? ((i >> 2) + r.next()) / n : r.next();
   g.setAttribute('aRnd', new THREE.InstancedBufferAttribute(a, 4));
   g.instanceCount = n;
+  return g;
+}
+
+/** Long strips of `seg` pieces: x how far along, y which side. */
+function strips(n: number, seg: number, seed: number) {
+  const g = quads(n, seed), at: number[] = [], ix: number[] = [];
+  for (let i = 0; i <= seg; i++) {
+    at.push(i / seg, -1, 0, i / seg, 1, 0);
+    if (i < seg) ix.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
+  }
+  g.setAttribute('position', new THREE.Float32BufferAttribute(at, 3));
+  g.setIndex(ix);
   return g;
 }
 
@@ -57,6 +70,7 @@ export class Weather {
   private orbit: THREE.Mesh;
   private scud: THREE.Mesh;
   private inflow: THREE.Mesh;
+  private ribbons: THREE.Mesh;
   private pm: THREE.Mesh;
   /**
    * How far the wind has carried rain, straw, the far curtains and hail since the start, and how far a 1 cm stone has fallen. It has to be added up: the wind changes, and
@@ -144,7 +158,7 @@ void main(){
   vA = smoothstep(17.0, 9.0, dp) * smoothstep(0.6, 2.0, -mv.z) * pow(thin / wide, 0.8) * min(1.0, 0.62 / len) * (0.3 + 0.7 * smoothstep(0.05, 0.7, slant));
   if (vA < 0.01) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   vL = arcs() ? min(arcLight(p, vec3(0.0), 1.0) * 1.5, vec3(3.0)) : vec3(0.0); gl_Position = projectionMatrix * mv;
-}`, `varying vec3 vL; void main(){ if (vA < 0.01 || vZ < sceneZ()) discard; float a = (1.0 - abs(vQ.x)) * (1.0 - vQ.y * vQ.y); gl_FragColor = vec4(uCloudLight * 0.95 + uHorizon * 0.42 + uFlash * 0.4 + vL, a * vA * 0.42); }`, { uRainAmt: this.uRainAmt, uTruckI: this.uTruckI, uBlow: this.uBlow, uDrift: this.uDrift, ...arcU });
+}`, `varying vec3 vL; void main(){ if (vA < 0.01 || vZ < sceneZ()) discard; float a = (1.0 - abs(vQ.x)) * (1.0 - vQ.y * vQ.y); gl_FragColor = vec4(uCloudLight * 0.95 + uHorizon * 0.42 + uFlash * 0.4 + vL, a * vA * 0.32); }`, { uRainAmt: this.uRainAmt, uTruckI: this.uTruckI, uBlow: this.uBlow, uDrift: this.uDrift, ...arcU });
     // Past the drops you can pick out, two dozen fall together on one small sheet. That is what makes a downpour look solid. Where they are on it goes by vS, which has to be flat:
     // blended across the sheet it is off by a hair from pixel to pixel, and to a random number that is all the difference, so each streak would be a scatter of dots.
     this.rainFar = mk(quads(Math.round(1900 * density), 10), `
@@ -161,7 +175,7 @@ void main(){
   vec4 mv = viewMatrix * vec4(p + side * vQ.x + dir * vQ.y, 1.0); vZ = mv.z; gl_Position = projectionMatrix * mv;
 }`, `flat varying vec4 vS; varying vec3 vL; uniform float uRainAmt; void main(){ if (vA < 0.01 || vZ < sceneZ()) discard; float c = floor(vQ.x / 0.2), a = 0.0; // less rain is fewer drops on every sheet, not fewer sheets, or it would come in clumps
   for (int k = 0; k < 2; k++){ vec2 h = fract(sin(vec2(c * 12.9898 + vS.z + float(k) * 37.7, c * 78.233 + vS.w + float(k) * 11.3)) * 43758.5453); if (fract(h.x * 91.7 + h.y * 13.3) > uRainAmt) continue; vec2 q = abs(vQ - vec2((c + 0.5) * 0.2 + (h.x - 0.5) * 0.09, (h.y * 2.0 - 1.0) * (1.7 - vS.y))) / vS.xy; a = max(a, max(0.0, 1.0 - q.x) * max(0.0, 1.0 - q.y * q.y)); }
-  if (a < 0.01) discard; gl_FragColor = vec4(uCloudLight * 0.92 + uHorizon * 0.42 + uFlash * 0.4 + vL, a * vA * 0.40); }`, { uRainAmt: this.uRainAmt, uBlow: this.uBlow, uDrift: this.uDrift, ...arcU });
+  if (a < 0.01) discard; gl_FragColor = vec4(uCloudLight * 0.92 + uHorizon * 0.42 + uFlash * 0.4 + vL, a * vA * 0.34); }`, { uRainAmt: this.uRainAmt, uBlow: this.uBlow, uDrift: this.uDrift, ...arcU });
 
     this.hail = mk(quads(Math.round(2400 * density), 2, true), `
 uniform float uHailAmt; uniform float uHailCm; uniform mat4 uTruckI; uniform vec2 uRes; uniform vec2 uDrift[4]; uniform float uFell; varying float vZ; varying vec2 vQ; varying float vA;
@@ -260,7 +274,7 @@ void main(){
   vec2 c = funnelCenter(h);
   vec3 p = vec3(c.x + cos(ang) * R, uTPos.y + h + 1.0, c.y - sin(ang) * R);
   float d = length(p - cameraPosition);
-  vA = uTR.w * smoothstep(0.0, 0.06, life) * smoothstep(1.0, 0.75, life) * smoothstep(1500.0, 700.0, d);
+  vA = min(uTR.w, uLife.y * 1.4) * smoothstep(0.0, 0.06, life) * smoothstep(1.0, 0.75, life) * smoothstep(1500.0, 700.0, d);
   if (vA < 0.05) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   float a = uTime * (5.0 + aRnd.w * 9.0) + aRnd.x * 60.0;
   vec3 ax = normalize(vec3(cos(a), sin(a * 0.8), sin(a * 0.6))); vec3 ay = normalize(cross(ax, vec3(0.2, 0.9, 0.4)));
@@ -273,7 +287,7 @@ void main(){
   vec3 q = p + ax * position.x * hw.x + across * (seen < 0.0 ? -position.y : position.y) * max(hw.y * abs(seen), 0.9 * px);
   vec4 mv = viewMatrix * vec4(q, 1.0); vZ = mv.z; vQ = vec2(aRnd.z, abs(ax.y)); vS = vec4(position.xy, aRnd.xw);
   gl_Position = projectionMatrix * mv;
-}`, `varying vec4 vS; varying float vDot; void main(){ if (vA < 0.02 || vZ < sceneZ()) discard; vec2 e = vS.xy; float k = vS.z * 40.0, soft = mix(1.0, (1.0 - abs(e.x)) * (1.0 - abs(e.y)), vDot); if (vDot < 0.5 && (abs(e.x) > 0.8 + 0.2 * sin(e.y * 5.0 + k) || abs(e.y) > 0.72 + 0.28 * sin(e.x * 4.0 + k * 1.7) || e.x + e.y * sin(k) > 1.05 + 0.4 * sin(k * 3.1))) discard; vec3 c = mix(vec3(0.03, 0.027, 0.024), uDust * 0.24, vQ.x); c *= 0.25 + min(uCloudLight * 2.6, vec3(0.9)); c += uCloudLight * 0.16 * vQ.y * step(0.8, vQ.x); gl_FragColor = vec4(c + uFlash * 0.06, vA * soft); }`, {});
+}`, `varying vec4 vS; varying float vDot; void main(){ if (vA < 0.02 || vZ < sceneZ()) discard; vec2 e = vS.xy; float k = vS.z * 40.0, soft = mix(1.0, (1.0 - abs(e.x)) * (1.0 - abs(e.y)), vDot); if (vDot < 0.5 && (abs(e.x) > 0.8 + 0.2 * sin(e.y * 5.0 + k) || abs(e.y) > 0.72 + 0.28 * sin(e.x * 4.0 + k * 1.7) || e.x + e.y * sin(k) > 1.05 + 0.4 * sin(k * 3.1))) discard; vec3 c = mix(vec3(0.03, 0.027, 0.024), uDust * 0.24, vQ.x); c *= 0.25 + min(uCloudLight * 2.6, vec3(0.9)); c += uCloudLight * 0.16 * vQ.y * step(0.8, vQ.x); gl_FragColor = vec4(c + uFlash * 0.06, vA * soft); }`, { uDust: U.uSoil });
 
     const soft = `
 uniform vec3 uCloudDark; uniform vec4 uGlow; varying vec4 vS; varying float vD;
@@ -305,7 +319,7 @@ void main(){
   vec3 k = uHorizon * 0.5 + uCloudLight * 0.5, c = mix(mix(vec3(dot(uCloudDark, vec3(0.3, 0.6, 0.1))), uCloudDark, 0.25) * 0.5, uCloudLight * 0.9, clamp(0.12 + n * 0.55 + vQ.y * 0.10, 0.0, 1.0) * 0.52) * mix(vec3(1.0), k / max(dot(k, vec3(0.3, 0.6, 0.1)), 0.01), 0.24); c = mix(c, uHorizon * 0.45, 1.0 - exp(-vD * 0.00022));
   gl_FragColor = vec4(c + vL + vec3(0.5, 0.55, 0.8) * (uFlash + uGlow.w * 0.5) * 0.14, a * vA * 0.62); }`, { uCell: U.uCell, uForm: U.uForm, ...arcU });
     // Dust streaming in over the ground toward the foot of the funnel.
-    this.inflow = mk(quads(Math.round(130 * Math.min(1, density)), 7), `
+    this.inflow = mk(quads(Math.round(80 * Math.min(1, density)), 7), `
 varying vec4 vS; varying float vD; varying float vZ; varying vec2 vQ; varying float vA;
 void main(){
   float life = fract(aRnd.x + uTime * (0.16 + 0.12 * aRnd.y)), k = 1.0 - pow(1.0 - life, 0.75);
@@ -315,7 +329,7 @@ void main(){
   vD = length(p - cameraPosition);
   // Nothing right in front of the funnel, where it would only veil it.
   vec2 f = normalize(uTPos.xz - cameraPosition.xz), o = p.xz - uTPos.xz; float front = smoothstep(0.0, -20.0, dot(o, f)) * smoothstep(1.6, 0.7, abs(o.x * f.y - o.y * f.x) / (uTR.x + 25.0));
-  vA = uTR.w * smoothstep(0.0, 0.2, life) * smoothstep(1.0, 0.7, life) * smoothstep(12.0, 45.0, vD) * smoothstep(1400.0, 800.0, vD) * (1.0 - 0.75 * front);
+  vA = min(1.0, uLife.y * 1.2) * smoothstep(0.0, 0.2, life) * smoothstep(1.0, 0.7, life) * smoothstep(12.0, 45.0, vD) * smoothstep(1400.0, 800.0, vD) * (1.0 - 0.75 * front);
   if (vA < 0.01) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   vec3 dir = normalize(vec3(-u.x + u.y * 1.5, 0.12, -u.y - u.x * 1.5));
   vec4 mv = viewMatrix * vec4(p, 1.0); vec2 sd = (viewMatrix * vec4(dir, 0.0)).xy; float sl = length(sd); sd = sl > 0.05 ? sd / sl : vec2(1.0, 0.0);
@@ -327,9 +341,34 @@ void main(){
   vec2 q = vQ * vec2(1.6, 2.4) + vS.xy; q.x -= vS.w; float n = vn2(q) * 0.6 + vn2(q * 2.9) * 0.4;
   float a = smoothstep(0.25, 0.85, n + 0.45 - r) * clamp((vZ - z) * 0.12, 0.0, 1.0);
   vec3 c = uDust * (0.35 + 0.9 * n) * (0.25 + uCloudLight * 1.1); c = mix(c, uHorizon * 0.42, 1.0 - exp(-vD * 0.0006));
-  gl_FragColor = vec4(c + uFlash * 0.05, a * vA * 0.3); }`, {});
+  gl_FragColor = vec4(c + uFlash * 0.05, a * vA * 0.3); }`, { uDust: U.uSoil });
+    // And ribbons of it: each runs in along a spiral, low over the ground and faster all the way, and lifts off at the foot, where it is lost in the rest. They lie along their own path, so they bend with it.
+    this.ribbons = mk(strips(Math.round(76 * Math.min(1.2, density)), 14, 9), `
+varying vec4 vS; varying float vD; varying float vZ; varying vec2 vQ; varying float vA; ${GLSL_FELL}
+vec3 way(float u, float R0, float R1, float a0, float up){
+  float R = mix(R0, R1, 1.0 - pow(1.0 - u, 0.72)), ang = a0 + log(R0 / R) * 1.7, k = smoothstep(0.55, 1.0, u); vec2 q = uTPos.xz + vec2(cos(ang), -sin(ang)) * R;
+  return vec3(q.x, fell(q) + 0.6 + 1.2 * up + k * k * min(uTShape.w * 0.4, 15.0) * (0.25 + 0.75 * up), q.y);
+}
+void main(){
+  float rate = 0.13 + 0.10 * aRnd.y, turn = aRnd.x * 7.0 + uTime * rate, life = fract(turn), n = floor(turn), a0 = aRnd.w * 6.283 + n * 2.4;
+  float R0 = uTShape.z * (1.7 + 2.6 * aRnd.z) + 70.0, R1 = uTR.x + uTShape.z * 0.35, len = 0.20 + 0.16 * aRnd.y, u = life * (1.0 + len) - len * (1.0 - position.x);
+  vA = min(1.0, uLife.y * 1.2) * smoothstep(0.0, 0.10, u) * smoothstep(1.0, 0.82, u); u = clamp(u, 0.0, 0.999);
+  vec3 p = way(u, R0, R1, a0, aRnd.z), dir = way(min(u + 0.012, 1.0), R0, R1, a0, aRnd.z) - way(u - 0.012 * step(0.012, u), R0, R1, a0, aRnd.z); vec3 to = cameraPosition - p; vD = length(to);
+  vec2 f = normalize(uTPos.xz - cameraPosition.xz), o = p.xz - uTPos.xz; float front = smoothstep(0.0, -20.0, dot(o, f)) * smoothstep(1.6, 0.7, abs(o.x * f.y - o.y * f.x) / (uTR.x + 25.0));
+  vA *= smoothstep(10.0, 40.0, vD) * smoothstep(1100.0, 600.0, vD) * (1.0 - 0.6 * front) * smoothstep(20.0, 7.0, abs(fell(p.xz) - uTPos.y)); // none over a ridge, where they would hang against the sky like string
+  // Its flat side lies on the ground, and where it climbs it is as broad as it is deep. Never seen quite from the edge.
+  vec3 side = cross(normalize(dir), to / vD); float sl = length(side); side = sl > 0.05 ? side / sl : vec3(0.0, 1.0, 0.0);
+  float w = mix(1.8, 4.6, aRnd.y) * (0.7 + 1.3 * smoothstep(0.35, 1.0, u)) * (0.8 + 0.2 * sin(u * 23.0 + aRnd.w * 40.0)); vA *= mix(0.62, 0.34, aRnd.y) * (1.0 - 0.55 * smoothstep(0.6, 1.0, u));
+  vQ = vec2(position.x, position.y); vS = vec4(aRnd.xz * 40.0, (u * (R0 - R1)) * 0.075, uTime * 0.8);
+  vec4 mv = viewMatrix * vec4(p + side * position.y * w, 1.0); vZ = mv.z; gl_Position = projectionMatrix * mv;
+}`, `${soft}void main(){
+  float z = sceneZ(); if (vA < 0.01 || vZ < z) discard;
+  vec2 q = vec2(vS.z - vS.w, vQ.y * 1.3) + vS.xy; float n = vn2(q) * 0.55 + vn2(q * vec2(2.3, 2.9)) * 0.45, r = abs(vQ.y), e = smoothstep(0.0, 0.3, vQ.x) * smoothstep(1.0, 0.8, vQ.x);
+  float a = smoothstep(0.32, 1.12, n + 0.62 * (1.0 - r * r)) * (1.0 - r * r) * e * clamp((vZ - z) * 0.25, 0.0, 1.0);
+  vec3 c = uDust * (0.45 + 0.9 * n) * (0.27 + uCloudLight * 1.2); c = mix(c, uHorizon * 0.42, 1.0 - exp(-vD * 0.0006));
+  gl_FragColor = vec4(c + uFlash * 0.05, a * vA); }`, { uDust: U.uSoil, uFells: DUST.uFells });
     this.scud.renderOrder = -2;
-    this.inflow.renderOrder = -1;
+    this.inflow.renderOrder = this.ribbons.renderOrder = -1;
 
     this.pGeo = quads(MAXP, 5);
     this.pGeo.setAttribute('aP', this.pPos);
@@ -539,7 +578,7 @@ void main(){ if (vZ < sceneZ()) discard; float d = length(vec2(vP.x, vP.y - clam
     some(this.hail, this.uHailAmt.value);
     this.orbit.visible = U.uTR.value.w > 0.05;
     // Inside the finale's eye there is only clear air.
-    this.inflow.visible = this.scud.visible = this.orbit.visible && U.uEye.value < 0.05;
+    this.inflow.visible = this.ribbons.visible = this.scud.visible = this.orbit.visible && U.uEye.value < 0.05;
     if (this.boltEvery > 0) {
       this.nextBolt -= dt;
       if (this.nextBolt < 0) {

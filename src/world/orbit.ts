@@ -120,7 +120,7 @@ vec3 flung(float T, out float RR, out float hh, out float life, out vec2 cc, out
 float RR, hh, life; vec2 cc; vec4 rq; mat3 tm; vec3 at = flung(uTime, RR, hh, life, cc, rq, tm);
 float far = distance(at, cameraPosition), sz = max(aHow.x, far * aHow.w);
 // Nothing pops in or out: it grows from nothing at the ground and shrinks away at the end.
-sz *= smoothstep(0.0, 0.05, life) * smoothstep(1.0, 0.86, life) * smoothstep(0.25, 0.6, uTR.w) * smoothstep(1300.0, 800.0, far);
+sz *= smoothstep(0.0, 0.05, life) * smoothstep(1.0, 0.86, life) * smoothstep(0.25, 0.6, min(uTR.w, uLife.y * 1.3)) * smoothstep(1300.0, 800.0, far);
 // Hidden once it goes round behind the cloud wall, and dimmed inside the dust.
 { vec2 v = at.xz - cameraPosition.xz, f = cc - cameraPosition.xz; float k = dot(f, v) / max(dot(v, v), 1.0); if (k < 1.0 && k > 0.0 && length(f - v * k) < funnelRadius(hh) * 0.8) sz = 0.0; }
 vMurk = clamp(0.62 * smoothstep(uTShape.w * 1.4, 0.0, hh) * smoothstep(uTShape.z * 1.7, uTShape.z * 0.4, RR) + far * 0.0004, 0.0, 0.72);
