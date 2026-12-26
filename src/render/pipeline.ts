@@ -98,7 +98,8 @@ void main(){
     if (qw > 0.0){
       // The funnel has real edges and grooves to keep, so there it gets a narrow filter and a little sharpening instead.
       vec3 wide = q.rgb / qw; float solid = clamp(q.a / qw * -1000.0, 0.0, 1.0);
-      vec3 sharpSrc = (d >= 1.0 && qw > 7.0) ? mid : (d < 1.0 ? at.rgb : wide);
+      // Behind the edge of a wire or a pole there is nothing sharper to go by. What was drawn at that very spot is the air in front of it, which is black close by.
+      vec3 sharpSrc = (d >= 1.0 && qw > 7.0) ? mid : wide;
       sky = mix(wide, max(sharpSrc + (sharpSrc - wide) * 0.5, 0.0), solid * 0.85);
     }
   }

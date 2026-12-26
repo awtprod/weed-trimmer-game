@@ -213,7 +213,7 @@ vec4 band(vec4 B, vec3 ro, vec3 rd, float tE, out float tB){
   q = sqrt(q); float t0 = max(0.0, (-b - q) / a), t1 = min((-b + q) / a, tE); if (rd.y > 0.0) t1 = min(t1, (uCell.y + 150.0 + uTPos.y - ro.y) / rd.y); if (t1 <= t0) return vec4(0.0);
   tB = t0; vec3 p = ro + rd * mix(t0, t1, 0.3); float y = p.y - uTPos.y; vec2 w = p.xz + vec2(0.20, -0.08) * y, g = normalize(rd.zx * vec2(1.0, -1.0) + 1e-4); float u = dot(p.xz - B.xy, g) / B.z; // across it, -1 to 1
   float far = max(0.0, log2(t0 * gPix * 0.013 * 128.0)), m = airN(vec3(w * 0.0014, 0.4 + uTime * 0.01)).r, k = airN(vec3(u * B.z * 0.0052 + 3.0, y * 0.0006 + uTime * 0.02, 0.7)).r, f = textureLod(uStormN, vec3(u * B.z * 0.021, y * 0.0016 + uTime * 0.05, 0.3), far).r;
-  float tau = (t1 - t0) * 0.0052 * B.w * smoothstep(1.0, 0.45, abs(u) + (m - 0.5) * 0.7 + (k - 0.5) * 0.35) * (0.45 + 1.1 * smoothstep(0.34, 0.66, k)) * (0.6 + 0.8 * f), hi = clamp((ro.y + rd.y * t0 - uTPos.y) / uCell.y, 0.0, 1.2);
+  float tau = (t1 - t0) * 0.0052 * B.w * smoothstep(1.02, 0.18, abs(u) + (m - 0.5) * 0.7 + (k - 0.5) * 0.35) * (0.45 + 1.1 * smoothstep(0.32, 0.66, mix(k, m, 0.45))) * (0.6 + 0.8 * f), hi = clamp((ro.y + rd.y * t0 - uTPos.y) / uCell.y, 0.0, 1.2);
   // Up where it leaves the cloud no light gets to it, and it comes out of the base in wisps. Cut off there, its near side would end in an arch.
   float A = (1.0 - exp(-tau)) * smoothstep(0.75, 1.2, off) * smoothstep(1.10 + (k - 0.5) * 0.5, 0.52 + (k - 0.5) * 0.5, hi);
   vec3 col = mix(uHorizon * 0.32 + uCloudLight * 0.30, uCore * 0.90 + uHorizon * 0.05, max(1.0 - exp(-tau * 0.8), 0.85 * smoothstep(0.05, 0.85, hi))) * (0.62 + 0.45 * f + 0.25 * k); col = mix(col, uCloudLight * 0.42 + uHorizon * 0.14, 0.30 * smoothstep(0.06, 0.0, rd.y)); if (uFlash > 0.001) col += vec3(0.6, 0.68, 0.95) * uFlash * 0.12;
@@ -481,7 +481,7 @@ float curtain(vec3 ro, vec3 rd, float R, float spin, bool far, float maxT){
   float w = th * 0.15915494, m = airN(vec3(w * 2.0 + uTime * spin, 0.21, uTime * 0.012)).r, s = airN(vec3(w * 14.0 + uTime * spin * 7.0, y * 0.9 + uTime * 0.55, 0.63)).r;
   // Seen from inside the ring its pattern is squeezed into a hard line, so there it goes by direction alone.
   float in1 = far ? smoothstep(1.35, 0.95, length(o) / R) : 0.0, near = far ? mix(1.0, smoothstep(0.1, 1.3, t / R), in1) : 1.0;
-  return mix(smoothstep(0.42, 0.68, m + (hook - 0.55) * 0.5), 0.8 * smoothstep(-0.1, 0.95, dot(normalize(rd.xz), uRainDir)), in1) * near * (0.12 + 1.30 * smoothstep(0.30, 0.68, s)) * smoothstep(1.3, 1.0, y) * exp(-t * uFog * 0.6) * smoothstep(0.06, 0.92, sqrt(q / a) / R); // thin out toward the sides: there the ring's pattern is squeezed into upright lines
+  return mix(smoothstep(0.42, 0.68, m + (hook - 0.55) * 0.5), 0.8 * smoothstep(-0.1, 0.95, dot(normalize(rd.xz), uRainDir)), in1) * near * (0.12 + 1.30 * smoothstep(0.30, 0.68, s)) * smoothstep(1.3, 1.0, y) * exp(-t * uFog * 0.6) * smoothstep(0.02, 0.85, q / (a * R * R)); // thin out toward the sides: there the ring's pattern is squeezed into upright lines
 }
 
 void still(){
@@ -521,7 +521,9 @@ void main(){
     if (sky && T > 0.02){ wet = rainCore(uCam, rd, 1e5, j, 0.0, tC); wet.a *= 1.0 - uEye; }
   }
   // Bands of it on their way over the road, in front of the storm or behind it.
-  if (uEye < 0.01) for (int i = 0; i < 2; i++){ float tB; vec4 rb = band(uBand[i], uCam, rd, maxT, tB); if (rb.a > 0.003){ if (sky && tB > gHit){ tC = min(tC, tB); wet = vec4(mix(wet.rgb, rb.rgb, rb.a / max(rb.a + wet.a * (1.0 - rb.a), 0.001)), rb.a + wet.a * (1.0 - rb.a)); } else { L = mix(L, rb.rgb, rb.a); T *= 1.0 - rb.a; } } }
+  if (uEye < 0.01) for (int i = 0; i < 2; i++){ float tB; vec4 rb = band(uBand[i], uCam, rd, maxT, tB); if (rb.a > 0.003){ if (sky && tB > gHit){ tC = min(tC, tB); wet = vec4(mix(wet.rgb, rb.rgb, rb.a / max(rb.a + wet.a * (1.0 - rb.a), 0.001)), rb.a + wet.a * (1.0 - rb.a)); } else {
+    // Where it is thin it lets through what is behind it. Pale rain before dark cloud would draw an outline.
+    vec3 was = L / max(1.0 - T, 0.02); rb.rgb = mix(rb.rgb, min(rb.rgb, was * 1.10 + 0.004), (1.0 - T) * smoothstep(0.95, 0.35, rb.a)); L = mix(L, rb.rgb, rb.a); T *= 1.0 - rb.a; } } }
   // A veil of rain passes in front of it now and then.
   if (uRain > 0.01 && uEye < 0.01){ float v = curtain(uCam, rd, uCell.x * 1.5, 0.035, false, maxT) * uRain * (0.12 + 0.5 * uBands.y * uBands.y); vec3 rc = haze(vec3(rd.x, 0.05, rd.z)) * mix(0.62, 0.30, smoothstep(0.02, 0.45, rd.y)) + uCloudLight * 0.16; L = mix(L, rc, v); T *= 1.0 - v; } // in the shade of the base, the more the higher up
   // Wrapped in rain: sheets of it, thicker with distance, until the funnel is a darker patch that comes and goes.
