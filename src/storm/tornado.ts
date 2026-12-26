@@ -25,6 +25,8 @@ export const SHAPES = {
   wedge: { name: 'Wedge', r0: 118, r1: 268, h: 275, tip: 1, rope: 6, debris: 195, dh: 84, power: 1.05, ground: 1, sub: 0.5, spin: 1.05 },
 } satisfies Record<string, Shape>;
 export type ShapeId = keyof typeof SHAPES;
+const SIZE: Partial<Record<FormId, number>> = { mothership: 0.74, hp: 1.12, lp: 0.92 };
+const _on = { x: 0, z: 0 };
 
 /**
  * What there is to throw up from each kind of ground: how it colours the dust, and how much and how high it goes. Bare earth gives a tall brown cloud, stubble a pale one full of straw,
@@ -63,7 +65,6 @@ export class Tornado {
   want = 0;
   chase: Chase | null = null;
   s = 0;
-  private lat = 0;
   private t = 0;
   private lungeT = 12;
   lunging = 0;
@@ -104,6 +105,8 @@ export class Tornado {
   private glow = { t: 2, n: 0, k: 0 };
   /** Seconds between flickers inside the cloud, on average. */
   flicker = 9;
+  /** How big it is against its usual size: a mothership is all cloud with little beneath it, and the wet ones run large. */
+  private size = 1;
   /** Where the truck is, and the smoothed direction from it to the storm. */
   seen = { x: 0, z: 1 };
   private away = { x: 0, z: -1 };
@@ -117,8 +120,8 @@ export class Tornado {
     Object.assign(this.layers, { wall: lerp(0.3, 1, born), dust: strength * born, fun: strength * born });
     this.brewing = strength < 0.5;
     this.slow = 9;
-    this.shape = { ...SHAPES[shape] };
-    this.target = { ...SHAPES[shape] };
+    this.shape = this.sized(shape);
+    this.target = this.sized(shape);
     this.strength = this.want = strength;
     this.chase = null;
     this.aim = null;
@@ -126,7 +129,6 @@ export class Tornado {
     this.speed = 0;
     this.lungeT = 14;
     this.lunging = 0;
-    this.lat = 0;
     this.id = shape;
     this.life = null;
     this.twin.t = this.twin.k = this.dip = 0;
@@ -138,16 +140,25 @@ export class Tornado {
     this.kind = kind;
     this.toward = plain ? { ...FORMS[kind] } : build(kind);
     if (now) this.form = { ...this.toward, stack: [...this.toward.stack] };
+    this.size = SIZE[kind] ?? 1;
+    this.target = this.sized(this.id);
+    if (this.strength < 0.05) this.shape = this.sized(this.id);
     this.write(0);
   }
   morph(shape: ShapeId) {
     if (shape !== this.id) this.onShape(shape);
-    this.target = { ...SHAPES[shape] };
+    this.target = this.sized(shape);
     this.id = shape;
+  }
+  /** That shape as big as this kind of storm makes it. */
+  sized(id: ShapeId): Shape {
+    const s = { ...SHAPES[id] }, k = this.size;
+    for (const f of ['r0', 'r1', 'rope', 'debris', 'dh'] as const) s[f] *= f === 'dh' ? Math.sqrt(k) : k;
+    return s;
   }
   /** Touches down again `gap` metres short of a truck at `s`, as something small that grows. */
   redrop(s: number, dir: 1 | -1, gap: number) {
-    this.shape = { ...SHAPES.rope };
+    this.shape = this.sized('rope');
     this.morph('cone');
     this.want = 1;
     this.slow = 6;
@@ -206,6 +217,27 @@ export class Tornado {
   follow(c: Chase, s: number) {
     this.chase = c;
     this.s = s;
+  }
+
+  /** Where it goes when it is at `s` of the road at the time `t`: from side to side as it comes. */
+  private on(c: Chase, s: number, t: number, out: { x: number; z: number }) {
+    const lat = (Math.sin(t * 0.31) * 0.7 + Math.sin(t * 0.83 + 1) * 0.3) * (c.sway ?? 18), a = this.world.land.roads.at(c.road, s);
+    // Off the end of an open road it keeps coming in a straight line.
+    const over = c.road.closed ? 0 : s < 0 ? s : Math.max(0, s - c.road.length);
+    out.x = a.x - a.tz * lat + a.tx * over;
+    out.z = a.z + a.tx * lat + a.tz * over;
+    return out;
+  }
+  /** The forecast track: where it will be `t` seconds from now if it goes on the way it does. */
+  forecast(t: number, out: { x: number; z: number }) {
+    const c = this.chase, v = this.speed * t;
+    if (c && !this.hunting) { const q = this.on(c, this.s + v * c.dir, this.t + t, _on); out.x = q.x; out.z = q.z; return out; }
+    let dx = Math.sin(this.heading), dz = Math.cos(this.heading), far = 1e9;
+    if (c) { dx = this.seen.x - this.x; dz = this.seen.z - this.z; } else if (this.aim) { dx = this.aim.x - this.x; dz = this.aim.z - this.z; far = hypot(dx, dz); }
+    const l = hypot(dx, dz) || 1, go = Math.min(v, far) / l;
+    out.x = this.x + dx * go;
+    out.z = this.z + dz * go;
+    return out;
   }
 
   /** Remaining distance from the core edge to a point. */
@@ -274,14 +306,9 @@ export class Tornado {
       this.hunting = false;
       this.speed = damp(this.speed, v, 1.3, dt);
       this.s += this.speed * c.dir * dt;
-      this.lat = (Math.sin(this.t * 0.31) * 0.7 + Math.sin(this.t * 0.83 + 1) * 0.3) * (c.sway ?? 18);
-      const a = this.world.land.roads.at(c.road, this.s);
-      // Off the end of an open road it keeps coming in a straight line.
-      const over = c.road.closed ? 0 : this.s < 0 ? this.s : Math.max(0, this.s - c.road.length);
-      const tx = a.x - a.tz * this.lat + a.tx * over;
-      const tz = a.z + a.tx * this.lat + a.tz * over;
-      this.x = damp(this.x, tx, 2.2, dt);
-      this.z = damp(this.z, tz, 2.2, dt);
+      const q = this.on(c, this.s, this.t, _on);
+      this.x = damp(this.x, q.x, 2.2, dt);
+      this.z = damp(this.z, q.z, 2.2, dt);
     } else if (this.aim) {
       const dx = this.aim.x - this.x;
       const dz = this.aim.z - this.z;

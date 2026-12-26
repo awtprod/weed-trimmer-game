@@ -29,7 +29,8 @@ vec3 haze(vec3 rd){
   c = mix(c, uZenith, pow(up, 0.42));
   c += uSunCol * 0.35 * uSunOut * pow(max(0.0, dot(rd, uSunDir)), 24.0);
   float core = smoothstep(0.25, 0.95, dot(normalize(rd.xz + 1e-4), uRainDir)) * min(1.0, uRain * 1.5);
-  c = mix(c, uCore * 0.95 + uHorizon * 0.07, core * 0.72);
+  c = mix(c, uCore * 0.95 + uHorizon * 0.07, core * 0.72) * (1.0 - 0.32 * uVeil);
+  c = mix(c, dot(c, vec3(0.3, 0.6, 0.1)) * vec3(0.88, 0.99, 1.14), uVeil * 0.62); // under heavy rain it is darker and cooler all round, whatever the hour
   c += vec3(0.55, 0.62, 0.8) * uFlash * (0.05 + 0.22 * max(0.0, dot(rd, uFlashDir)));
   return c;
 }
@@ -53,6 +54,7 @@ uniform vec2 uShift; // where in its pixel this frame looks
 uniform vec2 uPx;
 uniform vec4 uGlow; // lightning inside the cloud: x z where, w how bright, y how wide
 uniform vec3 uRim; // the sun, where it catches the rim of a cloud
+uniform vec4 uBand[2]; // rain passing over: x z its middle, z how far it reaches, w how thick it falls
 uniform vec4 uTwin; // second funnel: xy offset of its foot from the first one's, z radius, w strength
 uniform sampler3D uStormN;
 vec3 gDirt; // the dust, greyed by the cloud's shade
@@ -192,6 +194,21 @@ vec4 rainCore(vec3 ro, vec3 rd, float tE, float j){
   col = mix(col, uCloudLight * 0.40 + uHorizon * 0.12, 0.35 * smoothstep(0.07, 0.0, rd.y)); // paler near the ground, where the splash hangs
   if (uFlash > 0.001) col += vec3(0.6, 0.68, 0.95) * uFlash * 0.12;
   return vec4(mix(col, haze(vec3(rd.x, 0.03, rd.z)), 1.0 - exp(-t0 * 0.00011)), A);
+}
+
+/**
+ * A band of rain on its way over, seen from outside: a round curtain that hangs from the base to the ground. Under it there is no shape to be seen, only rain, and that is drawn round the camera.
+ * xyz its colour, w how much it hides of what lies tE metres off; tB how far off it begins.
+ */
+vec4 band(vec4 B, vec3 ro, vec3 rd, float tE, out float tB){
+  tB = 1e9; vec2 o = ro.xz - B.xy; float off = length(o) / max(B.z, 1.0); if (B.w < 0.01 || B.z < 1.0 || off < 0.72) return vec4(0.0);
+  float a = dot(rd.xz, rd.xz), b = dot(o, rd.xz), q = b * b - a * (dot(o, o) - B.z * B.z); if (q < 0.0) return vec4(0.0);
+  q = sqrt(q); float t0 = max(0.0, (-b - q) / a), t1 = min((-b + q) / a, tE); if (rd.y > 0.0) t1 = min(t1, (uCell.y + 150.0 + uTPos.y - ro.y) / rd.y); if (t1 <= t0) return vec4(0.0);
+  tB = t0; vec3 p = ro + rd * mix(t0, t1, 0.3); float y = p.y - uTPos.y; vec2 w = p.xz + vec2(0.20, -0.08) * y, g = normalize(rd.zx * vec2(1.0, -1.0) + 1e-4); float u = dot(p.xz - B.xy, g) / B.z; // across it, -1 to 1
+  float far = max(0.0, log2(t0 * gPix * 0.013 * 128.0)), m = airN(vec3(w * 0.0014, 0.4 + uTime * 0.01)).r, k = airN(vec3(u * B.z * 0.0052 + 3.0, y * 0.0006 + uTime * 0.02, 0.7)).r, f = textureLod(uStormN, vec3(u * B.z * 0.021, y * 0.0016 + uTime * 0.05, 0.3), far).r;
+  float tau = (t1 - t0) * 0.0052 * B.w * smoothstep(1.0, 0.45, abs(u) + (m - 0.5) * 0.7 + (k - 0.5) * 0.35) * (0.45 + 1.1 * smoothstep(0.34, 0.66, k)) * (0.6 + 0.8 * f), A = (1.0 - exp(-tau)) * smoothstep(0.75, 1.2, off);
+  vec3 col = mix(uHorizon * 0.32 + uCloudLight * 0.30, uCore * 0.90 + uHorizon * 0.05, 1.0 - exp(-tau * 0.8)) * (0.62 + 0.45 * f + 0.25 * k); col = mix(col, uCloudLight * 0.42 + uHorizon * 0.14, 0.30 * smoothstep(0.06, 0.0, rd.y)); if (uFlash > 0.001) col += vec3(0.6, 0.68, 0.95) * uFlash * 0.12;
+  return vec4(mix(col, haze(vec3(rd.x, 0.03, rd.z)), 1.0 - exp(-t0 * 0.00014)), A);
 }
 
 /** The flanking line: younger towers in a row behind the storm, each shorter than the last, standing in the light. */
@@ -493,6 +510,8 @@ void main(){
     vec4 rc = rainCore(uCam, rd, sky ? (T < 0.6 ? gHit : 1e5) : maxT, sky ? j : 0.5); rc.a *= 1.0 - uEye;
     if (sky && T >= 0.6) wet = rc; else { L = mix(L, rc.rgb, rc.a); T *= 1.0 - rc.a; }
   }
+  // Bands of it on their way over the road, in front of the storm or behind it.
+  if (uEye < 0.01) for (int i = 0; i < 2; i++){ float tB; vec4 rb = band(uBand[i], uCam, rd, maxT, tB); if (rb.a > 0.003){ if (sky && tB > gHit) wet = vec4(mix(wet.rgb, rb.rgb, rb.a / max(rb.a + wet.a * (1.0 - rb.a), 0.001)), rb.a + wet.a * (1.0 - rb.a)); else { L = mix(L, rb.rgb, rb.a); T *= 1.0 - rb.a; } } }
   // A veil of rain passes in front of it now and then.
   if (uRain > 0.01 && uEye < 0.01){ float v = curtain(uCam, rd, uCell.x * 1.5, 0.035, false, maxT) * uRain * (0.12 + 0.5 * uBands.y * uBands.y); vec3 rc = haze(vec3(rd.x, 0.05, rd.z)) * 0.8 + uCloudLight * 0.12; L = mix(L, rc, v); T *= 1.0 - v; }
   // Wrapped in rain: sheets of it, thicker with distance, until the funnel is a darker patch that comes and goes.
@@ -520,8 +539,8 @@ void main(){
         if (uRain > 0.01){
           // Thinner curtains nearer in, swinging round the back of the wall cloud.
           if (uEye < 0.01){ float v = clamp(curtain(uCam, rd, uCell.x * 1.25, 0.05, true, 1e9) * 0.75 + curtain(uCam, rd, uCell.x * 2.1, 0.03, true, 1e9) * 0.6, 0.0, 0.92) * min(1.0, uRain * (0.9 + 1.5 * uBands.y)); bg = mix(bg, uCore * 1.05 + uHorizon * 0.06, v); }
-          bg = mix(bg, wet.rgb, wet.a);
         }
+        bg = mix(bg, wet.rgb, wet.a);
       }
       if (uGlow.w > 0.001){ vec2 q = normalize(uGlow.xz - uCam.xz); bg += vec3(0.6, 0.66, 1.0) * uGlow.w * 0.22 * pow(max(0.0, dot(normalize(rd.xz), q)), 14.0) * smoothstep(0.7, 0.0, rd.y); }
       L += T * bg;

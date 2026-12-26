@@ -4,6 +4,7 @@ import type { Voice } from '../audio/voice';
 import type { Action, Input } from '../core/input';
 import { FORMS, type FormId } from '../storm/forms';
 import { PLACES, type PlaceId } from '../world/places';
+import { windAt } from '../world/debris';
 import { clamp, damp, hypot, lerp, sat, smooth, TAU, wrapAngle } from '../core/math';
 import { Save, store } from '../core/save';
 import type { Weather } from '../storm/fx';
@@ -11,6 +12,7 @@ import type { Lighting } from '../storm/moods';
 import { through } from '../render/steady';
 import type { ArcKind } from '../storm/arcs';
 import { funnelAt, U } from '../storm/shared';
+import { storm as weather } from '../storm/state';
 import { SHAPES, ShapeId, Tornado } from '../storm/tornado';
 import { dip } from '../storm/survey';
 import type { Gesture } from '../chars/person';
@@ -220,7 +222,7 @@ export class Game {
   private zone: THREE.Mesh;
   private readonly ringGeo = new THREE.RingGeometry(1.7, 2.3, 40).rotateX(-Math.PI / 2);
   readonly hud: HudState = {
-    goal: '', big: '', progress: 0, hint: '', mph: 0, gear: 'R', scream: 1, health: 100, gapFt: 0, stormName: '', danger: 0, hideStorm: false, viewers: 4, steer: 0, behind: 999, turn: null, turnFt: 0, cue: null, balance: null, side: null,
+    goal: '', big: '', progress: 0, hint: '', mph: 0, gear: 'R', scream: 1, health: 100, gapFt: 0, stormName: '', danger: 0, hideStorm: false, forming: false, viewers: 4, steer: 0, behind: 999, turn: null, turnFt: 0, cue: null, balance: null, side: null,
   };
 
   private _actorsReady = false;
@@ -507,6 +509,7 @@ export class Game {
     this.tornado.become(id, now, !this.vary);
     const f = this.tornado.toward;
     this.light.form = { rain: f.rain, wet: f.wet, anvil: f.anvil };
+    this.skies.turn(id);
   }
   /** Where a stretch of road is, as a chaser would say it. */
   private whence(road: Road, s: number) {
@@ -546,7 +549,7 @@ export class Game {
       this.tornado.place(a.x + 500, a.z - 900, 'cone', 0);
       this.freeT = 8;
     } else {
-      const ts = m.s - m.dir * (m.gap0 + SHAPES[m.shape].r0 * 1.15);
+      const ts = m.s - m.dir * (m.gap0 + this.tornado.sized(m.shape).r0 * 1.15);
       const q = this.world.land.roads.at(this.road, ts);
       // Near the end of an open road the storm starts out past it, in the field.
       const over = this.road.closed ? 0 : ts < 0 ? ts : Math.max(0, ts - this.road.length);
@@ -1247,8 +1250,8 @@ export class Game {
         const mood = this.dealt.moods[(lv - 1) % this.dealt.moods.length];
         // Swap the light on a lightning strike so the cut is hidden by the flash.
         this.wx.strike(this.cam.position, this.facing, 700);
-        this.brew(this.another());
         this.light.set(mood);
+        this.brew(this.another());
         Object.assign(m, { mood, rain: SKY[mood].rain, hail: SKY[mood].hail, bolts: mood === 'night' ? 3.5 : 9 });
         this.wx.rainAmount = m.rain;
         this.wx.hailAmount = m.hail;
@@ -2252,6 +2255,17 @@ export class Game {
     p.lookAt((this.trailer.on && !front ? _v.set(-Math.sin(this.trailer.group.rotation.y), -0.24, -Math.cos(this.trailer.group.rotation.y)) : _v.set(0, front ? 0.12 : -0.13, front ? 1 : -1).transformDirection(m)).add(p.position));
   }
 
+  /** The wind at the truck, m/s, as it is heard. */
+  private blowing = 0;
+  /** Where it is in its life, or what shape it has. */
+  private phaseName() {
+    const t = this.tornado, n = SHAPES[t.id].name;
+    if (t.want < 0.5 || this.roping) return 'Roping out';
+    if (t.strength > 0.3 && t.layers.fun < 0.3) return 'Touching down';
+    return weather.zone === 'wrap' ? 'Rain-wrapped' : n;
+  }
+  /** Where the tornado will be over the next 20 seconds. */
+  private readonly track = Array.from({ length: 8 }, () => ({ x: 0, z: 0 }));
   private readouts(dt: number, gap: number, storm: boolean, near: ReturnType<World['land']['roads']['nearest']>) {
     const h = this.hud;
     const tr = this.truck;
@@ -2262,7 +2276,8 @@ export class Game {
     h.health = tr.health;
     h.gapFt = gap * FT;
     h.hideStorm = !storm;
-    h.stormName = `${this.tornado.strength > 0.3 && this.tornado.layers.fun < 0.3 ? 'Touching down' : SHAPES[this.tornado.id].name}${this.mult > 1 ? `, score x${this.mult}` : ''}`;
+    h.forming = this.tornado.brewing && this.forming;
+    h.stormName = `${this.phaseName()}${this.mult > 1 ? `, score x${this.mult}` : ''}`;
     h.danger = storm ? sat(1 - gap / 75) * (1 - U.uEye.value) : 0;
     h.steer = tr.steer;
     h.viewers = this.viewers;
@@ -2283,8 +2298,10 @@ export class Game {
       let goal: { x: number; z: number } | null = null;
       if (this.finish.visible) goal = this.finish.position;
       else if (this.drops[0]) goal = this.drops[0];
-      this.ui.radar(this.world, tr.p.x, tr.p.z, this.facing, this.ahead, { x: this.tornado.x, z: this.tornado.z, k: this.tornado.strength, r: this.tornado.core }, this.traffic.cars.filter((c) => c.on && !c.farm).map((c) => ({ x: c.p.x, z: c.p.z, c: c.kind === 'police' ? '#7db4ff' : '#ff8a5c' })).concat(this.probes.filter((p) => !p.done).map((p) => ({ x: p.x, z: p.z, c: '#ffd21f' }))), m.kind === 'free' ? this.world.places.gas : goal, this.time);
-      this.hero.drawRadar(this.time, { x: this.tornado.x - tr.p.x, z: this.tornado.z - tr.p.z }, this.tornado.strength);
+      const t = this.tornado, fun = t.layers.fun * t.strength;
+      for (const [i, w] of this.track.entries()) t.forecast((i + 1) * 2.5, w);
+      this.ui.radar(this.world, tr.p.x, tr.p.z, this.facing, this.ahead, { x: t.x, z: t.z, k: t.strength, r: t.core, fun, way: this.track }, this.traffic.cars.filter((c) => c.on && !c.farm).map((c) => ({ x: c.p.x, z: c.p.z, c: c.kind === 'police' ? '#7db4ff' : '#ff8a5c' })).concat(this.probes.filter((p) => !p.done).map((p) => ({ x: p.x, z: p.z, c: '#ffd21f' }))), m.kind === 'free' ? this.world.places.gas : goal, this.time);
+      this.hero.drawRadar(this.time, tr.p, { x: t.x, z: t.z, k: t.strength, fun });
     }
   }
 
@@ -2323,10 +2340,12 @@ export class Game {
     this.voice.update(dt);
     this.snd.talking = !!this.voice.speaking;
     if (this.phase !== 'title') {
-      const slip = Math.max(...tr.wheels.map((w) => w.slip));
+      const slip = Math.max(...tr.wheels.map((w) => w.slip)), air = windAt(tr.p.x, tr.p.y + 3, tr.p.z, _v), W = U.uWave.value;
+      // The same gusts that run through the grass.
+      this.blowing = hypot(air.x, air.z) * (1 + 0.22 * Math.sin((tr.p.x * W.x + tr.p.z * W.y) * 0.05 - this.time * 2.1) + 0.1 * Math.sin(this.time * 5.3));
       const pol = Math.min(999, ...this.traffic.cars.map((c) => (c.on && c.kind === 'police' ? c.p.distanceTo(tr.p) : 999)));
       this.snd.update(dt, {
-        speed: tr.speed, long: tr.long, throttle: this.phase === 'play' ? Math.max(this.input.back, this.input.brake * 0.3) : 0, rpmLoad: 0, boost: tr.boosting, tornadoGap: Math.max(0, gap), tornadoPower: this.tornado.strength, wind: 14 + sat(1 - gap / 260) * 80, rain: this.wx.rainAmount,
+        speed: tr.speed, long: tr.long, throttle: this.phase === 'play' ? Math.max(this.input.back, this.input.brake * 0.3) : 0, rpmLoad: 0, boost: tr.boosting, tornadoGap: Math.max(0, gap), tornadoPower: this.tornado.strength, wind: this.blowing, rain: this.wx.rainAmount,
         hail: this.wx.hailAmount, hailCm: this.wx.hailCm, slip, surface: tr.wheels[2].surface, airborne: tr.wheels.every((w) => !w.contact), sirenDist: this.tornado.strength > 0.3 ? hypot(tr.p.x, tr.p.z) : 9999, inside: this.stage === 2 && this.insideT > 13 ? 1 : 0, policeDist: pol,
       });
     }

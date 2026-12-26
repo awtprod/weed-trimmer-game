@@ -1,9 +1,10 @@
 import * as THREE from 'three';
-import { clamp, damp } from '../core/math';
+import { clamp, damp, hypot } from '../core/math';
 import { Hailstones, truckTop } from '../storm/hail';
 import type { FormId } from '../storm/forms';
 import type { MoodId } from '../storm/moods';
 import { U } from '../storm/shared';
+import { storm, under } from '../storm/state';
 import type { Game } from './game';
 
 export type SkyId = 'drops' | 'shower' | 'pour' | 'sheets' | 'pea' | 'golf' | 'base' | 'soft' | 'core' | 'cover' | 'dry' | 'sun';
@@ -21,26 +22,37 @@ interface Spell {
   veil?: number;
   /** Wind blowing through it, m/s. */
   wind?: number;
+  /** How far from its middle it reaches, metres. */
+  r: number;
 }
 const SPELL: Record<SkyId, Spell> = {
-  drops: { title: 'First fat drops', wet: '', rain: 0.4, hail: 0, cm: 1 },
-  shower: { title: 'Rain moving in', wet: 'Heavier rain', rain: 0.75, hail: 0, cm: 1, veil: 0.16 },
-  pour: { title: 'Downpour', rain: 1, hail: 0, cm: 1, veil: 0.55 },
-  sheets: { title: 'Rain blowing sideways', rain: 1, hail: 0, cm: 1, veil: 0.44, wind: 17 },
-  pea: { title: 'Pea-size hail', rain: 0.5, hail: 1, cm: 1 },
-  cover: { title: 'Hail is covering the road', rain: 0.8, hail: 1, cm: 1.6, veil: 0.2 },
+  drops: { title: 'First fat drops', wet: '', rain: 0.4, hail: 0, cm: 1, r: 330 },
+  shower: { title: 'Rain moving in', wet: 'Heavier rain', rain: 0.75, hail: 0, cm: 1, veil: 0.2, r: 430 },
+  pour: { title: 'Downpour', rain: 1, hail: 0, cm: 1, veil: 0.55, r: 520 },
+  sheets: { title: 'Rain blowing sideways', rain: 1, hail: 0, cm: 1, veil: 0.44, wind: 17, r: 480 },
+  pea: { title: 'Pea-size hail', rain: 0.5, hail: 1, cm: 1, r: 330 },
+  cover: { title: 'Hail is covering the road', rain: 0.8, hail: 1, cm: 1.6, veil: 0.2, r: 390 },
   // Little rain among the big ones, or nobody could tell which is which.
-  golf: { title: 'Golf ball hail', rain: 0.1, hail: 0.4, cm: 4.4, stones: 360 },
-  base: { title: 'Baseball hail', rain: 0.05, hail: 0.14, cm: 7.2, stones: 280 },
-  soft: { title: 'Softball hail. Mind the glass', rain: 0, hail: 0.05, cm: 10.5, stones: 180 },
+  golf: { title: 'Golf ball hail', rain: 0.1, hail: 0.4, cm: 4.4, stones: 360, r: 340 },
+  base: { title: 'Baseball hail', rain: 0.05, hail: 0.14, cm: 7.2, stones: 280, r: 320 },
+  soft: { title: 'Softball hail. Mind the glass', rain: 0, hail: 0.05, cm: 10.5, stones: 180, r: 300 },
   /** All of it at once. */
-  core: { title: 'Hail core', rain: 0.45, hail: 1, cm: 7.2, stones: 340, veil: 0.2 },
-  dry: { title: '', rain: 0, hail: 0, cm: 1 },
-  sun: { title: 'Rain with the sun out', rain: 0.6, hail: 0, cm: 1 },
+  core: { title: 'Hail core', rain: 0.45, hail: 1, cm: 7.2, stones: 340, veil: 0.2, r: 420 },
+  /** Nothing falls. Behind most storms this is where the dry air comes round and lets the sun in. */
+  dry: { title: '', rain: 0, hail: 0, cm: 1, r: 0 },
+  sun: { title: 'Rain with the sun out', rain: 0.6, hail: 0, cm: 1, r: 430 },
 };
-/** What each kind of storm throws. Dry ones hardly rain and still drop the biggest hail; wet ones pour. */
-const DRY: SkyId[] = ['drops', 'golf', 'dry', 'soft', 'pea', 'base'], WET: SkyId[] = ['pour', 'sheets', 'cover', 'shower', 'golf', 'pour'], MIX: SkyId[] = ['drops', 'golf', 'shower', 'base', 'pea', 'pour', 'cover', 'dry', 'sheets', 'soft'];
+/** What each kind of storm throws. Dry ones hardly rain and still drop the biggest hail; wet ones pour. The others let you out into the clear in between. */
+const DRY: SkyId[] = ['drops', 'golf', 'dry', 'soft', 'pea', 'base'], WET: SkyId[] = ['pour', 'sheets', 'cover', 'shower', 'golf', 'pour'], MIX: SkyId[] = ['drops', 'golf', 'shower', 'dry', 'base', 'pea', 'pour', 'dry', 'cover', 'sheets', 'dry', 'soft'];
 const FORM: Partial<Record<FormId, SkyId[]>> = { lp: DRY, hp: WET };
+/** How each kind of storm keeps you company between the bands: its share of the usual drizzle, seconds until the next one (at least, and up to so many more), how far its own rain closes round the tornado, its wind, and how hazy the air is. */
+const HABIT: Record<FormId, { wet: number; lull: [number, number]; wrap: number; wind: number; haze: number }> = {
+  classic: { wet: 1, lull: [7, 8], wrap: 0, wind: 1, haze: 1 }, lp: { wet: 0, lull: [11, 12], wrap: 0, wind: 0.85, haze: 0.55 }, hp: { wet: 1.7, lull: [4, 5], wrap: 0.46, wind: 1.4, haze: 1.5 },
+  mothership: { wet: 0.7, lull: [8, 9], wrap: 0, wind: 1.1, haze: 0.9 }, plates: { wet: 0.5, lull: [8, 9], wrap: 0, wind: 1, haze: 0.8 }, bell: { wet: 0.4, lull: [8, 10], wrap: 0, wind: 1, haze: 0.8 },
+};
+const smooth = (a: number, b: number, v: number) => { const q = clamp((v - a) / (b - a), 0, 1); return q * q * (3 - 2 * q); };
+/** A band under way: what it is made of, the way it comes from, how far off its middle still is that way, and how fast it comes. */
+interface Way { s: Spell; x: number; z: number; at: number; v: number }
 
 /** The weather over a run: it changes every so often, rain to hail to nothing and back, and leaves its marks on the road and the truck. */
 export class Skies {
@@ -50,7 +62,15 @@ export class Skies {
   private lull = true;
   private now: Spell | null = null;
   private forced: { s: Spell; t: number } | null = null;
+  /** The bands of storm.bands, in the same order. */
+  private way: (Way | null)[] = [null, null];
+  /** What comes next and how long it will stay. */
+  private next: SkyId = 'dry';
+  private stay = 15;
+  private form: FormId = 'classic';
   private live = false;
+  /** How far the clear slot has come over the truck, 0..1. */
+  open = 0;
   private blow = new THREE.Vector2();
   private cost = 0;
   private wet = 0;
@@ -72,20 +92,66 @@ export class Skies {
   start(on: boolean, form: FormId, mood: MoodId, first: boolean) {
     this.stop();
     this.live = on;
+    this.turn(form, mood, first);
+    this.left = 9 + Math.random() * 7;
+    this.wet = this.g.light.mood.wet;
+    if (on) this.send();
+  }
+  /** The parent storm is of this kind from now on. */
+  turn(form: FormId, mood: MoodId = this.g.light.id, first = false) {
     const l = [...(FORM[form] ?? MIX)];
     // The first time through it builds up in order. After that it comes as it comes, only never straight into the worst.
     if (!first) for (let i = l.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [l[i], l[j]] = [l[j], l[i]]; }
     if (l[0] === 'soft' || l[0] === 'dry') l.push(l.shift()!);
     if ((mood === 'golden' || mood === 'dawn') && form !== 'hp') l.splice(first ? 1 : Math.floor(Math.random() * 3), 0, 'sun');
     this.list = mood === 'dust' ? l.filter((q) => q !== 'cover' && q !== 'pour') : l;
-    this.left = 9 + Math.random() * 7;
-    this.wet = this.g.light.mood.wet;
+    this.at = 0;
+    this.form = form;
+    this.g.light.air = HABIT[form].haze;
+  }
+  /** Picks what comes next and sets it off out of the core, so that its edge gets to the truck when this lull is over. It passes the storm on its right side and leaves behind the truck. */
+  private send() {
+    this.next = this.list[this.at++ % this.list.length];
+    this.stay = 13 + Math.random() * 9;
+    const s = SPELL[this.next];
+    if (!s.r) return;
+    const v = (1.8 * s.r) / this.stay;
+    this.roll(s, 0.9 * s.r + v * this.left, v);
+  }
+  private roll(s: Spell, at: number, v: number) {
+    const e = U.uRainDir.value, tr = this.g.truck.p, t = this.g.tornado, dx = t.x - tr.x, dz = t.z - tr.z, d = hypot(dx, dz) || 1, x = e.x * 0.62 + (dx / d) * 0.78, z = e.y * 0.62 + (dz / d) * 0.78, l = hypot(x, z) || 1;
+    storm.bands.reverse();
+    this.way.reverse();
+    this.way[0] = { s, x: x / l, z: z / l, at, v };
+    Object.assign(storm.bands[0], { r: s.r, rain: s.rain, hail: Math.max(s.hail, s.stones ? 0.9 : 0) });
+  }
+  /** Moves the bands along and says which one is over the truck, and how much of it. */
+  private pass(dt: number) {
+    const tr = this.g.truck.p;
+    let over = 0, s: Spell | null = null;
+    this.way.forEach((w, i) => {
+      const b = storm.bands[i];
+      const u = U.uBand.value[i];
+      if (!w) { b.r = 0; return void u.set(0, 0, 0, 0); }
+      w.at -= w.v * dt;
+      if (w.at < -b.r - 2600) { this.way[i] = null; return; }
+      b.x = tr.x + w.x * w.at;
+      b.z = tr.z + w.z * w.at;
+      u.set(b.x, b.z, b.r, U.uEye.value > 0.3 ? 0 : Math.max(b.rain, b.hail * 0.6));
+      const k = under(b, tr.x, tr.z);
+      if (k > over) { over = k; s = w.s; }
+    });
+    return { over, s: s as Spell | null };
   }
   stop() {
     this.live = false;
     this.now = this.forced = null;
     this.lull = true;
-    this.at = this.murk = this.cost = 0;
+    this.at = this.murk = this.cost = this.open = 0;
+    this.way = [null, null];
+    for (const b of storm.bands) b.r = 0;
+    storm.zone = 'inflow';
+    this.g.light.open = 0;
     this.id = '';
     this.done.length = 0;
     this.stones.clear();
@@ -94,7 +160,9 @@ export class Skies {
   }
   /** Something sent this on purpose, for a while. */
   force(id: SkyId, t: number, quiet = false) {
-    this.forced = { s: SPELL[id], t };
+    const s = SPELL[id];
+    this.forced = { s, t };
+    if (s.r) this.roll(s, 0.5 * s.r, (1.1 * s.r) / t);
     this.id = id;
     if (!quiet) this.g.ui.pop(SPELL[id].title, '#a9c7ff');
   }
@@ -102,53 +170,80 @@ export class Skies {
   update(dt: number) {
     const g = this.g, m = g.mission, wx = g.wx;
     if (this.live && g.phase === 'play' && !this.forced && (this.left -= dt) <= 0) {
+      const H = HABIT[this.form];
       if ((this.lull = !this.lull)) {
         this.now = null;
-        this.left = 6 + Math.random() * 9;
+        this.left = H.lull[0] + Math.random() * H.lull[1];
         this.id = '';
+        this.send();
       } else {
-        this.id = this.list[this.at++ % this.list.length];
+        this.id = this.next;
         this.now = SPELL[this.id];
-        this.left = 13 + Math.random() * 9;
+        this.left = this.stay;
         this.cost = 0;
         this.done.push(this.id);
-        const s = this.now, dry = (this.had = wx.raining) < 0.02, title = dry ? s.title : s.wet ?? s.title, a = Math.random() * 6.283;
+        // Out from under the rain into the clear air behind the storm.
+        const s = this.now, dry = (this.had = wx.raining) < 0.02, title = this.id === 'dry' && g.tornado.form.cut > 0.4 ? 'Clear slot' : dry ? s.title : s.wet ?? s.title;
         if (title) g.ui.pop(title, '#a9c7ff');
-        this.blow.set(Math.cos(a), Math.sin(a)).multiplyScalar(s.wind ?? 0);
         // He says so once it comes down.
-        if (s.hail > 0.3 || s.stones) g.soon('haz_hail', s.stones ? 4 : 3, 1, 7);
+        if (s.hail > 0.3 || s.stones) g.soon('haz_hail', s.stones ? 4 : 3, 1.6, 7);
         else if (s.rain > 0.35) {
           if (dry) g.truth.note('rain');
           else if (s.rain > this.had + 0.25) g.truth.note('more');
-          g.soon('rain', 2, 1.5, 7);
+          g.soon('rain', 2, 2.2, 7);
         }
       }
     }
-    if (this.forced && (this.forced.t -= dt) <= 0) { this.forced = null; this.id = ''; this.cost = 0; }
+    if (this.forced && (this.forced.t -= dt) <= 0) {
+      const w = this.way.find((q) => q?.s === this.forced?.s);
+      if (w) w.v = 60;
+      this.forced = null;
+      this.id = '';
+      this.cost = 0;
+    }
+    const { over, s: here } = this.pass(dt), t = g.tornado, tr = g.truck, H = HABIT[this.form], mood = g.light.mood;
     // Inside the eye the air is clear.
-    const s = U.uEye.value > 0.3 ? SPELL.dry : this.forced?.s ?? this.now;
+    const eye = U.uEye.value > 0.3, s = eye || over < 0.02 ? null : here, dx = tr.p.x - t.x, dz = tr.p.z - t.z, d = hypot(dx, dz) || 1;
     // When filming, or towing, the view matters more than the weather.
     const film = m.kind === 'film' ? 0.5 : 1;
-    wx.rainAmount = Math.max(s ? s.rain : m.rain, this.murk ? 0.95 : 0);
-    wx.hailAmount = s ? s.hail : m.hail;
+    // Between the bands there is a drizzle at most, except under a storm that is all rain. Its own rain comes round the tornado and goes again.
+    const base = eye || this.id === 'dry' ? 0 : this.live ? Math.min(0.9, m.rain * m.rain * 0.8 * H.wet + (this.form === 'hp' ? 0.12 : 0)) : m.rain;
+    const wave = smooth(-0.1, 0.9, Math.sin(g.time * 0.23) + 0.5 * Math.sin(g.time * 0.41 + 1)), wrap = this.live ? H.wrap * wave * t.strength * t.layers.fun : 0;
+    const veil = eye ? 0 : Math.max(this.murk ? 1 : 0, (s?.veil ?? 0) * over * film, wrap * film);
+    wx.rainAmount = Math.max(base, s ? s.rain * over : 0, this.murk ? 0.95 : 0);
+    wx.hailAmount = s ? s.hail * over : this.live ? 0 : m.hail;
     wx.hailCm = damp(wx.hailCm, s && s.hail && !s.stones ? s.cm : 1.7, 3, dt);
     this.stones.cm = s?.cm ?? 4;
-    this.stones.rate = s?.stones ?? 0;
-    g.light.veil = damp(g.light.veil, Math.max(this.murk ? 1 : 0, (s?.veil ?? 0) * film), 0.7, dt);
+    this.stones.rate = (s?.stones ?? 0) * over;
+    g.light.veil = damp(g.light.veil, veil, 0.7, dt);
+    // The clear slot: dry air from behind the storm, the sun on the road, a wind that has gone round to the other side.
+    const slot = !eye && ((this.id === 'dry' && t.form.cut > 0.4) || this.surging);
+    this.open = damp(this.open, slot ? 1 : 0, 0.55, dt);
+    g.light.open = this.open * (1 - g.light.veil);
+    storm.zone = this.murk > 0 || wrap > 0.3 ? 'wrap' : s && over > 0.35 ? (s.hail > 0.3 || s.stones ? 'hail' : 'rain') : slot ? 'slot' : 'inflow';
+    // On the clear side the air on the ground runs in toward the storm. Under a band it comes out of it, and from the slot it comes round behind the tornado.
+    {
+      const w = hypot(mood.wind[0], mood.wind[1]) * H.wind, far = clamp(1.4 - d / 900, 0.4, 1), W = U.uWind.value, o = this.way.find((q) => q?.s === s);
+      let ax = -dx / d, az = -dz / d, v = w * 0.9 + 4.5 * t.strength * far;
+      if (s && o) { ax = ax * (1 - over) - o.x * over; az = az * (1 - over) - o.z * over; v = w * 1.2 + 2; }
+      else if (slot) { ax = (dx * 0.55 + dz * 0.84) / d; az = (dz * 0.55 - dx * 0.84) / d; v = w + 7; }
+      if (g.phase !== 'title') W.set(damp(W.x, ax * v, 0.7, dt), damp(W.y, az * v, 0.7, dt));
+      if (s?.wind && o && this.blow.lengthSq() < 1) this.blow.set(-o.x * s.wind, -o.z * s.wind);
+    }
     if (this.blow.lengthSq() > 1 && !this.surging) {
       const k = s?.wind ? 1 + 0.35 * Math.sin(g.time * 1.7) + 0.2 * Math.sin(g.time * 4.3) : 0, v = U.uGust.value;
       v.set(damp(v.x, this.blow.x * k, 1.4, dt), damp(v.y, this.blow.y * k, 1.4, dt));
       if (!s?.wind && v.lengthSq() < 0.2) { v.set(0, 0); this.blow.set(0, 0); }
     }
     // Roads soak in seconds and dry over minutes. Small hail lies white for a while.
-    const mood = g.light.mood, r = wx.rainAmount, to = Math.max(mood.wet, r > 0.05 ? clamp(0.3 + r, 0, 1) : 0);
+    const r = wx.rainAmount, to = Math.max(mood.wet, r > 0.05 ? clamp(0.3 + r, 0, 1) : 0);
     this.wet += (to - this.wet) * Math.min(1, dt * (to > this.wet ? 0.06 + 0.3 * r : 0.012));
     U.uWet.value = this.wet;
     const h = U.uHailG.value, fall = Math.min(1, wx.hailAmount) * (s?.stones && s.hail < 1 ? 0.03 : 0.075);
     h.x = clamp(h.x + (fall - 0.012 * h.x) * dt, 0, 1);
     h.y = damp(h.y, wx.hailCm, 0.3, dt);
     U.uBow.value = damp(U.uBow.value, clamp(mood.sunOut * 3, 0, 1) * clamp(r * 2.5, 0, 1) * (1 - g.light.veil), 0.4, dt);
-    const tr = g.truck, b = g.hero.body.matrixWorld;
+    const b = g.hero.body.matrixWorld;
     this.inv.copy(b).invert();
     g.cam.getWorldDirection(this.dir);
     wx.truck(this.inv, b, this.dir);

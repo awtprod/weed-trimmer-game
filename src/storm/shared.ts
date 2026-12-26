@@ -96,6 +96,12 @@ export const U = {
   uHailG: { value: new THREE.Vector2(0, 1) },
   /** How hard it rains around the camera, 0..1. */
   uPour: { value: 0 },
+  /** The two bands of rain that pass over, see state.ts: x and z of the middle, how far each reaches, how thick it falls. */
+  uBand: { value: [new THREE.Vector4(), new THREE.Vector4()] },
+  /** How far the clear slot has come over the truck, 0..1. */
+  uOpen: { value: 0 },
+  /** The way gusts run over the grass. It stays put while the wind turns, or the whole pattern would sweep round with it. */
+  uWave: { value: new THREE.Vector2(3, 1) },
   /** Power flashes, see arcs.ts: where each one burns and how strong its light is, and its colour. */
   uArc: { value: Array.from({ length: 3 }, () => new THREE.Vector4()) },
   uArcCol: { value: Array.from({ length: 3 }, () => new THREE.Vector3(0.5, 0.9, 1)) },
@@ -158,7 +164,7 @@ uniform vec4 uTV;
 uniform vec4 uLife; // its layers: x how far the wall cloud is down, y dust at the foot, z how solid the funnel is, w shreds round it
 uniform vec4 uSub[6];
 uniform float uEye;
-uniform vec2 uWind; uniform vec2 uGust;
+uniform vec2 uWind; uniform vec2 uWave; uniform vec2 uGust;
 uniform vec2 uTMove;
 float leanOf(float t){ return t * (0.5 + t * (1.5 - t)); }
 float snakeOf(float t){ return 4.3 * t * pow(1.0 - t, 1.5); }
@@ -202,7 +208,7 @@ vec2 shake(float slow, float fast, float at, float sp){
 export function linkStorm(shader: { uniforms: Record<string, THREE.IUniform> }) {
   Object.assign(shader.uniforms, {
     uHailG: U.uHailG, uStep: U.uStep, uTick: U.uTick, uLod: U.uLod,
-    uTime: U.uTime, uTPos: U.uTPos, uTTop: U.uTTop, uTR: U.uTR, uTShape: U.uTShape, uTRot: U.uTRot, uTV: U.uTV, uLife: U.uLife, uSub: U.uSub, uEye: U.uEye, uWind: U.uWind, uGust: U.uGust, uTMove: U.uTMove, uWet: U.uWet, uPal: U.uPal, uGrow: U.uGrow, uVeg: U.uVeg,
+    uTime: U.uTime, uTPos: U.uTPos, uTTop: U.uTTop, uTR: U.uTR, uTShape: U.uTShape, uTRot: U.uTRot, uTV: U.uTV, uLife: U.uLife, uSub: U.uSub, uEye: U.uEye, uWind: U.uWind, uWave: U.uWave, uGust: U.uGust, uTMove: U.uTMove, uWet: U.uWet, uPal: U.uPal, uGrow: U.uGrow, uVeg: U.uVeg,
   });
 }
 

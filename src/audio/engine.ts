@@ -203,7 +203,8 @@ export class Sound {
     this.set(this.g.train.gain, near * near * 1.5 * wob * (1 - s.inside * 0.8), 0.05);
     this.set(this.g.howl.gain, Math.pow(near, 3) * 0.1 * (1 - s.inside * 0.6), 0.2);
     this.set(this.f.howl.frequency, 380 + 260 * Math.sin(this.ctx.currentTime * 0.7) + near * 260, 0.2);
-    this.set(this.g.wind.gain, sat(s.wind / 80) * 0.15 + sat(v / 40) * 0.05, 0.15);
+    this.set(this.g.wind.gain, sat((s.wind - 3) / 62) * 0.17 + sat(v / 40) * 0.05, 0.12);
+    this.set(this.f.wind.frequency, 460 + 7 * Math.min(80, s.wind), 0.15);
     this.set(this.g.rain.gain, s.rain * (0.06 + 0.07 * s.rain), 0.3);
     this.set(this.g.tyre.gain, s.airborne ? 0 : sat(v / 25) * (s.surface === 'road' ? 0.08 : s.surface === 'dirt' ? 0.24 : 0.2));
     this.set(this.f.tyre.frequency, s.surface === 'road' ? 340 + v * 16 : 850);

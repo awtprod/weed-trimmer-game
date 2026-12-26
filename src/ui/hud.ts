@@ -1,3 +1,4 @@
+import { Echo } from '../storm/state';
 import { clamp, hypot, sat } from '../core/math';
 import type { Input } from '../core/input';
 import type { Line } from '../audio/voice';
@@ -18,7 +19,7 @@ export interface HudState {
   side: { text: string; state: 'open' | 'done' | 'lost' } | null;
   goal: string; big: string; progress: number; hint: string;
   mph: number; gear: string; scream: number; health: number;
-  gapFt: number; stormName: string; danger: number; hideStorm: boolean;
+  gapFt: number; stormName: string; danger: number; hideStorm: boolean; forming: boolean;
   viewers: number; steer: number; behind: number;
   turn: 'left' | 'right' | null; turnFt: number;
   /** Takes the place of the bend sign. */
@@ -150,8 +151,8 @@ export class Hud {
     n.scream.style.width = `${s.scream * 100}%`;
     n.hull.style.width = `${s.health}%`;
     n.hullBox.classList.toggle('low', s.health < 35);
-    this.text(n.gapN, s.hideStorm ? 'No storm' : s.gapFt <= 0 ? 'Inside it' : `${fmt(s.gapFt)} ft`);
-    this.text(n.gapS, s.hideStorm ? 'Watch the radar' : s.stormName);
+    this.text(n.gapN, s.hideStorm ? (s.forming ? 'Forming' : 'No storm') : s.gapFt <= 0 ? 'Inside it' : `${fmt(s.gapFt)} ft`);
+    this.text(n.gapS, s.hideStorm ? (s.forming ? 'Rotating wall cloud' : 'Watch the radar') : s.stormName);
     n.gap.className = s.hideStorm ? '' : s.gapFt < 200 ? 'crit' : s.gapFt < 420 ? 'hot' : '';
     this.text(n.view, `${s.viewers >= 1e6 ? (s.viewers / 1e6).toFixed(2) + 'M' : s.viewers >= 1e4 ? Math.round(s.viewers / 1000) + 'K' : fmt(s.viewers)} watching`);
     n.edge.style.opacity = String(sat(s.danger) * (0.55 + 0.25 * Math.sin(performance.now() / 90)));
@@ -225,11 +226,13 @@ export class Hud {
     g.globalAlpha = 1;
   }
 
-  /** Radar turned to match the main view, so left on the radar is left on the screen. */
-  radar(world: World, x: number, z: number, facing: number, backwards: boolean, t: { x: number; z: number; k: number; r: number }, dots: { x: number; z: number; c: string }[], goal: { x: number; z: number } | null, time: number) {
+  /** Rain, hail and debris as the radar has them. */
+  private readonly echo = new Echo(660, 66);
+  /** Radar turned to match the main view, so left on the radar is left on the screen. `t` is the tornado: where, how strong, how wide, how far its funnel is down, and its forecast track. */
+  radar(world: World, x: number, z: number, facing: number, backwards: boolean, t: { x: number; z: number; k: number; r: number; fun: number; way: { x: number; z: number }[] }, dots: { x: number; z: number; c: string }[], goal: { x: number; z: number } | null, time: number) {
     const g = this.rad;
     const R = 150;
-    const scale = 0.3;
+    const scale = 0.27;
     const c = Math.cos(facing);
     const s = Math.sin(facing);
     const oy = backwards ? -42 : 42;
@@ -238,6 +241,7 @@ export class Hud {
       const dz = pz - z;
       return [R - (dx * c - dz * s) * scale, R + oy - (dx * s + dz * c) * scale] as const;
     };
+    this.echo.update(x, z, t.fun, 5);
     g.clearRect(0, 0, 300, 300);
     g.save();
     g.beginPath();
@@ -245,22 +249,29 @@ export class Hud {
     g.clip();
     g.fillStyle = 'rgba(10,20,18,.78)';
     g.fillRect(0, 0, 300, 300);
+    g.globalAlpha = 0.7;
+    this.echo.draw(g, x, z, R, R + oy, scale, facing);
+    g.globalAlpha = 1;
+    // The forecast: where it goes if it carries on, less sure the further ahead. It lies under the roads.
     if (t.k > 0.05) {
-      const [tx, ty] = to(t.x, t.z);
-      ['#0f6b34', '#d9c81e', '#e8801b', '#d9301e'].forEach((col, i) => {
-        g.fillStyle = col;
-        g.globalAlpha = 0.55 * t.k;
-        const k = (4 - i) * (17 + t.r * 0.09);
+      const p = [to(t.x, t.z), ...t.way.map((q) => to(q.x, q.z))], e = p[p.length - 1], n = p.length - 1;
+      if (hypot(e[0] - p[0][0], e[1] - p[0][1]) > 14) {
         g.beginPath();
-        g.ellipse(tx + k * 0.6 * c, ty - k * 0.4, k * 1.25, k * 0.8, -0.5, 0, 7);
+        for (let i = 0; i <= n * 4; i++) {
+          const j = Math.min(n - 1, i >> 2), k = i / 4 - j, x = p[j][0] + (p[j + 1][0] - p[j][0]) * k, y = p[j][1] + (p[j + 1][1] - p[j][1]) * k, r = Math.max(6, t.r * scale) + 1 + (i / (n * 4)) * 25;
+          g.moveTo(x + r, y);
+          g.arc(x, y, r, 0, 7);
+        }
+        g.fillStyle = 'rgba(240,107,230,.3)';
         g.fill();
-      });
-      g.globalAlpha = 1;
-      g.strokeStyle = '#e24fd8';
-      g.lineWidth = 7;
-      g.beginPath();
-      g.arc(tx, ty, Math.max(8, t.r * scale), time * -3, time * -3 + 4.4);
-      g.stroke();
+        g.setLineDash([10, 7]);
+        g.strokeStyle = '#f7a5f0';
+        g.lineWidth = 4;
+        g.beginPath();
+        p.forEach((q, i) => (i ? g.lineTo(...q) : g.moveTo(...q)));
+        g.stroke();
+        g.setLineDash([]);
+      }
     }
     for (const r of world.land.roads.roads) {
       g.beginPath();
@@ -287,6 +298,21 @@ export class Hud {
       g.beginPath();
       g.arc(p[0], p[1], 5, 0, 7);
       g.fill();
+    }
+    if (t.k > 0.05) {
+      let [tx, ty] = to(t.x, t.z), q = Math.max(9, t.r * scale);
+      const d = hypot(tx - R, ty - R);
+      // Too far off for the picture: at the edge, on the side where it is.
+      if (d > 134) { tx = R + ((tx - R) / d) * 134; ty = R + ((ty - R) / d) * 134; q = 9; }
+      for (const [col, w] of [['#1a0a1c', 11], ['#f06be6', 6]] as const) {
+        g.strokeStyle = col;
+        g.lineWidth = w;
+        for (const a of [0, Math.PI]) {
+          g.beginPath();
+          g.arc(tx, ty, q, a - time * 3, a - time * 3 + 2.2);
+          g.stroke();
+        }
+      }
     }
     if (goal) {
       let [gx, gy] = to(goal.x, goal.z);

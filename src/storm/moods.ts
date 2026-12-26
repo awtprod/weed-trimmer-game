@@ -81,9 +81,14 @@ export class Lighting {
   readonly sun = new THREE.DirectionalLight();
   readonly bolt = new THREE.DirectionalLight('#c9d8ff', 0);
   mood: Mood = MOODS.supercell;
+  id: MoodId = 'supercell';
   private base = 1;
   /** 0..1: rain and murk closing in for a while, on top of the mood. */
   veil = 0;
+  /** How far the clear slot has come over, 0..1. */
+  open = 0;
+  /** How hazy the air is for the kind of storm: clear under a dry one, thick under a wet one. */
+  air = 1;
   /** What the kind of storm does to the sky: its share of the usual rain, the least there is, and how far the anvil reaches. */
   form = { rain: 1, wet: 0, anvil: 1 };
   /** The local dirt against the red dirt at home. It is what the dust is made of. */
@@ -110,7 +115,7 @@ export class Lighting {
   }
 
   set(id: MoodId) {
-    const m = (this.mood = MOODS[id]);
+    const m = (this.mood = MOODS[(this.id = id)]);
     U.uHorizon.value.copy(lin(m.horizon));
     U.uZenith.value.copy(lin(m.zenith));
     U.uCloudDark.value.copy(lin(m.dark));
@@ -132,6 +137,7 @@ export class Lighting {
     U.uRain.value = m.rain;
     U.uWet.value = m.wet;
     U.uWind.value.set(...(m.wind as [number, number]));
+    U.uWave.value.copy(U.uWind.value);
     this.sun.color.copy(lin(m.sunCol));
     this.sun.intensity = m.sunPow;
     this.hemi.color.copy(lin(m.hemiSky));
@@ -150,13 +156,16 @@ export class Lighting {
     this.bolt.position.copy(focus).addScaledVector(U.uFlashDir.value, 300);
     this.bolt.position.y += 160;
     U.uVeil.value = this.veil;
-    U.uFog.value = this.mood.fog * (1 + this.veil * 2);
+    U.uFog.value = this.mood.fog * this.air * (1 + this.veil * 2) * (1 - 0.4 * this.open);
     const f0 = this.form, rain = Math.min(1, Math.max(this.mood.rain * f0.rain, f0.wet));
     U.uStormR.value = this.mood.stormR * f0.anvil;
     U.uRain.value = rain + (1 - rain) * this.veil;
-    const f = U.uFlash.value;
+    const f = U.uFlash.value, pour = U.uPour.value, open = (U.uOpen.value = this.open);
     this.bolt.intensity = f * 2.1;
-    this.hemi.intensity = this.base + f * 0.77;
+    // Under a band of rain it is darker and cooler. In the clear slot the sun gets through to the road.
+    this.hemi.intensity = this.base * (1 - 0.15 * pour) * (1 + 0.06 * open) + f * 0.77;
+    this.sun.intensity = this.mood.sunPow * (1 - 0.7 * pour) * (1 + 1.5 * open);
+    U.uShade.value.set(...(this.mood.shade as [number, number, number])).multiply(_x.set(1 - 0.07 * pour, 1 - 0.03 * pour, 1 + 0.03 * pour));
     U.uLit.value = (lum(this.hemi.color) * this.base * 0.8 + lum(this.sun.color) * this.sun.intensity * 0.6) / Math.PI;
   }
 }

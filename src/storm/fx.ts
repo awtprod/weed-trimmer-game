@@ -7,6 +7,7 @@ import { Arcs, GLSL_ARC } from './arcs';
 import { Blown } from './blown';
 import { DUST, GLSL_FELL } from './dust';
 import { GLSL_STORM, U } from './shared';
+import { strikeAt } from './state';
 
 /** How fast something at p that flies at v crosses the view, which moves and turns itself. Whatever is drawn out along its way goes by this, or it would seem to hang there while the camera swings past. */
 const PASSES = /* glsl */ `
@@ -57,6 +58,7 @@ const BOLT = 5000;
 const _air = new THREE.Vector3();
 const _go = new THREE.Vector3();
 const _turn = new THREE.Quaternion();
+const _spot = { x: 0, z: 0 };
 
 /** Rain, hail, what the wind blows along (blown.ts), orbiting debris, soft particles and lightning. Drawn after the volumetrics. */
 export class Weather {
@@ -583,7 +585,10 @@ void main(){ if (vZ < sceneZ()) discard; float d = length(vec2(vP.x, vP.y - clam
       this.nextBolt -= dt;
       if (this.nextBolt < 0) {
         this.nextBolt = this.boltEvery * (0.35 + Math.random() * 1.3);
-        this.strike(cam, facing + (Math.random() - 0.5) * 1.8, 500 + Math.random() * 2200);
+        // In the rain beside the storm, or out from under its cloud. Of a few such spots, one that is in front of the camera, if there is any.
+        const q = _spot;
+        for (let i = 0; i < 4; i++) { strikeAt(q); const turn = Math.atan2(q.x - cam.x, q.z - cam.z) - facing; if (Math.cos(turn) > 0.55 && hypot(q.x - cam.x, q.z - cam.z) > 420) break; }
+        this.strike(cam, Math.atan2(q.x - cam.x, q.z - cam.z), clamp(hypot(q.x - cam.x, q.z - cam.z), 420, 3400));
       }
     }
     if (this.boltT > 0) {

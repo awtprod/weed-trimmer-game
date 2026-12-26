@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { damp, hypot, wrapAngle } from '../core/math';
 import { funnelAt, type Slice, twinAt, U, vortexAt } from '../storm/shared';
+import { core } from '../storm/state';
 import { SHAPES, type Shape } from '../storm/tornado';
 import type { FormId } from '../storm/forms';
 import { type Piece, windAt } from '../world/debris';
@@ -372,12 +373,12 @@ export class Truth {
     const r = U.uCell.value.z * 0.95;
     return this.airy && this.mood !== 'dust' && this.form.cut > 0.6 && [-2.1, -2.4].every((a) => this.spot(Math.cos(a) * r, Math.sin(a) * r, 0.2 * this.dist + 90));
   }
-  /** The rain that comes down beside the storm stands there as a wall, with clear air next to it. See rainCore() in atmos.glsl.ts. */
+  /** The rain that comes down beside the storm stands there as a wall, with clear air next to it. See state.ts. */
   get curtain() {
-    const k = U.uRain.value, e = this.g.eye, p = e.cam.position, T = U.uTPos.value, q = U.uTTop.value, d = U.uRainDir.value, n = d.length() || 1, x = d.x / n, z = d.y / n, m = Math.min(1, k * 1.4), a = 900 + 900 * m, b = 1300 + 1000 * m;
+    const k = U.uRain.value, e = this.g.eye, p = e.cam.position;
     if (!this.airy || this.rain > 0.6 || this.mood === 'dust' || k < 0.4) return false;
     // From the middle of it, along the way it lies from the storm and across, in shares of its size.
-    const c = U.uCell.value.x * 1.2 + 90 - 210 * U.uBands.value.y + a, ox = p.x - T.x - q.x - x * c - z * 820, oz = p.z - T.z - q.y - z * c + x * 820, u = (ox * x + oz * z) / a, v = (ox * z - oz * x) / b, wide = Math.atan(Math.tan((e.cam.fov * Math.PI) / 360) * e.cam.aspect);
+    const { x: cx, z: cz, ex: x, ez: z, a, b } = core(), ox = p.x - cx, oz = p.z - cz, u = (ox * x + oz * z) / a, v = (ox * z - oz * x) / b, wide = Math.atan(Math.tan((e.cam.fov * Math.PI) / 360) * e.cam.aspect);
     let wet = 0, dry = 0;
     for (let i = -6; i <= 6; i++) {
       const to = this.g.facing + (wide * i) / 6.5, sx = Math.sin(to), sz = Math.cos(to), du = (sx * x + sz * z) / a, dv = (sx * z - sz * x) / b, A = du * du + dv * dv, B = du * u + dv * v, D = B * B - A * (u * u + v * v - 1), near = (-B - Math.sqrt(D)) / A;

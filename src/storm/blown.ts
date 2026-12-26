@@ -107,8 +107,9 @@ void main(){
       if (A[o + 2] > most) most = A[o + 2];
     }
     this.hard = most;
-    DUST.uDusty.value = most > 15 ? 1 : 0;
-    if (most > 15) this.map.needsUpdate = true;
+    const on = most > (U.uWet.value < 0.4 ? 9 : 15);
+    DUST.uDusty.value = on ? 1 : 0;
+    if (on) this.map.needsUpdate = true;
     this.bits.visible = windAt(cam.x, y, cam.z, _w).lengthSq() > 49;
     this.shed(cam);
   }

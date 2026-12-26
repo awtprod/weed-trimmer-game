@@ -1,3 +1,4 @@
+import { Echo } from '../storm/state';
 import * as THREE from 'three';
 import { clamp, damp, hypot, Rng } from '../core/math';
 import { Person } from '../chars/person';
@@ -726,32 +727,26 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`));
   private lastVy = 0;
   private readonly wasV = new THREE.Vector3();
 
-  /** Sweeping radar picture with the hook echo, truck at the centre. */
-  drawRadar(time: number, rel: { x: number; z: number }, strength: number) {
+  /** The whole storm as the radar has it, north up, with its core and its hook. */
+  private readonly echo = new Echo(3000, 72);
+  /** The radar picture on the laptop, with the truck in the middle. `fun` is how far the funnel is down. */
+  drawRadar(time: number, at: { x: number; z: number }, t: { x: number; z: number; k: number; fun: number }) {
     const g = this.screen.getContext('2d')!;
     const S = 256;
     g.fillStyle = '#06100d';
     g.fillRect(0, 0, S, S);
-    const cx = S / 2 + clamp(rel.x * 0.09, -110, 110);
-    const cy = S / 2 + clamp(rel.z * 0.09, -110, 110);
-    if (strength > 0.05) {
-      const cols = ['#0b5d2a', '#1b9a3c', '#e4d21f', '#ef8a1b', '#e0301e', '#d43ad0'];
-      cols.forEach((c, i) => {
-        g.fillStyle = c;
-        g.globalAlpha = 0.9;
-        const k = (6 - i) * 12 * (0.6 + strength * 0.4);
-        g.beginPath();
-        g.ellipse(cx + k * 0.75, cy - k * 0.45, k * 1.3, k * 0.75, -0.5, 0, 7);
-        g.fill();
-        g.lineWidth = Math.max(2, 13 - i * 2);
-        g.strokeStyle = c;
-        g.beginPath();
-        g.arc(cx + 5, cy + 6, 11, -1.8, 2.4);
-        g.stroke();
-      });
-      g.globalAlpha = 1;
-      g.fillStyle = '#ff5af0';
-      g.fillRect(cx - 4, cy + 3, 8, 8);
+    this.echo.update(at.x, at.z, t.fun, 5);
+    this.echo.draw(g, at.x, at.z, S / 2, S / 2, 0.043, Math.PI);
+    if (t.k > 0.05) {
+      const x = S / 2 + (t.x - at.x) * 0.043, y = S / 2 + (t.z - at.z) * 0.043;
+      g.lineWidth = 3;
+      g.strokeStyle = '#fff';
+      g.beginPath();
+      g.moveTo(x - 9, y - 8);
+      g.lineTo(x + 9, y - 8);
+      g.lineTo(x, y + 8);
+      g.closePath();
+      g.stroke();
     }
     g.strokeStyle = 'rgba(160,220,190,.35)';
     g.lineWidth = 1;

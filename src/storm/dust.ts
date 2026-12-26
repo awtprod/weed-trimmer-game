@@ -36,7 +36,7 @@ vec4 dusted(vec3 P, vec3 dir, float far){
     n += w * (textureLod(uNoise3, vec3(l * ${ALONG} - uRun + h1, s * ${ACROSS} + h2, h1 * 0.7), lod).r * 0.72 + textureLod(uNoise3, vec3(l * ${ALONG * 3} - uRun * 3.0 + h2, s * ${ACROSS * 2.6} + h1, h2), lod + 1.4).r * 0.28); sp += w * a.z; ww += w * w;
   }
   // Four patterns on top of each other are flatter than one.
-  n = 0.5 + (n - 0.5) / sqrt(ww); float k = smoothstep(14.0, 42.0, sp); if (k < 0.01) return vec4(0.0);
+  n = 0.5 + (n - 0.5) / sqrt(ww); float k = max(smoothstep(14.0, 42.0, sp), 0.26 * smoothstep(8.5, 14.0, sp) * (1.0 - uWet)); if (k < 0.01) return vec4(0.0); // the wind that feeds the storm already drags dry dirt along
   // Gusts, carried along with the air.
   float gust = smoothstep(0.32, 0.68, textureLod(uNoise3, vec3((P.xz - uGone) * 0.0085, 0.31), 0.0).r), thin = smoothstep(0.52 - 0.1 * gust, 0.80 - 0.12 * gust, n), film = 1.0 - exp(-0.05 / down);
   float a = k * exp(-h * h * 3.4) * smoothstep(165.0, 105.0, far) * smoothstep(1.0, 4.0, far) * clamp((0.25 + 0.75 * gust) * (0.8 * thin + 0.4 * film), 0.0, 0.78);

@@ -143,7 +143,7 @@ vec2 w = stormWind(wp);
 float sp = length(w);
 vec2 gs = shake(3.0, 7.5, wp.x * 0.23 + wp.y * 0.19 + rnd.w * 2.0, sp); float gust = gs.x * 0.5 + 0.5;
 // Gusts crossing a field show as bands of bent, paler grass running down the prevailing wind. Not the wind of the moment: turn that a little and bands a mile away jump.
-vec2 pw = normalize(uWind + 0.01); float gq = dot(wp, pw) * 0.09 - uTime * 2.4 + 1.5 * sin(dot(wp, vec2(-pw.y, pw.x)) * 0.05), gw = sin(gq) * 0.5 + 0.5;
+vec2 pw = normalize(uWave + 0.01); float gq = dot(wp, pw) * 0.09 - uTime * 2.4 + 1.5 * sin(dot(wp, vec2(-pw.y, pw.x)) * 0.05), gw = sin(gq) * 0.5 + 0.5;
 float stiff = 1.0 - exp(-sp * 0.045), bend = stiff * (0.45 + 0.35 * gust + 0.4 * gw), bent = stiff * (0.175 * gs.y - 0.48 * cos(gq)) * uStep.x;
 float bt = t * t * bend * H;
 q.xz += normalize(w + 0.001) * bt * 1.05;
