@@ -3,12 +3,12 @@ import html, os, re, shutil, sys
 ready = '--ready' in sys.argv
 desc = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'itch-page.html')).read()  # the page's text; pictures by file name
 PAGE = re.findall(r'<img src="([^"]+)"', desc)
-SHOTS = ['weed', 'wedge', 'golden', 'twin', 'flash', 'vortices', 'bigcone', 'places', 'night', 'weather']  # beside the text, in this order
+SHOTS = ['wedge', 'golden', 'twin', 'flash', 'weed', 'vortices', 'bigcone', 'places', 'night', 'weather']  # beside the text, in this order
 LOOK = {'Background': '#24282a', 'Page (BG2)': '#00674b', 'Text': '#f7f7f0', 'Links and buttons': '#ffd447'}
 env = dict(l.strip().replace('export ', '').split('=', 1) for l in open('tools/local.env') if '=' in l and not l.startswith('#'))
 D = env['PUBLISH_DIR'] + '/itch'
 os.makedirs(D, exist_ok=True)
-for f in ['cover.jpg', 'banner.png', 'background.jpg', 'frame.jpg', *PAGE, *(f'{q}.jpg' for q in SHOTS)]: shutil.copy(f'release/itch/{f}', D)
+for f in ['cover.jpg', 'banner.jpg', 'background.jpg', 'frame.jpg', *PAGE, *(f'{q}.jpg' for q in SHOTS)]: shutil.copy(f'release/itch/{f}', D)
 if ready: shutil.copy('release/back-up-web.zip', D)
 elif os.path.exists(f'{D}/back-up-web.zip'): os.remove(f'{D}/back-up-web.zip')
 row = lambda k, v: f'<div class="f"><span>{k}</span><code>{html.escape(v)}</code><button data-c="{html.escape(v)}">Copy</button></div>'
@@ -27,13 +27,13 @@ button,.dl{{font:inherit;font-weight:700;background:#00674b;color:#fff;border:0;
 #d img{{max-width:100%}}#d td{{padding:5px;vertical-align:top}}p .dl{{margin:0 4px 8px 0}}#d{{border:1px solid #dfe3da;border-radius:8px;padding:4px 18px;margin:14px 0 0;max-height:300px;overflow:auto}}a{{color:#00674b}}a.dl{{color:#fff}}@media(max-width:600px){{.f{{grid-template-columns:1fr auto}}.f span{{grid-column:1/-1}}}}</style>
 <main><h1>Put Back up! on itch.io</h1><p>Go down the itch.io form and copy each piece from here.</p>
 <section><h2>1. Open the form</h2><p>Log in or make a free account, then the new game page opens.</p><a class="dl" href="https://itch.io/game/new" target="_blank" rel="noopener">Open itch.io</a></section>
-<section><h2>2. Top of the form</h2>{row('Title','Back up!')}{row('Short description','Drive backwards away from a tornado while a storm chaser screams at you.')}{pick('Kind of project','HTML')}{pick('Release status','Released')}{pick('Pricing','No payments')}</section>
+<section><h2>2. Top of the form</h2>{row('Title','Back up!')}{row('Short description','Drive backwards away from a tornado while a storm chaser screams at you.')}{pick('Kind of project','HTML')}{pick('Release status','Released')}{pick('Pricing','$0 or donate')}</section>
 <section><h2>3. Cover image</h2><img class="cover" src="cover.jpg" alt="Cover: the truck backing away from a tornado">{dl('cover.jpg','Download cover')}</section>
-<section><h2>4. Game file</h2>{game}<p>After it uploads, tick <b>This file will be played in the browser</b>. Then set:</p>{pick('Embed','Click to launch in fullscreen')}{pick('Size','920 x 518')}{pick('Mobile friendly','On, landscape')}</section>
+<section><h2>4. Game file</h2>{game}<p>After it uploads, tick <b>This file will be played in the browser</b>. Then set:</p>{pick('Embed','Click to launch in fullscreen')}{pick('Mobile friendly','On, landscape')}</section>
 <section><h2>5. Description</h2><button id="cd">Copy description</button><div id="d">{desc}</div><p>The pictures do not come along with the text. Where one is missing, use the editor's picture button:</p><p>{inside}</p></section>
 <section><h2>6. Details</h2>{pick('Genre','Racing')}{row('Tags','tornado, driving, funny, parody, 3d, arcade')}{pick('AI disclosure','Yes: code, graphics and sound')}</section>
 <section><h2>7. Screenshots</h2><p>Click each one to download it.</p><div class="shots">{shots}</div></section>
-<section><h2>8. Edit theme</h2>{look}{pick('Font','Overpass')}<p>{dl('banner.png','Banner')} {dl('background.jpg','Background')} {dl('frame.jpg','Embed background')}</p><p>Background: no repeat, top centre. Embed background: no repeat, centre.</p></section>
+<section><h2>8. Edit theme</h2>{look}{pick('Font','Overpass')}<p>{dl('banner.jpg','Banner')} {dl('background.jpg','Background')} {dl('frame.jpg','Embed background')}</p><p>Background: no repeat, top centre. The embed background must be 640 x 360: itch.io shows it at that size and does not scale it.</p></section>
 <section><h2>9. Save, try it, then publish</h2><p>Save the page as a <b>Draft</b> and press play once to check that it runs. Then change visibility to <b>Public</b> and save again. The link works right away. A first game can take a few business days to appear in itch.io search.</p></section></main>
 <script>const say=(b,t)=>{{const o=b.textContent;b.textContent=t;setTimeout(()=>b.textContent=o,1400)}};
 document.querySelectorAll('[data-c]').forEach(b=>b.onclick=()=>navigator.clipboard.writeText(b.dataset.c).then(()=>say(b,'Copied'),()=>say(b,'Select it by hand')));
