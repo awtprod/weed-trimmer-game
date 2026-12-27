@@ -91,6 +91,7 @@ export class TerrainMesh {
       s.uniforms.uHeight = { value: land.heightTex };
       s.uniforms.uLand = { value: land.landTex };
       s.uniforms.uNoise3 = U.uNoise3;
+      s.uniforms.uSunDir = U.uSunDir;
       s.uniforms.uCell = { value: cell };
       s.uniforms.uSurf = { value: surf.col };
       s.uniforms.uSurfN = { value: surf.nrm };
@@ -115,7 +116,7 @@ vW = vec3(wp.x, hr.x, wp.y); vRoad = hr.y;`);
         .replace('#include <common>', `#include <common>\nprecision highp sampler3D;\n${GLSL_LAND}\n${GLSL_STORM}\n${GLSL_SURF}
 ${GLSL_HAIL}
 uniform sampler3D uNoise3; ${GLSL_GRAIN}
- uniform float uWet; uniform vec3 uPal[23]; uniform vec4 uVeg; varying vec3 vW; varying float vRoad; float gRough; float gPud; vec3 gN;
+ uniform float uWet; uniform vec3 uPal[23]; uniform vec4 uVeg; varying vec3 vW; varying float vRoad; float gRough; float gPud; vec3 gN; vec2 gFar = vec2(0.0); uniform vec3 uSunDir;
 vec2 gdx, gdy; const mat2 TURN = mat2(0.79, 0.61, -0.61, 0.79);
 // Two rotated samples at unrelated scales break up the repeat. Only fetched where the layer shows.
 void lay(vec2 p, float L, float sc, float k, bool dual, out vec3 c, out vec4 nr){
@@ -147,7 +148,7 @@ if (dist < 60.0) {
 }
 vec2 wob = (vec2(n, grainN(p, 0.031, 0.45).r) - 0.5) * 11.0;
 // Fields meet in a ragged fringe, not along a line.
-wob += (vec2(vfine, grainN(p, 0.37, 0.05).r) - 0.5) * 4.6 * clamp(1.4 - dist / 160.0, 0.0, 1.0);
+if (dist < 224.0) wob += (vec2(vfine, grainN(p, 0.37, 0.05).r) - 0.5) * 4.6 * clamp(1.4 - dist / 160.0, 0.0, 1.0);
 vec4 ld = landAt(p + wob);
 int ty = int(ld.r * 255.0 + 0.5);
 vec3 col = fieldCol(ty, p, ld.a, n, n2, mix(0.5, fine, 0.35), dist);
@@ -180,7 +181,9 @@ if (uVeg.z > 0.01){
   float stp = length(heightAt4(p).zw), rk = uVeg.z * smoothstep(uVeg.w, uVeg.w + 0.22, stp + (fine - 0.5) * 0.28 + (n - 0.5) * 0.2);
   if (rk > 0.01){
     float by = vW.y + (n - 0.5) * 5.0, b1 = texture(uNoise3, vec3(0.31, by * 0.041, 0.7)).r, b2 = texture(uNoise3, vec3(0.77, by * 0.17, 0.2)).r, gul = texture(uNoise3, vec3(p * 0.055, by * 0.012)).r;
-    vec3 rc = mix(uPal[15], uPal[16], smoothstep(0.36, 0.62, b1 * 0.62 + b2 * 0.38)); rc *= (0.72 + 0.5 * smoothstep(0.35, 0.62, gul)) * (0.78 + 0.4 * fine) * mix(vec3(1.0), dc, det ? 0.6 : 0.0);
+    vec3 rc = mix(uPal[15], uPal[16], smoothstep(0.36, 0.62, b1 * 0.62 + b2 * 0.38)); // Hard beds stand out as ledges: a lit lip, and a line of shade under it.
+    float bed = by * 0.23 + b2 * 1.3 + gul * 0.35, fb1 = fract(bed), bw = clamp(fwidth(bed) * 1.5, 0.0, 1.0); rc *= mix(1.0, mix(0.60, 1.06, smoothstep(0.0, 0.16 + bw, fb1)) + 0.22 * smoothstep(0.80 - bw, 0.97, fb1), (1.0 - smoothstep(0.3, 0.8, bw)) * smoothstep(0.36, 0.52, gul * 0.6 + b1 * 0.4) * smoothstep(uVeg.w + 0.08, uVeg.w + 0.32, stp));
+    rc *= (0.72 + 0.5 * smoothstep(0.35, 0.62, gul)) * (0.78 + 0.4 * fine) * mix(vec3(1.0), dc, det ? 0.6 : 0.0);
     col = mix(col, rc, rk); pn = mix(pn, dn, rk);
   }
 }
@@ -195,6 +198,10 @@ col = mix(vec3(dot(col, vec3(0.3, 0.6, 0.1))), col, ty == 5 ? 0.7 : 0.84);
 float tuft = grainN(p, 0.024, 0.52).r, clump = grainN(p, 0.09, 0.13).r;
 col *= 0.62 + 0.42 * smoothstep(0.3, 0.68, tuft) + 0.36 * smoothstep(0.3, 0.7, clump) * (1.0 - 0.6 * sh);
 col = mix(col, col * vec3(1.22, 1.06, 0.78), smoothstep(0.45, 0.7, grainN(p, 0.0031, 0.9).r) * 0.7);
+// Past where the photographs give out, ground that is not smooth still has a lit side and a shaded one: told from how the noise already read here changes from dot to dot.
+float rel = smoothstep(35.0, 100.0, dist) * smoothstep(1500.0, 500.0, dist) * (1.0 - sh);
+{ float det2 = gdx.x * gdy.y - gdx.y * gdy.x, h = tuft * 2.6 + clump * 1.5 + n * 5.0, hx = dFdx(h), hy = dFdy(h);
+  if (rel > 0.0 && abs(det2) > 1e-6) { vec2 g = clamp(vec2(hx * gdy.y - hy * gdx.y, hy * gdx.x - hx * gdy.x) / det2, vec2(-0.6), vec2(0.6)) * rel; gFar = g; col *= clamp(1.0 - 1.1 * dot(g, normalize(uSunDir.xz)), 0.6, 1.4); } }
 // Rain stands in the ditch, and it is damp there on any day.
 float dit = vRoad > 5.0 && vRoad < 12.0 && max(abs(p.x), abs(p.y)) > 290.0 ? smoothstep(5.0, 7.2, vRoad) * smoothstep(12.0, 8.6, vRoad) * smoothstep(0.44, 0.56, grainN(p, 0.0071, 0.28).r) : 0.0;
 col *= 1.0 - 0.35 * dit;
@@ -208,7 +215,7 @@ diffuseColor.rgb = col;`)
 vec2 sl = heightAt4(vW.xz).zw;
 vec3 wn = normalize(vec3(sl.x, 1.0, sl.y));
 float bf = clamp(1.0 - dist / 110.0, 0.0, 1.0) * (1.0 - puddle);
-wn = normalize(wn + gN * 1.15 * bf);
+wn = normalize(wn + gN * 1.15 * bf + vec3(-gFar.x, 0.0, -gFar.y) * 0.7);
 vec3 normal = normalize((viewMatrix * vec4(wn, 0.0)).xyz); vec3 nonPerturbedNormal = normal;`)
         .replace('#include <normal_fragment_maps>', '')
         .replace('#include <dithering_fragment>', '#include <dithering_fragment>\ngl_FragColor.a = 1.0 + gPud * 0.3;');
@@ -317,7 +324,10 @@ float rdist = length(vViewPosition);
 float n = grainN(p, 0.021, 0.2).r, g = grainN(p, 1.9, 0.6).g;
 vec3 col; float L0 = kind == 1 ? ${Tex.Dirt}.0 : ${Tex.Asphalt}.0; float ts = kind == 1 ? 2.9 : 2.3;
 vec2 q2 = mat2(0.79, 0.61, -0.61, 0.79) * p / (ts * 1.41); float tw = smoothstep(0.4, 0.6, m);
-vec3 tc = mix(sCol(p / ts, L0), sCol(q2, L0), tw); vec4 tn = mix(sNrm(p / ts, L0), sNrm(q2, L0), tw); gNx = tn.xy * (kind == 1 ? 1.0 : 0.7);
+// Two pictures at unrelated scales, but only where both show.
+vec3 tc = vec3(0.0); vec4 tn = vec4(0.0); { vec2 a = dFdx(p) / ts, b = dFdy(p) / ts; const mat2 M = mat2(0.79, 0.61, -0.61, 0.79);
+  if (tw < 0.99) { tc += sColG(p / ts, L0, a, b) * (1.0 - tw); tn += sNrmG(p / ts, L0, a, b) * (1.0 - tw); }
+  if (tw > 0.01) { vec2 c = M * a / 1.41, d = M * b / 1.41; tc += sColG(q2, L0, c, d) * tw; tn += sNrmG(q2, L0, c, d) * tw; } } gNx = tn.xy * (kind == 1 ? 1.0 : 0.7);
 float low = 0.0, ruts = 0.0;
 if (kind == 1) {
   float big = grainN(p, 0.0083, 0.37).r, mid = grainN(p, 0.055, 0.66).r, bad = smoothstep(0.42, 0.6, big + (mid - 0.5) * 0.4), bare, hole, t2 = abs(x - trackAt(s));

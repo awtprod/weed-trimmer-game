@@ -57,6 +57,8 @@ uniform vec3 uRim; // the sun, where it catches the rim of a cloud
 uniform vec4 uBand[2]; // rain passing over: x z its middle, z how far it reaches, w how thick it falls
 uniform vec4 uTwin; // second funnel: xy offset of its foot from the first one's, z radius, w strength
 uniform sampler3D uStormN;
+// Lumps with fine ridges torn through them. Both come with the same look-up.
+float wisp(vec4 n){ return dot(n.bg, vec2(0.70, 0.62)) - 0.16; }
 vec3 gDirt; // the dust, greyed by the cloud's shade
 float gPix; // width of a pixel one metre away
 float gBack; // what the funnel stands in front of: 0 open sky, 1 the dark of the rain
@@ -149,8 +151,8 @@ vec4 deck(vec3 ro, vec3 rd, out float tD){
   float cov = uForm.w * rainSide(al, r, n) * (1.0 - smoothstep(4300.0, 6800.0, r + (n - 0.5) * 2600.0)); if (cov < 0.01) return vec4(0.0);
   tD = t; q += w; vec2 l = -normalize(uSunDir.xz) * 90.0; float n2, b2, lod = log2(max(1.0, t * gPix * 0.0052 * 128.0));
   // Rounded undersides: each lump is bright on the side facing the open sky and dark in the folds between.
-  float h1 = textureLod(uStormN, vec3(q * 0.00088, 0.3 - uTime * 0.006), lod - 2.5).b, h2 = textureLod(uStormN, vec3(q * 0.0027 + 0.4, 0.7 - uTime * 0.014), lod - 0.95).b, h3 = textureLod(uStormN, vec3((q - l * 1.1) * 0.00088, 0.3 - uTime * 0.006), lod - 2.5).b;
-  float h4 = textureLod(uStormN, vec3(q * 0.0081 + 0.2, 0.2 - uTime * 0.03), lod + 0.7).b, h5 = textureLod(uStormN, vec3(q * 0.0235 + 0.7, 0.9 - uTime * 0.05), lod + 2.2).b;
+  float h1 = textureLod(uStormN, vec3(q * 0.00088, 0.3 - uTime * 0.006), lod - 2.5).b, h2 = wisp(textureLod(uStormN, vec3(q * 0.0027 + 0.4, 0.7 - uTime * 0.014), lod - 0.95)), h3 = textureLod(uStormN, vec3((q - l * 1.1) * 0.00088, 0.3 - uTime * 0.006), lod - 2.5).b;
+  float h4 = wisp(textureLod(uStormN, vec3(q * 0.0081 + 0.2, 0.2 - uTime * 0.03), lod + 0.7)), h5 = wisp(textureLod(uStormN, vec3(q * 0.0235 + 0.7, 0.9 - uTime * 0.05), lod + 2.2));
   float s = (ceil1(q + l, d + l, n2, b2) - B) / 90.0, soft = exp(-t * 0.00022), lit = clamp(0.36 + ((h4 - 0.5) * 0.42 + (h5 - 0.5) * 0.30) * (0.35 + 0.65 * soft) + s * 0.30 * soft + (h1 - h3) * 1.15 + (h2 - 0.5) * 0.34 * soft + (b - 0.5) * 0.45, 0.0, 1.0);
   float far = smoothstep(uCell.z, uCell.z * 4.5, r);
   vec3 col = mix(uCloudDark * 0.62, uCloudLight * 0.8, lit * (0.42 + 0.3 * far)); col *= 0.8 + 0.4 * smoothstep(0.3, 0.7, h1);
@@ -236,7 +238,7 @@ vec4 flank(vec3 ro, vec3 rd){
   }
   if (f < -1.1) return vec4(0.0);
   float lod = log2(max(1.0, t * gPix * 0.0011 * 128.0)); vec3 q = vec3(u * 0.00105, y * 0.00115 - uTime * 0.003, 0.37), o = vec3(0.028 * side, 0.036, 0.0);
-  float b1 = textureLod(uStormN, q, lod).b, b2 = textureLod(uStormN, q * 2.7 + 0.2, lod + 1.0).b, b3 = textureLod(uStormN, q * 7.3 + 0.6, lod + 2.2).b, bx = textureLod(uStormN, q + o, lod).b, by = textureLod(uStormN, (q + o * 0.45) * 2.7 + 0.2, lod + 1.0).b;
+  float b1 = textureLod(uStormN, q, lod).b, b2 = textureLod(uStormN, q * 2.7 + 0.2, lod + 1.0).b, b3 = wisp(textureLod(uStormN, q * 7.3 + 0.6, lod + 2.2)), bx = textureLod(uStormN, q + o, lod).b, by = textureLod(uStormN, (q + o * 0.45) * 2.7 + 0.2, lod + 1.0).b;
   f += (b1 - 0.5) * 1.0 + (b2 - 0.5) * 0.55 + (b3 - 0.5) * 0.26;
   float top = uCell.y + 1300.0, a = smoothstep(0.0, 0.2, f) * smoothstep(uCell.y - 60.0, uCell.y + 170.0, y + (b2 - 0.5) * 160.0) * smoothstep(3900.0, 3000.0, u) * smoothstep(0.0, 520.0, u + (b1 - 0.5) * 420.0);
   float lit = clamp(0.30 + 0.30 * side * nb.x + 0.22 * nb.y + (b1 - bx) * 0.95 + (b2 - by) * 0.55 + (b3 - 0.5) * 0.2 + 0.28 * smoothstep(uCell.y, top, y), 0.0, 1.0);
@@ -299,7 +301,7 @@ vec4 shoulder(vec3 ro, vec3 rd, float tA){
   vec2 e = normalize(uRainDir), f = vec2(-e.y, e.x), size = vec2(uCell.z * 0.9 + 1500.0, uCell.z * 0.8 + 700.0), o = ro.xz - uTPos.xz - uTTop - e * (uCell.z * 0.8 + 900.0);
   vec2 p0 = vec2(dot(o, e), dot(o, f)) / size, v = vec2(dot(rd.xz, e), dot(rd.xz, f)) / size; float a = dot(v, v), b = dot(p0, v), q = b * b - a * (dot(p0, p0) - 1.0); if (q < 0.0) return vec4(0.0);
   q = sqrt(q); float y0 = ro.y - uTPos.y, t0 = max((-b - q) / a, (uCell.y + 40.0 - y0) / rd.y), t1 = min((-b + q) / a, tA), near = smoothstep(1300.0, 2700.0, t0); if (t1 <= t0 || near <= 0.0) return vec4(0.0);
-  vec3 p = ro + rd * t0; float y = (p.y - uTPos.y - uCell.y) / (TOP - uCell.y), n = airN(vec3(p.xz * 0.00042, p.y * 0.0005 + uTime * 0.002)).r, m = textureLod(uStormN, vec3(p.xz * 0.0008, p.y * 0.001 - uTime * 0.003), log2(max(1.0, t0 * gPix * 0.0008 * 128.0))).b;
+  vec3 p = ro + rd * t0; float y = (p.y - uTPos.y - uCell.y) / (TOP - uCell.y), n = airN(vec3(p.xz * 0.00042, p.y * 0.0005 + uTime * 0.002)).r, m = wisp(textureLod(uStormN, vec3(p.xz * 0.0008, p.y * 0.001 - uTime * 0.003), log2(max(1.0, t0 * gPix * 0.0008 * 128.0))));
   float al = (1.0 - exp(-(t1 - t0) * 0.0021 * uForm.w * (0.35 + 1.3 * n))) * near * smoothstep(0.0, 0.10, y + (n - 0.5) * 0.12);
   vec2 g = normalize(vec2(dot(p.xz - ro.xz + o, e), dot(p.xz - ro.xz + o, f)) / size); float side = dot(e * g.x + f * g.y, normalize(uSunDir.xz));
   vec3 col = mix(uCloudDark * 0.8, uCloudLight * 0.8 + uHorizon * 0.12, clamp(0.26 + 0.26 * y + 0.20 * side + (m - 0.5) * 0.9 + (n - 0.5) * 0.35, 0.0, 1.0));
@@ -321,7 +323,7 @@ vec2 skirt(float h, vec2 d, float r, float baseLod, vec3 l, vec2 sunH, vec2 size
   float lod1 = max(0.0, baseLod - 6.878321), lod2 = max(0.0, baseLod - 5.058894);
   float n = textureLod(uStormN, a, lod1).r - 0.5, m = textureLod(uStormN, b, lod2).b - 0.5, low = smoothstep(30.0, 0.0, h);
   // Puffs and gravel boiling through the big billows, near enough to see.
-  if (lod2 < 1.5) m += (1.0 - lod2 / 1.5) * 0.62 * (textureLod(uStormN, vec3(unwind(d, uTRot.x * 0.8 + h * 0.02) * 0.095, h * 0.06 - uTime * 0.42), lod2 + 1.66).b - 0.5);
+  if (lod2 < 1.5) m += (1.0 - lod2 / 1.5) * 0.62 * (wisp(textureLod(uStormN, vec3(unwind(d, uTRot.x * 0.8 + h * 0.02) * 0.095, h * 0.06 - uTime * 0.42), lod2 + 1.66)) - 0.5);
   // It runs in along spiral arms and goes up in sheets.
   float arm = sin(atan(d.y, d.x) * 2.0 - log(r + 8.0) * 4.2 + uTRot.x * 0.9);
   float e = r / dr - 0.18 * low - (1.35 * n + 0.75 * m) * (1.0 - 0.45 * low) - 0.2 * arm * (1.0 - smoothstep(0.0, 0.7, h / size.y));

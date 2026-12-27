@@ -123,7 +123,7 @@ export class Skies {
     storm.bands.reverse();
     this.way.reverse();
     this.way[0] = { s, x: x / l, z: z / l, at, v };
-    Object.assign(storm.bands[0], { r: s.r, rain: s.rain, hail: Math.max(s.hail, s.stones ? 0.9 : 0) });
+    Object.assign(storm.bands[0], { r: s.r, rain: s.rain, hail: Math.max(s.hail, s.stones ? 0.9 : 0), cm: s.cm });
   }
   /** Moves the bands along and says which one is over the truck, and how much of it. */
   private pass(dt: number) {
@@ -151,6 +151,7 @@ export class Skies {
     this.way = [null, null];
     for (const b of storm.bands) b.r = 0;
     storm.zone = 'inflow';
+    storm.drizzle = storm.wrap = 0;
     this.g.light.open = 0;
     this.id = '';
     this.done.length = 0;
@@ -210,6 +211,10 @@ export class Skies {
     const base = eye || this.id === 'dry' ? 0 : this.live ? Math.min(0.9, m.rain * m.rain * 0.8 * H.wet + (this.form === 'hp' ? 0.12 : 0)) : m.rain;
     const wave = smooth(-0.1, 0.9, Math.sin(g.time * 0.23) + 0.5 * Math.sin(g.time * 0.41 + 1)), wrap = this.live ? H.wrap * wave * t.strength * t.layers.fun : 0;
     const veil = eye ? 0 : Math.max(this.murk ? 1 : 0, (s?.veil ?? 0) * over * film, wrap * film);
+    storm.drizzle = Math.max(base, this.murk && !eye ? 0.95 : 0);
+    storm.at.x = tr.p.x;
+    storm.at.z = tr.p.z;
+    storm.wrap = eye ? 0 : this.murk > 0 ? 0.95 : wrap;
     // It never sets in or lets up from one moment to the next.
     wx.rainAmount = damp(wx.rainAmount, Math.max(base, s ? s.rain * over : 0, this.murk ? 0.95 : 0), 1.6, dt);
     wx.hailAmount = damp(wx.hailAmount, s ? s.hail * over : this.live ? 0 : m.hail, 1.6, dt);

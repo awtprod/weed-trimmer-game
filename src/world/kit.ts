@@ -555,7 +555,7 @@ export function waterTower(f: PartField, x: number, y: number, z: number): Struc
 
 export function pole(f: PartField, x: number, y: number, z: number, rot: number, transformer: boolean): Structure {
   const b = new Builder(f, 'pole', x, y, z, rot, 1.4);
-  b.add('cyl', 0, 4.6, 0, 0.32, 9.6, 0.32, Tex.Bark, '#8a7560', { hold: 53 });
+  b.add('cyl', 0, 4.6, 0, 0.32, 9.6, 0.32, Tex.Pole, '#8a7560', { hold: 53 });
   b.box(0, 8.6, 0, 2.6, 0.16, 0.16, Tex.BarnWood, '#8a7560', { hold: 44 });
   for (const q of [-1.15, 0.4, 1.15]) b.add('cyl', q, 8.8, 0, 0.1, 0.24, 0.1, Tex.Plain, '#5a8f86', { hold: 40 });
   if (transformer) b.add('cyl', 0.42, 7.4, 0, 0.6, 1.1, 0.6, Tex.Plain, '#9fa6a3', { hold: 42 });
@@ -617,7 +617,7 @@ export function fence(f: PartField, x: number, y: number, z: number, rot: number
     b.box(0, 0.6, 2, 0.13, 1.3, 0.13, Tex.BarnWood, '#e6e1d4', { hold: 36 });
     for (const h of [0.45, 0.8, 1.12]) b.box(0, h, 0, 0.05, 0.14, 4, Tex.BarnWood, '#e6e1d4', { hold: 33 });
   } else {
-    b.box(0, 0.55, 2, 0.1, 1.25, 0.1, Tex.Bark, '#8c7c69', { hold: 38 });
+    b.box(0, 0.55, 2, 0.1, 1.25, 0.1, Tex.Pole, '#8c7c69', { hold: 38 });
     for (const h of [0.42, 0.72, 1.02]) b.box(0, h, 0, 0.016, 0.016, 4, Tex.Rust, '#8f8a83', { hold: 34, shake: 0.02 });
   }
   b.collide(0, 0, 0.1, 2, 1.1, 30);

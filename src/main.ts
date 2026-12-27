@@ -7,6 +7,7 @@ import { loadActorAssets, loadCoreAssets } from './core/assets';
 import { Input } from './core/input';
 import { firstVisit, load, Quality, store } from './core/save';
 import { FaceCam } from './game/facecam';
+import * as state from './storm/state';
 import { ALL, MISSIONS } from './game/missions';
 import { Game, Phase } from './game/game';
 import type { Car } from './game/population';
@@ -488,7 +489,7 @@ async function main() {
     pace.end();
     if (!photo.on && game.phase !== 'paused') pace.note(raw, performance.now() - t0);
   };
-  if (import.meta.env.DEV) Object.assign(window, { bu: { missions: ALL, game, world, wx, view, pip, r, menu, photo, save, draw, tick, U, input, snd, voice, light, THREE, pace, gauge, get scale() { return pace.scale; }, set scale(v: number) { pace.lock(v); size(); } } });
+  if (import.meta.env.DEV) Object.assign(window, { bu: { missions: ALL, game, world, wx, view, pip, r, menu, photo, save, draw, tick, U, input, snd, voice, light, THREE, pace, gauge, storm: { ...state }, get scale() { return pace.scale; }, set scale(v: number) { pace.lock(v); size(); } } });
   document.title = 'Back up!';
   if (!manual) requestAnimationFrame(tick);
 }

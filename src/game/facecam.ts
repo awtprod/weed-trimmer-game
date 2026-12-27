@@ -16,7 +16,8 @@ export class FaceCam {
   private dash = new THREE.PointLight('#cfe8dc', 0.25, 0, 0.3);
   private sky: THREE.ShaderMaterial;
   private leds: THREE.MeshBasicMaterial[] = [];
-  private radar!: THREE.CanvasTexture;
+  /** The laptop in the back. It shows the same picture as the one on the dash, which the game puts here. */
+  readonly radar = new THREE.MeshBasicMaterial({ color: '#d8e4ea' });
   private tree = new THREE.Group();
   private rim = new THREE.DirectionalLight('#fff', 1);
   private aim = new THREE.Vector3();
@@ -95,13 +96,9 @@ void main(){
       for (let k = 0; k < 2; k++) { const q = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.016, 0.02, 14), black); q.rotation.x = Math.PI / 2; q.position.set(0.36 + k * 0.045, 0.65 + i * 0.145, -0.828); o.add(q); }
     }
     // The radar, on a laptop strapped on top of it.
-    const cv = document.createElement('canvas');
-    cv.width = 256; cv.height = 160;
-    this.radar = new THREE.CanvasTexture(cv);
-    this.radar.colorSpace = THREE.SRGBColorSpace;
     box(0.28, 0.93, -0.9, 0.34, 0.015, 0.22, grey);
     const scr = box(0.28, 1.045, -1.0, 0.34, 0.22, 0.012, black, -0.16);
-    const face = new THREE.Mesh(new THREE.PlaneGeometry(0.315, 0.197), new THREE.MeshBasicMaterial({ map: this.radar, color: '#d8e4ea' }));
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(0.315, 0.197), this.radar);
     face.position.z = 0.0075;
     scr.add(face);
     // Hard cases, a rolled jacket, a coil of cable and a road atlas on the shelf behind.
@@ -117,19 +114,6 @@ void main(){
     this.tree.position.set(-0.125, 1.235, 0.42);
     o.add(this.tree);
   }
-
-  private paintRadar(time: number) {
-    const cv = this.radar.image as HTMLCanvasElement, x = cv.getContext('2d')!, a = time * 1.6;
-    x.fillStyle = '#06131a'; x.fillRect(0, 0, 256, 160);
-    for (const [c, r, dx] of [['#1c7a35', 58, 0], ['#36b04a', 46, 4], ['#e3d13b', 34, 7], ['#e88a26', 24, 9], ['#d8322a', 14, 8]] as const) { x.fillStyle = c; x.beginPath(); for (let i = 0; i <= 28; i++) { const t = (i / 28) * 6.2832, q = r * (1 + 0.16 * Math.sin(t * 3 + r) + 0.1 * Math.sin(t * 7 + time * 0.2)); x.lineTo(136 + dx + Math.cos(t) * q * 1.35, 74 + Math.sin(t) * q * 0.85); } x.fill(); }
-    // The hook, and the couplet everyone is shouting about.
-    x.strokeStyle = '#d8322a'; x.lineWidth = 7; x.beginPath(); x.arc(112, 104, 13, -0.6, 3.6); x.stroke(); x.fillStyle = Math.sin(time * 9) > 0 ? '#ff5cf0' : '#7a2fd0'; x.beginPath(); x.arc(112, 104, 5, 0, 7); x.fill();
-    x.strokeStyle = 'rgba(150,220,235,.35)'; x.lineWidth = 1; for (const r of [30, 60, 90]) { x.beginPath(); x.arc(128, 80, r, 0, 7); x.stroke(); }
-    x.strokeStyle = 'rgba(160,255,200,.8)'; x.beginPath(); x.moveTo(128, 80); x.lineTo(128 + Math.cos(a) * 120, 80 + Math.sin(a) * 120); x.stroke();
-    x.fillStyle = '#cfe9ee'; x.font = '700 13px sans-serif'; x.fillText('KMLH  0.5 deg', 6, 15); x.fillStyle = '#ff5a48'; x.fillText('TOR', 224, 15);
-    this.radar.needsUpdate = true;
-  }
-  private inked = 0;
 
   /** `back`: what the mirror camera last saw, and how wide it sees. */
   through(back: THREE.Texture, cam: THREE.PerspectiveCamera, flip: boolean, env: THREE.Texture | null) {
@@ -163,7 +147,6 @@ void main(){
     this.leds.forEach((m, i) => m.color.multiplyScalar(0).add(LED[i % 6]).multiplyScalar(Math.sin(time * (2 + (i % 5) * 1.7) + i * 2.1) > -0.45 ? 1.5 : 0.12));
     const swing = 0.12 * Math.sin(time * 5.1) + 0.05 * Math.sin(time * 8.3 + 1) + panic * 0.16 * Math.sin(time * 7);
     this.tree.rotation.set(0.1 * Math.sin(time * 4.3), 0.6 * Math.sin(time * 1.3), swing * (0.35 + Math.min(1, speed / 22)));
-    if (time - this.inked > 0.12 || time < this.inked) { this.inked = time; this.paintRadar(time); }
   }
   render(v: View, r: THREE.WebGLRenderer, shadow: boolean) {
     this.key.castShadow = shadow;

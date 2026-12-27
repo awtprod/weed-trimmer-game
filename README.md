@@ -116,6 +116,8 @@ These drive the real game in Chrome with a GPU. Start the dev server first.
     node tools/places.mjs                       # builds every location: time, bends, grades, memory
     node tools/tour.mjs                         # picking a place and a storm, the drive there, the opening card
     node tools/loft.mjs                         # the tornado taking the truck and the radar trailer, in pictures
+    node tools/radar.mjs                        # the radar pictures of four storms; --agree checks them against what falls on the truck, --cost times them
+    node tools/close.mjs name door cow cliff    # pictures from close up of one thing each, to compare surfaces before and after a change
     node tools/tow.mjs full,some,off            # radar trailer: straight line, speed, folding, and whether clumsy drivers get it there
     node tools/spin.mjs                         # which way the tornado and the cloud above it turn; they must match
     node tools/weather.mjs w pour@hp:cab        # any rain or hail in any storm from any camera; --flash=slap sets off a power flash, --film=6 films it

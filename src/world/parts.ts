@@ -86,6 +86,7 @@ if (aFace.x > 5.0 && li < 12) {
   vec2 w = vec2((aFace.x - (aFace.x > 15.0 ? 20.0 : 10.0)) * n, pm.y / uScaleL[li]); vSuv = (li == 4 && aFace.x < 15.0 ? w.yx : w) + fract(vec2(instanceMatrix[3].x, instanceMatrix[3].z) * 0.37);
 } else if (li >= 12) vSuv = an.z > 0.5 ? position.xy * vec2(sign(fn.z), 1.0) + 0.5 : an.x > 0.5 ? vec2(-position.z * sign(fn.x), position.y) + 0.5 : vec2(0.02);
 else { vec2 q = an.y > 0.72 ? pm.xz : an.x > an.z ? pm.zy : pm.xy; vSuv = q / uScaleL[li] + fract(vec2(instanceMatrix[3].x, instanceMatrix[3].z) * 0.37); }
+if (li == 10) vSuv.y *= 0.4; // the grain of a post is drawn out
 vec3 at = vec3(0.0), gone = vec3(0.0);${GIVE_NOW(true)}
 if (gone != vec3(0.0)) tell(at, gone); else tellPiece((instanceMatrix * vec4(transformed, 1.0)).xyz);`);
     s.fragmentShader = s.fragmentShader
@@ -128,7 +129,7 @@ vec3 room(vec2 at, vec3 d, float seed, bool shop){
   return c * 0.30 * exp(-h.z * 0.42);
 }`)
       .replace('#include <map_fragment>', `int li = int(vLayer + 0.5); vec4 sn = sNrm(vSuv, vLayer);
-vec3 sc = sCol(vSuv, vLayer); bool glass = (li == 12 || li == 14) && sn.w < 0.5;
+vec3 sc = sCol(vSuv, vLayer); bool glass = (li == 12 || li == 14) && sn.w < (li == 14 && fract(vPane.z * 17.0 + floor(vSuv.x * 3.0) * 0.38) > 0.4 ? 0.84 : 0.5); // see textures.ts for what is stuck on a shop's panes
 float grime = 0.0;
 if (glass) diffuseColor.rgb = vec3(0.02);
 else {
