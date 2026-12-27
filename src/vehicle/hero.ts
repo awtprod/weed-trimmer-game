@@ -729,19 +729,19 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`));
   private lastVy = 0;
   private readonly wasV = new THREE.Vector3();
 
-  /** The whole storm as the radar has it, north up, with its core and its hook. */
-  private readonly echo = new Echo(3100, 78, 3);
+  /** The whole storm as the radar has it, with its core and its hook. */
+  private readonly echo = new Echo(3500, 83, 3);
   /** What stays the same on it: rings a kilometre apart, the station and the scale of colours. */
   private readonly print = document.createElement('canvas');
   private swept = 0;
   private drawn = -9;
   private anew = false;
   /**
-   * The radar picture on the laptops, with the truck in the middle. `fun` is how far the funnel is down. The beam goes round clockwise and what it has passed is new, so it takes a turn to
+   * The radar picture on the laptops, turned so that the rain side of the storm is up and it always lies the way it does in the textbooks: the wing at the top, the hook at its lower left and the truck ahead of the storm at the bottom. `fun` is how far the funnel is down. The beam goes round clockwise and what it has passed is new, so it takes a turn to
    * put a whole new picture up, as on a real one.
    */
   drawRadar(time: number, at: { x: number; z: number }, t: { x: number; z: number; k: number; fun: number }) {
-    const g = this.screen.getContext('2d')!, W = this.screen.width, H = this.screen.height, X = W / 2, Y = H / 2, scale = 0.043, a = (time * 2.2) % 6.2832;
+    const g = this.screen.getContext('2d')!, W = this.screen.width, H = this.screen.height, X = W * 0.5, Y = H * 0.74, up = Math.atan2(U.uRainDir.value.x, U.uRainDir.value.y) + 0.42, su = Math.sin(up), cu = Math.cos(up), mid = (Y - H / 2) / 0.043, mx = at.x + su * mid, mz = at.z + cu * mid, scale = 0.043, a = (time * 2.2) % 6.2832;
     if (this.print.width !== W) {
       this.print.width = W;
       this.print.height = H;
@@ -757,16 +757,16 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`));
       scaleBar(q, W - 9, 33, 6, H - 66);
     }
     // The next turn's picture is worked out during this one. After a new start there is nothing to go on from.
-    if (time < this.drawn || time - this.drawn > 4) { this.echo.whole(at.x, at.z, t.fun); this.anew = false; }
+    if (time < this.drawn || time - this.drawn > 4) { this.echo.whole(mx, mz, t.fun); this.anew = false; }
     else {
       if (a < this.swept) this.anew = this.echo.flip();
-      if (a > 2) this.echo.update(at.x, at.z, t.fun, 8);
+      if (a > 2) this.echo.update(mx, mz, t.fun, 8);
     }
     this.drawn = time;
     this.swept = a;
     g.fillStyle = '#06100d';
     g.fillRect(0, 0, W, H);
-    this.echo.draw(g, at.x, at.z, X, Y, scale, Math.PI, this.anew);
+    this.echo.draw(g, at.x, at.z, X, Y, scale, up, this.anew);
     if (this.anew) {
       g.save();
       g.beginPath();
@@ -774,12 +774,12 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`));
       g.arc(X, Y, W, 0, a);
       g.clip();
       g.fillRect(0, 0, W, H);
-      this.echo.draw(g, at.x, at.z, X, Y, scale, Math.PI);
+      this.echo.draw(g, at.x, at.z, X, Y, scale, up);
       g.restore();
     }
     g.drawImage(this.print, 0, 0);
     if (t.k > 0.05) {
-      const x = X + (t.x - at.x) * scale, y = Y + (t.z - at.z) * scale;
+      const dx = (t.x - at.x) * scale, dz = (t.z - at.z) * scale, x = X - (dx * cu - dz * su), y = Y - (dx * su + dz * cu);
       g.beginPath();
       g.moveTo(x - 8, y - 7);
       g.lineTo(x + 8, y - 7);

@@ -227,15 +227,15 @@ export class Hud {
   }
 
   /** Rain, hail and debris as the radar has them. */
-  private readonly echo = new Echo(660, 51, 5);
+  private readonly echo = new Echo(1010, 57, 5);
   /** Radar turned to match the main view, so left on the radar is left on the screen. `t` is the tornado: where, how strong, how wide, how far its funnel is down, and its forecast track. */
   radar(world: World, x: number, z: number, facing: number, backwards: boolean, t: { x: number; z: number; k: number; r: number; fun: number; way: { x: number; z: number }[] }, dots: { x: number; z: number; c: string }[], goal: { x: number; z: number } | null, time: number) {
     const g = this.rad;
     const R = 150;
-    const scale = 0.27;
+    const scale = 0.17;
     const c = Math.cos(facing);
     const s = Math.sin(facing);
-    const oy = backwards ? -42 : 42;
+    const oy = backwards ? -10 : 10;
     const to = (px: number, pz: number) => {
       const dx = px - x;
       const dz = pz - z;
@@ -251,7 +251,7 @@ export class Hud {
     g.clip();
     g.fillStyle = 'rgba(10,20,18,.78)';
     g.fillRect(0, 0, 300, 300);
-    g.globalAlpha = 0.62;
+    g.globalAlpha = 0.72;
     this.echo.draw(g, x, z, R, R + oy, scale, facing);
     g.globalAlpha = 1;
     // The forecast: where it goes if it carries on, less sure the further ahead. It lies under the roads.
@@ -283,7 +283,7 @@ export class Hud {
       const st = r.kind === 'street' ? 4 : 5;
       for (let i = 0; i < r.samples.length; i += st) {
         const q = r.samples[i], dx = q.x - x, dz = q.z - z;
-        if (Math.abs(dx) > 700 || Math.abs(dz) > 700) {
+        if (Math.abs(dx) > 960 || Math.abs(dz) > 960) {
           // The next ones are some metres on at most, so far off there is no need to look at each.
           if (Math.abs(dx) > 1500 || Math.abs(dz) > 1500) i += st * 7;
           pen = false;
