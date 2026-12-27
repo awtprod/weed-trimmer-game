@@ -235,6 +235,7 @@ export class Game {
   ) {
     this.truck = new Truck(world);
     this.hero = new Hero(this.truck, world.scene);
+    face.radar.map = this.hero.screenTex;
     this.shield = new Windshield(this.hero, wx.scene);
     this.tornado = new Tornado(world);
     this.traffic = new Traffic(world);
@@ -2340,6 +2341,7 @@ export class Game {
     if (t.strength > 0.3 && t.layers.fun < 0.3) return 'Touching down';
     return weather.zone === 'wrap' ? 'Rain-wrapped' : n;
   }
+  private odd = false;
   /** Where the tornado will be over the next 20 seconds. */
   private readonly track = Array.from({ length: 8 }, () => ({ x: 0, z: 0 }));
   private readouts(dt: number, gap: number, storm: boolean, near: ReturnType<World['land']['roads']['nearest']>) {
@@ -2377,7 +2379,8 @@ export class Game {
       const t = this.tornado, fun = t.layers.fun * t.strength;
       for (const [i, w] of this.track.entries()) t.forecast((i + 1) * 2.5, w);
       this.ui.radar(this.world, tr.p.x, tr.p.z, this.facing, this.ahead, { x: t.x, z: t.z, k: t.strength, r: t.core, fun, way: this.track }, this.traffic.cars.filter((c) => c.on && !c.farm).map((c) => ({ x: c.p.x, z: c.p.z, c: c.kind === 'police' ? '#7db4ff' : '#ff8a5c' })).concat(this.probes.filter((p) => !p.done).map((p) => ({ x: p.x, z: p.z, c: '#ffd21f' }))), m.kind === 'free' ? this.world.places.gas : goal, this.time);
-      this.hero.drawRadar(this.time, tr.p, { x: t.x, z: t.z, k: t.strength, fun });
+      // Seen from outside it is only on the small screen in the back of the driver's picture.
+      if (this.inCab || (this.odd = !this.odd)) this.hero.drawRadar(this.time, tr.p, { x: t.x, z: t.z, k: t.strength, fun });
     }
   }
 

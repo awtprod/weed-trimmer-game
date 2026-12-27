@@ -227,7 +227,7 @@ export class Hud {
   }
 
   /** Rain, hail and debris as the radar has them. */
-  private readonly echo = new Echo(660, 66);
+  private readonly echo = new Echo(660, 51, 5);
   /** Radar turned to match the main view, so left on the radar is left on the screen. `t` is the tornado: where, how strong, how wide, how far its funnel is down, and its forecast track. */
   radar(world: World, x: number, z: number, facing: number, backwards: boolean, t: { x: number; z: number; k: number; r: number; fun: number; way: { x: number; z: number }[] }, dots: { x: number; z: number; c: string }[], goal: { x: number; z: number } | null, time: number) {
     const g = this.rad;
@@ -241,7 +241,9 @@ export class Hud {
       const dz = pz - z;
       return [R - (dx * c - dz * s) * scale, R + oy - (dx * s + dz * c) * scale] as const;
     };
-    this.echo.update(x, z, t.fun, 5);
+    // Round the middle of the map, which is not where the truck is.
+    this.echo.update(x + (s * oy) / scale, z + (c * oy) / scale, t.fun, 4);
+    this.echo.flip();
     g.clearRect(0, 0, 300, 300);
     g.save();
     g.beginPath();
@@ -249,7 +251,7 @@ export class Hud {
     g.clip();
     g.fillStyle = 'rgba(10,20,18,.78)';
     g.fillRect(0, 0, 300, 300);
-    g.globalAlpha = 0.7;
+    g.globalAlpha = 0.62;
     this.echo.draw(g, x, z, R, R + oy, scale, facing);
     g.globalAlpha = 1;
     // The forecast: where it goes if it carries on, less sure the further ahead. It lies under the roads.
@@ -280,23 +282,33 @@ export class Hud {
       let pen = false;
       const st = r.kind === 'street' ? 4 : 5;
       for (let i = 0; i < r.samples.length; i += st) {
-        const q = r.samples[i];
-        if (Math.abs(q.x - x) > 700 || Math.abs(q.z - z) > 700) {
+        const q = r.samples[i], dx = q.x - x, dz = q.z - z;
+        if (Math.abs(dx) > 700 || Math.abs(dz) > 700) {
+          // The next ones are some metres on at most, so far off there is no need to look at each.
+          if (Math.abs(dx) > 1500 || Math.abs(dz) > 1500) i += st * 7;
           pen = false;
           continue;
         }
-        const p = to(q.x, q.z);
-        if (pen) g.lineTo(...p);
-        else g.moveTo(...p);
+        const px = R - (dx * c - dz * s) * scale, py = R + oy - (dx * s + dz * c) * scale;
+        if (pen) g.lineTo(px, py);
+        else g.moveTo(px, py);
         pen = true;
       }
       g.stroke();
     }
-    for (const d of dots) {
-      const p = to(d.x, d.z);
-      g.fillStyle = d.c;
+    // Heavy rain is the colour of a car, so they have an outline.
+    g.strokeStyle = '#14100e';
+    g.lineWidth = 4;
+    for (const col of new Set(dots.map((d) => d.c))) {
       g.beginPath();
-      g.arc(p[0], p[1], 5, 0, 7);
+      for (const d of dots) if (d.c === col) {
+        const p = to(d.x, d.z);
+        if (hypot(p[0] - R, p[1] - R) > 155) continue;
+        g.moveTo(p[0] + 5, p[1]);
+        g.arc(p[0], p[1], 5, 0, 7);
+      }
+      g.stroke();
+      g.fillStyle = col;
       g.fill();
     }
     if (t.k > 0.05) {

@@ -1,4 +1,4 @@
-import { Echo } from '../storm/state';
+import { Echo, scaleBar } from '../storm/state';
 import * as THREE from 'three';
 import { clamp, damp, hypot, Rng } from '../core/math';
 import { Person } from '../chars/person';
@@ -414,7 +414,8 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`));
       this.wreck.track(q);
     }
 
-    this.screen.width = this.screen.height = 256;
+    this.screen.width = 256;
+    this.screen.height = 160;
     this.screenTex = new THREE.CanvasTexture(this.screen);
     this.screenTex.colorSpace = THREE.SRGBColorSpace;
     const picture = new THREE.Mesh(new THREE.PlaneGeometry(0.312, 0.196), new THREE.MeshBasicMaterial({ map: this.screenTex }));
@@ -729,42 +730,80 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`));
   private readonly wasV = new THREE.Vector3();
 
   /** The whole storm as the radar has it, north up, with its core and its hook. */
-  private readonly echo = new Echo(3000, 72);
-  /** The radar picture on the laptop, with the truck in the middle. `fun` is how far the funnel is down. */
+  private readonly echo = new Echo(3100, 78, 3);
+  /** What stays the same on it: rings a kilometre apart, the station and the scale of colours. */
+  private readonly print = document.createElement('canvas');
+  private swept = 0;
+  private drawn = -9;
+  private anew = false;
+  /**
+   * The radar picture on the laptops, with the truck in the middle. `fun` is how far the funnel is down. The beam goes round clockwise and what it has passed is new, so it takes a turn to
+   * put a whole new picture up, as on a real one.
+   */
   drawRadar(time: number, at: { x: number; z: number }, t: { x: number; z: number; k: number; fun: number }) {
-    const g = this.screen.getContext('2d')!;
-    const S = 256;
+    const g = this.screen.getContext('2d')!, W = this.screen.width, H = this.screen.height, X = W / 2, Y = H / 2, scale = 0.043, a = (time * 2.2) % 6.2832;
+    if (this.print.width !== W) {
+      this.print.width = W;
+      this.print.height = H;
+      const q = this.print.getContext('2d')!;
+      q.strokeStyle = 'rgba(160,220,190,.35)';
+      for (const km of [1, 2, 3]) { q.beginPath(); q.arc(X, Y, km * 1000 * scale, 0, 7); q.stroke(); }
+      q.fillStyle = 'rgba(4,10,9,.7)';
+      q.fillRect(0, 0, 88, 15);
+      q.fillRect(W - 12, 30, 12, H - 60);
+      q.fillStyle = '#cfe9ee';
+      q.font = '700 11px sans-serif';
+      q.fillText('KMLH  0.5 deg', 4, 11);
+      scaleBar(q, W - 9, 33, 6, H - 66);
+    }
+    // The next turn's picture is worked out during this one. After a new start there is nothing to go on from.
+    if (time < this.drawn || time - this.drawn > 4) { this.echo.whole(at.x, at.z, t.fun); this.anew = false; }
+    else {
+      if (a < this.swept) this.anew = this.echo.flip();
+      if (a > 2) this.echo.update(at.x, at.z, t.fun, 8);
+    }
+    this.drawn = time;
+    this.swept = a;
     g.fillStyle = '#06100d';
-    g.fillRect(0, 0, S, S);
-    this.echo.update(at.x, at.z, t.fun, 5);
-    this.echo.draw(g, at.x, at.z, S / 2, S / 2, 0.043, Math.PI);
+    g.fillRect(0, 0, W, H);
+    this.echo.draw(g, at.x, at.z, X, Y, scale, Math.PI, this.anew);
+    if (this.anew) {
+      g.save();
+      g.beginPath();
+      g.moveTo(X, Y);
+      g.arc(X, Y, W, 0, a);
+      g.clip();
+      g.fillRect(0, 0, W, H);
+      this.echo.draw(g, at.x, at.z, X, Y, scale, Math.PI);
+      g.restore();
+    }
+    g.drawImage(this.print, 0, 0);
     if (t.k > 0.05) {
-      const x = S / 2 + (t.x - at.x) * 0.043, y = S / 2 + (t.z - at.z) * 0.043;
-      g.lineWidth = 3;
-      g.strokeStyle = '#fff';
+      const x = X + (t.x - at.x) * scale, y = Y + (t.z - at.z) * scale;
       g.beginPath();
-      g.moveTo(x - 9, y - 8);
-      g.lineTo(x + 9, y - 8);
-      g.lineTo(x, y + 8);
+      g.moveTo(x - 8, y - 7);
+      g.lineTo(x + 8, y - 7);
+      g.lineTo(x, y + 7);
       g.closePath();
+      g.lineWidth = 4;
+      g.strokeStyle = '#06100d';
       g.stroke();
-    }
-    g.strokeStyle = 'rgba(160,220,190,.35)';
-    g.lineWidth = 1;
-    for (const q of [40, 80, 120]) {
-      g.beginPath();
-      g.arc(S / 2, S / 2, q, 0, 7);
+      g.lineWidth = 2;
+      g.strokeStyle = '#fff';
       g.stroke();
+      g.fillStyle = '#ff5a48';
+      g.font = '700 11px sans-serif';
+      g.fillText('TOR', W - 27, 12);
     }
-    const a = time * 2.2;
     g.strokeStyle = 'rgba(200,255,220,.8)';
+    g.lineWidth = 1;
     g.beginPath();
-    g.moveTo(S / 2, S / 2);
-    g.lineTo(S / 2 + Math.cos(a) * 126, S / 2 + Math.sin(a) * 126);
+    g.moveTo(X, Y);
+    g.lineTo(X + Math.cos(a) * W, Y + Math.sin(a) * W);
     g.stroke();
     g.fillStyle = '#fff';
     g.beginPath();
-    g.arc(S / 2, S / 2, 4, 0, 7);
+    g.arc(X, Y, 3, 0, 7);
     g.fill();
     this.screenTex.needsUpdate = true;
   }
