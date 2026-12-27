@@ -1332,6 +1332,7 @@ export class Game {
         d.cow.v.z = ((d.z - d.z0) * 6 * k * (1 - k)) / d.T;
         d.cow.p.x = x;
         d.cow.p.z = z;
+        d.cow.led = true;
         d.cow.size = 1 + (d.size - 1) * k * k;
       }
       const f = tr.forward(_s), off = (d.z - tr.p.z) * f.x - (d.x - tr.p.x) * f.z;
@@ -1375,7 +1376,7 @@ export class Game {
   get coming() { return this.drops.some((d) => d.t < d.T * 0.6); }
   /** Some of the cows go round the storm the whole time, clear of its dust. Behind it they fly high, on the side of the truck low and wide, near enough to be known for cows even through
    *  a wet windshield. The ones that come down are taken from these. */
-  private circling: { cow: Cow; a: number; r: number; h: number; t: number }[] = [];
+  private circling: { cow: Cow; a: number; r: number; h: number; t: number; out: number }[] = [];
   private carry(dt: number) {
     const T = this.tornado, l = this.circling;
     if (T.strength < 0.4) {
@@ -1389,17 +1390,19 @@ export class Game {
       cow.state = 'air';
       cow.target = new THREE.Vector3();
       cow.w.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(4);
-      l.push({ cow, a: (l.length ? l[l.length - 1].a : Math.random() * 6.283) + 0.85 + Math.random() * 0.4, r: 18 + Math.random() * 26, h: 24 + Math.random() * 38, t: this.t < 1 ? RISE : 0 });
+      l.push({ cow, a: (l.length ? l[l.length - 1].a : Math.random() * 6.283) + 0.85 + Math.random() * 0.4, r: 18 + Math.random() * 26, h: 24 + Math.random() * 38, t: this.t < 1 ? RISE : 0, out: 60 });
     }
     const tr = this.truck.p, y = this.world.land.terrain(T.x, T.z), to = Math.atan2(tr.x - T.x, tr.z - T.z), d = hypot(tr.x - T.x, tr.z - T.z);
     for (const q of l) {
+      // Round first, then how far out she is there. The other way about, `out` is a frame old and she shakes whenever frames differ in length.
+      q.a += (27 / q.out) * dt;
       // A new one comes up out of the dust at the foot. `w`: how far round to the side of the truck it is.
       const k = sat((q.t += dt) / RISE), e = k * k * (3 - 2 * k), w = e * ((1 + Math.cos(q.a - to)) / 2) ** 2;
-      const h = lerp(3 + (q.h - 3 + Math.sin(this.time * 0.8 + q.h) * 3) * e, 5 + q.h * 0.2, w), f = funnelAt(h, _f), near = f.r + q.r * (0.3 + 0.7 * e), r = near + Math.max(0, d - 70 - q.r - near) * w;
-      q.a += (27 / r) * dt;
+      const h = lerp(3 + (q.h - 3 + Math.sin(this.time * 0.8 + q.h) * 3) * e, 5 + q.h * 0.2, w), f = funnelAt(h, _f), near = f.r + q.r * (0.3 + 0.7 * e), r = (q.out = near + Math.max(0, d - 70 - q.r - near) * w);
       const x = f.x + Math.sin(q.a) * r, z = f.z + Math.cos(q.a) * r, land = this.world.land.terrain(x, z), p = _u.set(x, Math.max(lerp(y, land, w) + h, land + 4), z);
       if (q.t > dt && dt > 0) q.cow.v.copy(p).sub(q.cow.p).divideScalar(dt).clampLength(0, 60);
       q.cow.p.copy(p);
+      q.cow.led = true;
       q.cow.size = 1 + (clamp(hypot(x - tr.x, z - tr.z) / 23, 1, 4.4) - 1) * e;
     }
   }

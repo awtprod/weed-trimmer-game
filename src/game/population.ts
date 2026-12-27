@@ -839,6 +839,8 @@ export interface Cow {
   p: THREE.Vector3; v: THREE.Vector3; q: THREE.Quaternion; w: THREE.Vector3; heading: number; speed: number; t: number; landed: number;
   /** Set when the cattle job throws this cow at a known landing spot. */
   target: THREE.Vector3 | null; slot: number;
+  /** Already put in her place this frame by whoever set the target. Moving her on from there as well would make her shake. */
+  led: boolean;
   /** Standing on a road until something comes. */
   road: boolean;
   /** Drawn that many times as large: a cow a furlong up is a speck otherwise. */
@@ -860,7 +862,7 @@ export class Cattle {
 
   constructor(private world: World) {
     for (let i = 0; i < 34; i++)
-      this.cows.push({ i, on: false, state: 'graze', p: new THREE.Vector3(), v: new THREE.Vector3(), q: new THREE.Quaternion(), w: new THREE.Vector3(), heading: 0, speed: 0, t: 0, landed: 0, target: null, slot: 0, road: false, size: 1, from: new THREE.Vector3(), fromQ: new THREE.Quaternion(), animX: 0, animY: 0, gait: new Gait() });
+      this.cows.push({ i, on: false, state: 'graze', p: new THREE.Vector3(), v: new THREE.Vector3(), q: new THREE.Quaternion(), w: new THREE.Vector3(), heading: 0, speed: 0, t: 0, landed: 0, target: null, slot: 0, led: false, road: false, size: 1, from: new THREE.Vector3(), fromQ: new THREE.Quaternion(), animX: 0, animY: 0, gait: new Gait() });
   }
   init() {
     if (this.herd) return;
@@ -892,6 +894,7 @@ export class Cattle {
     c.speed = 0;
     c.t = Math.random() * 5;
     c.target = null;
+    c.led = false;
     c.landed = 0;
     c.road = false;
     c.size = 1;
@@ -932,7 +935,8 @@ export class Cattle {
         if (c.target) {
           // Scripted arc, so the landing marker never lies.
           c.v.y -= 9.8 * dt;
-          c.p.addScaledVector(c.v, dt);
+          if (!c.led) c.p.addScaledVector(c.v, dt);
+          c.led = false;
           const l = c.w.length();
           c.q.premultiply(_q.setFromAxisAngle(_w.copy(c.w).divideScalar(l || 1), l * dt)).normalize();
           if (c.p.y < this.world.land.ground(c.p.x, c.p.z) + 0.2) {
