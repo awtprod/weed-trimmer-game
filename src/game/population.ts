@@ -807,10 +807,11 @@ class Herd {
     this.go = room(geo, n);
     const mat = new THREE.MeshStandardMaterial({ map: src.map, roughness: 0.82 });
     mat.onBeforeCompile = (s) => {
+      s.uniforms.uNoise3 = U.uNoise3;
       s.vertexShader = s.vertexShader
-        .replace('#include <common>', '#include <common>\nattribute vec3 aAnim; attribute vec3 aLimb; varying float vId;')
+        .replace('#include <common>', '#include <common>\nattribute vec3 aAnim; attribute vec3 aLimb; varying float vId; varying vec3 vL;')
         .replace('#include <begin_vertex>', `#include <begin_vertex>
-vId = aAnim.z;
+vId = aAnim.z; vL = position;
 if (aLimb.x != 0.0) {
   float a = aAnim.y < 0.0 ? -aLimb.x * (${TUCK} + 0.015 * sin(aAnim.x + aLimb.y)) : sin(aAnim.x + aLimb.y) * aAnim.y;
   a *= smoothstep(0.0, 0.14, ${HIP} - position.y); vec2 q = vec2(position.y - ${HIP}, position.z - aLimb.z);
@@ -818,10 +819,21 @@ if (aLimb.x != 0.0) {
 }`);
       // Some of the herd are red Holsteins. The fraction of the number says how much larger than life one is drawn: far off in the dust her light patches need some help to stand out.
       s.fragmentShader = s.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying float vId;')
+        .replace('#include <common>', '#include <common>\nprecision highp sampler3D; uniform sampler3D uNoise3; varying float vId; varying vec3 vL; float fur;')
         .replace('#include <map_fragment>', `#include <map_fragment>
 float lum = dot(diffuseColor.rgb, vec3(0.3, 0.6, 0.1));
-if (fract(floor(vId + 0.001) * 0.37) > 0.62) diffuseColor.rgb = mix(vec3(0.17, 0.062, 0.028) + diffuseColor.rgb * 0.6, diffuseColor.rgb, smoothstep(0.05, 0.3, lum));`)
+if (fract(floor(vId + 0.001) * 0.37) > 0.62) diffuseColor.rgb = mix(vec3(0.17, 0.062, 0.028) + diffuseColor.rgb * 0.6, diffuseColor.rgb, smoothstep(0.05, 0.3, lum));
+// A coat, not paint: hair that lies back along the body, cream and grey in the white, a rusty cast on the dark, and mud up the legs and under the belly.
+fur = 0.5;
+if (length(vViewPosition) < 45.0) {
+  vec3 at = vL + floor(vId) * 0.137; float big = texture(uNoise3, at * 1.1).r, mid = texture(uNoise3, at * vec3(6.0, 6.0, 1.7)).r; fur = texture(uNoise3, at * vec3(17.0, 15.0, 3.4)).r;
+  float pale = smoothstep(0.25, 0.6, lum), mud = clamp(smoothstep(0.95, 0.25, vL.y + (big - 0.5) * 1.3 + (mid - 0.5) * 0.5), 0.0, 1.0);
+  diffuseColor.rgb = mix(diffuseColor.rgb * (0.75 + 0.6 * fur) + vec3(0.030, 0.017, 0.010) * smoothstep(0.35, 0.75, big) * (0.4 + fur), diffuseColor.rgb * mix(vec3(0.70, 0.62, 0.50), vec3(0.98, 0.96, 0.93), smoothstep(0.30, 0.62, big * 0.6 + mid * 0.4)) * (0.80 + 0.36 * fur), pale);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.135, 0.092, 0.058) * (0.6 + 0.8 * mid), mud * smoothstep(0.36, 0.60, mid * 0.6 + fur * 0.4 + mud * 0.22) * 0.8);
+}`)
+        // Tufts catch the light on one side. How the hair changes from dot to dot says which way they lean, so nothing more is looked up.
+        .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+{ float d = length(vViewPosition); if (d < 25.0) { vec3 px = dFdx(-vViewPosition), py = dFdy(-vViewPosition), r1 = cross(py, normal), r2 = cross(normal, px); float det = dot(px, r1); vec3 g = sign(det) * (clamp(dFdx(fur), -0.2, 0.2) * r1 + clamp(dFdy(fur), -0.2, 0.2) * r2) * 0.028 * smoothstep(25.0, 8.0, d); normal = normalize(abs(det) * normal - g); } }`)
         .replace('#include <opaque_fragment>', 'outgoingLight *= 1.0 + 1.2 * max(0.0, fract(vId + 0.001) - 0.001);\n#include <opaque_fragment>');
     };
     this.mesh = new THREE.InstancedMesh(geo, followed(mat), n);

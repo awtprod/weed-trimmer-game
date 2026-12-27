@@ -87,7 +87,7 @@ function carPaint(src: THREE.MeshStandardMaterial, paint: string, night: { value
     Object.assign(s.uniforms, u, { uNightLights: night, uNoise3: U.uNoise3 });
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vL; attribute float aHurt; varying float vHurt;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvL = position; vHurt = aHurt;');
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', '#include <common>\nprecision highp sampler3D; varying float vHurt; uniform mat3 normalMatrix; uniform sampler3D uNoise3; uniform vec3 uPaint; uniform vec4 uFarm; uniform vec3 uRim; uniform float uDirtK; uniform float uNightLights; uniform float uAloft; uniform float uAwake; varying vec3 vL; float gD;')
+      .replace('#include <common>', '#include <common>\nprecision highp sampler3D; varying float vHurt; uniform mat3 normalMatrix; uniform sampler3D uNoise3; uniform vec3 uPaint; uniform vec4 uFarm; uniform vec3 uRim; uniform float uDirtK; uniform float uNightLights; uniform float uAloft; uniform float uAwake; varying vec3 vL; float gD; float gOpen;')
       .replace('#include <color_fragment>', `
 diffuseColor.rgb *= mix(vec3(1.0), uPaint, step(0.5, vColor.r));
 // The tractor was modelled in green with yellow wheels. Other makes have other colours, and an old one has mostly rust.
@@ -110,9 +110,12 @@ if (vHurt > 0.01) {
   vec3 g = vec3(texture(uNoise3, q + e.xyy).r, texture(uNoise3, q + e.yxy).r, texture(uNoise3, q + e.yyx).r) - a, k = vec3(texture(uNoise3, q * 2.9 + 0.4 + e.xyy).r, texture(uNoise3, q * 2.9 + 0.4 + e.yxy).r, texture(uNoise3, q * 2.9 + 0.4 + e.yyx).r) - b;
   normal = normalize(normal - normalMatrix * (g * 6.5 + k * 1.8) * vHurt * faceDirection);
 }`)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(max(roughnessFactor, 0.34), 0.95, gD);')
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+// The map came with how deep in a corner each spot is. Grime sits in the gaps round doors, lids and lamps, and there is no shine down there.
+gOpen = texelRoughness.r; { float in1 = (1.0 - smoothstep(0.2, 0.8, gOpen)) * (0.35 + 0.9 * uDirtK) * smoothstep(0.2, 0.6, dn); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.12, 0.085, 0.058) * (0.5 + dn), min(in1, 0.8)); gD = max(gD, in1 * 0.7); }
+roughnessFactor = mix(max(roughnessFactor, 0.34), 0.95, gD);`)
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor *= 1.0 - gD;')
-      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.clearcoat *= 1.0 - gD;')
+      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.clearcoat *= (1.0 - gD) * gOpen; material.specularColor *= 0.25 + 0.75 * gOpen;')
       .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += vec3(1.0, 0.92, 0.75) * step(0.5, vColor.g) * step(vHurt, 0.35) * (0.25 + 2.6 * uNightLights * uAwake + 11.0 * uAloft) + vec3(1.0, 0.06, 0.03) * tail * (0.12 + 1.5 * uNightLights * uAwake + 5.0 * uAloft);');
   };
   m.customProgramCacheKey = () => 'carpaint';

@@ -93,7 +93,7 @@ How far things go over (the top of a tree by up to a third of its height, a powe
 | What rain gives back | Z = 300 R^1.4 with R in mm/h, the weather service's rule for storms: 25 dBZ at 1 mm/h, 53 at 100 | Same formula. The heaviest rain in the game counts as 100 mm/h | general knowledge, not looked up |
 | Hail | Mostly above 55 to 60 dBZ | 57 for pea size to 68 for softballs, most of it next to the updraft | general knowledge; the numbers were chosen |
 | Colours | One every 5 dBZ: blues, greens, yellow and orange, reds, magenta from 65 | Same, a little darker, with nothing shown under 8 dBZ | general knowledge |
-| Shape | A core thinning out away from the updraft, a hook leaving it at the rear and running counter-clockwise round the tornado, and a tight ball of debris at the end of it | Same, laid over the rain the sky draws. A wet storm has a thick hook and a dry one next to none. A wide tornado's ball has a weak middle | general knowledge |
+| Shape | A wing of rain with a sharp edge toward the inflow, heaviest at its root beside the updraft and ragged at the far end. From the root a hook runs counter-clockwise round the tornado, with a clear notch inside it and a tight ball of debris at its tip | Same, laid over the rain the sky draws. A wet storm has a thick hook and looks like a kidney, a dry one has a thin faint one. A wide tornado's ball has a weak middle | looked at beside published radar pictures of about a dozen storms, among them Moore 1999, Mayfield 2021 and Barnsdall 2024; matched by eye, not measured |
 | How it is made | The beam goes round and replaces the picture as it passes | The laptops do that, once in about 3 s. A real one takes minutes. The corner map changes all at once, about once a second | chosen |
 
 ## Power lines

@@ -101,7 +101,7 @@ float low = smoothstep(0.75, -0.75, vL.y);
 gD = clamp(smoothstep(0.35, 0.85, n1 * 0.5 + n2 * 0.3 + n3 * 0.2 + low * 0.55 + uDirt * 0.55 - 0.3), 0.0, 1.0) * (0.3 + 0.7 * uDirt);
 base = mix(base, vec3(0.21, 0.125, 0.075) * (0.55 + n2 * 0.5 + n3 * 0.5), gD * 0.9);
 diffuseColor = vec4(base, 1.0);`;
-const COW = 'float cow = smoothstep(0.50, 0.53, texture(uNoise3, vL * vec3(0.21, 0.3, 0.17) + 0.4).r) * uCow; vec3 body = mix(uBody, vec3(0.02), cow);';
+const COW = 'float cow = 0.0; if (uCow > 0.0) cow = smoothstep(0.50, 0.53, texture(uNoise3, vL * vec3(0.21, 0.3, 0.17) + 0.4).r) * uCow; vec3 body = mix(uBody, vec3(0.02), cow);';
 
 /** Crash marks: paint scraped down to steel in streaks, soot in the creases. vHurt is how badly this spot was hit. */
 const HURT = `
@@ -129,9 +129,18 @@ if (uPits > 0.01) {
 /** Daylight that comes in through the windows: seats, dash and wheel are dark, but nobody sits in a black hole. */
 const indoors = <T extends THREE.Material>(m: T): T => {
   m.onBeforeCompile = (s) => {
+    s.uniforms.uNoise3 = U.uNoise3;
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vIn;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvIn = position;');
     s.uniforms.uHorizon = U.uHorizon;
     s.uniforms.uCloudLight = U.uCloudLight;
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 uHorizon; uniform vec3 uCloudLight;')
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nprecision highp sampler3D; uniform sampler3D uNoise3; uniform vec3 uHorizon; uniform vec3 uCloudLight; varying vec3 vIn; float grain;')
+      // Moulded plastic has a leathery grain. It is shiny where hands and sleeves rub it, and dust settles on whatever faces up and in every seam. The maps know where the seams are.
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+{ vec2 a = texture(uNoise3, vIn * vec3(43.0, 47.0, 41.0)).rg; float b = texture(uNoise3, vIn * 1.9 + 0.3).r, seam = 1.0 - smoothstep(0.15, 0.75, texelRoughness.r), up = smoothstep(0.35, 0.9, (vec4(normalize(vNormal), 0.0) * viewMatrix).y); grain = a.r;
+  float dust = clamp((0.30 * up + 0.30 * seam) * smoothstep(0.25, 0.75, b * 0.8 + a.g * 0.2), 0.0, 1.0), rub = smoothstep(0.52, 0.66, b) * (1.0 - seam);
+  diffuseColor.rgb = diffuseColor.rgb * (0.80 + 0.40 * a.r) + vec3(0.046, 0.040, 0.031) * dust; roughnessFactor = clamp(roughnessFactor * (0.86 + 0.3 * a.r) - 0.10 * rub + 0.25 * dust, 0.12, 1.0); }`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+{ vec3 px = dFdx(-vViewPosition), py = dFdy(-vViewPosition), r1 = cross(py, normal), r2 = cross(normal, px); float det = dot(px, r1); normal = normalize(abs(det) * normal - sign(det) * (clamp(dFdx(grain), -0.3, 0.3) * r1 + clamp(dFdy(grain), -0.3, 0.3) * r2) * 0.0009); }`)
       .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n{ vec3 v = normalize(vViewPosition); reflectedLight.indirectDiffuse += (diffuseColor.rgb * 0.8 + 0.012) * (uHorizon * 0.32 + uCloudLight * 0.55) * (0.45 + 0.75 * max(0.0, normal.y) + 0.25 * max(0.0, dot(normal, v))); }');
   };
   m.customProgramCacheKey = () => 'indoors';
@@ -238,12 +247,17 @@ export class Hero {
         Object.assign(s.uniforms, uni);
         s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vL; attribute float aHurt; varying float vHurt;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvL = position; vHurt = aHurt;');
         s.fragmentShader = s.fragmentShader
-          .replace('#include <common>', '#include <common>\nprecision highp sampler3D; uniform sampler3D uNoise3; uniform float uPits; uniform float uDirt; uniform float uWet; uniform float uCow; uniform vec3 uBody; uniform vec3 uTrim; uniform mat3 normalMatrix; varying vec3 vL; varying float vHurt; float gD; float gBare;')
+          .replace('#include <common>', '#include <common>\nprecision highp sampler3D; uniform sampler3D uNoise3; uniform float uPits; uniform float uDirt; uniform float uWet; uniform float uCow; uniform vec3 uBody; uniform vec3 uTrim; uniform mat3 normalMatrix; varying vec3 vL; varying float vHurt; float gD; float gBare; float gOpen = 1.0;')
           .replace('#include <color_fragment>', `gBare = 0.0; ${COW}${color}${HURT}${GRIME}`)
           .replace('#include <normal_fragment_maps>', CRUMPLE)
-          .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(max(0.3, mix(roughnessFactor, 0.2, uWet * 0.5)), 0.95, gD);')
+          .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+#ifdef USE_ROUGHNESSMAP
+// The maps came with how deep in a corner each spot is. Mud stays in the seams, and nothing shines down there.
+{ gOpen = texelRoughness.r; float in1 = (1.0 - smoothstep(0.25, 0.85, gOpen)) * smoothstep(0.30, 0.55, n2 * 0.6 + n1 * 0.4) * (0.35 + 0.65 * uDirt); gD = max(gD, in1 * 0.8); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.105, 0.068) * (0.55 + n2 * 0.5 + n3 * 0.5), in1 * 0.75); }
+#endif
+` + 'roughnessFactor = mix(max(0.3, mix(roughnessFactor, 0.2, uWet * 0.5)), 0.95, gD);')
           .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, 0.85, gBare) * (1.0 - gD);')
-          .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.clearcoat *= (1.0 - gD) * (1.0 - gBare);');
+          .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.clearcoat *= (1.0 - gD) * (1.0 - gBare) * gOpen; material.specularColor *= 0.25 + 0.75 * gOpen;');
       };
       m.customProgramCacheKey = () => key;
       return m;
@@ -397,7 +411,21 @@ vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`));
     // Cow-catching mattress, only fitted for the cattle job.
     const pad = new Mesher(1);
     for (let i = 0; i < 3; i++) pad.box(0, 1.68 + i * 0.13, -0.85, 2.0 - i * 0.08, 0.12, 2.7 - i * 0.1, i % 2 ? '#8fb0c4' : '#d8d2c2');
-    this.pad = new THREE.Mesh(pad.build(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }));
+    const tick = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 });
+    // Quilted in diamonds with a button at every crossing, piped along the edges, and it has been rained on, hoofed and worse.
+    tick.onBeforeCompile = (s) => {
+      s.uniforms.uNoise3 = U.uNoise3;
+      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vL; varying vec3 vNo;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvL = position; vNo = normal;');
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nprecision highp sampler3D; uniform sampler3D uNoise3; uniform mat3 normalMatrix; varying vec3 vL; varying vec3 vNo; vec3 puff;')
+        .replace('#include <color_fragment>', `#include <color_fragment>
+puff = vec3(0.0); { float lay = clamp(floor((vL.y - 1.62) / 0.13 + 0.001), 0.0, 2.0), y = (vL.y - 1.68 - lay * 0.13) / 0.06; vec2 q = vec2(vL.x, vL.z + 0.85), e = vec2(1.0 - lay * 0.04, 1.35 - lay * 0.05) - abs(q); float a = texture(uNoise3, vL * 0.8 + lay * 0.3).r, b = texture(uNoise3, vL * 5.0).r, w = texture(uNoise3, vL * vec3(9.0, 40.0, 9.0)).r;
+  if (abs(vNo.y) > 0.5) { vec2 d = vec2(q.x + q.y, q.x - q.y) * 5.2, f = fract(d) - 0.5, c = abs(f); float seam = 0.5 - max(c.x, c.y), stitch = smoothstep(0.045, 0.0, seam), btn = length(0.5 - c); puff = vec3(f.x + f.y, 0.0, f.x - f.y) * smoothstep(0.0, 0.2, seam) * -0.55;
+    float rim = min(e.x, e.y); diffuseColor.rgb *= (0.62 + 0.42 * smoothstep(0.0, 0.22, seam)) * (1.0 - 0.25 * stitch * step(0.5, fract(max(d.x * 7.0, d.y * 7.0)))); if (btn < 0.075) diffuseColor.rgb = vec3(0.30, 0.33, 0.36) * (1.2 - btn * 9.0); if (rim < 0.022) { diffuseColor.rgb = vec3(0.36, 0.41, 0.47) * (0.7 + 14.0 * rim); puff = vec3(0.0); } }
+  else { diffuseColor.rgb *= 0.70 + 0.25 * smoothstep(0.25, 0.6, w) + 0.12 * step(0.5, fract((abs(vNo.x) > 0.5 ? q.y : q.x) * 11.0)); if (abs(y) > 0.8) diffuseColor.rgb = vec3(0.36, 0.41, 0.47) * (1.0 - 1.6 * abs(abs(y) - 0.9)); }
+  float ring = smoothstep(0.035, 0.0, abs(a - 0.56)) * 0.35 + smoothstep(0.56, 0.60, a) * 0.22; diffuseColor.rgb *= 1.0 - ring * vec3(0.55, 0.75, 1.0); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.14, 0.095, 0.06), 0.75 * smoothstep(0.60, 0.68, b * 0.55 + a * 0.45)); }`)
+        .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nif (puff != vec3(0.0)) normal = normalize(normal + normalMatrix * puff);');
+    };
+    this.pad = new THREE.Mesh(pad.build(), tick);
     this.pad.castShadow = true;
     this.pad.visible = false;
     this.body.add(this.pad);

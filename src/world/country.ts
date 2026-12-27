@@ -8,7 +8,7 @@ type Y = (x: number, z: number) => number;
 /** Eight metres of barbed wire on two posts, following the ground. */
 export function wire(f: PartField, x: number, y: number, z: number, rot: number, len: number, rise: number, old: boolean): Structure {
   const b = new Builder(f, 'fence', x, y, z, rot, len * 0.55), rx = -Math.atan2(rise, len);
-  b.box(0, 0.55 + rise / 2, len / 2, 0.1, 1.3, 0.1, Tex.Bark, old ? '#6f675b' : '#8c7c69', { hold: 38, rz: old ? 0.13 : 0 });
+  b.box(0, 0.55 + rise / 2, len / 2, 0.1, 1.3, 0.1, Tex.Pole, old ? '#6f675b' : '#8c7c69', { hold: 38, rz: old ? 0.13 : 0 });
   b.box(0, 0.55, 0, 0.05, 1.2, 0.05, Tex.Rust, '#5b6a58', { hold: 38 });
   for (const h of [0.42, 0.74, 1.04]) b.box(0, h, 0, 0.016, 0.016, hypot(len, rise), Tex.Rust, '#8f8a83', { rx, hold: 34, shake: 0.03 });
   b.collide(0, 0, 0.1, len / 2, 1.1, 30);
@@ -18,7 +18,7 @@ export function wire(f: PartField, x: number, y: number, z: number, rot: number,
 /** A tubular steel gate between two heavy posts, facing z. `open` swings it back, radians. */
 export function gate(f: PartField, x: number, y: number, z: number, rot: number, open: number, paint: string): Structure {
   const b = new Builder(f, 'gate', x, y, z, rot, 3), W = 4.6, c = Math.cos(open), s = Math.sin(open), o = { ry: -open, hold: 38 };
-  for (const q of [-1, 1]) b.add('cyl', q * (W / 2 + 0.2), 0.75, 0, 0.24, 1.75, 0.24, Tex.Bark, '#7d6d5b', { hold: 60 });
+  for (const q of [-1, 1]) b.add('cyl', q * (W / 2 + 0.2), 0.75, 0, 0.24, 1.75, 0.24, Tex.Pole, '#7d6d5b', { hold: 60 });
   const bar = (at: number, h: number, w: number, t: number) => b.box(-W / 2 + c * at, h, s * at, w, t, 0.045, Tex.Plain, paint, o);
   for (const h of [0.3, 0.52, 0.76, 1.02, 1.3]) bar(W / 2, h, W - 0.1, 0.045);
   for (const q of [0.08, W / 2, W - 0.08]) bar(q, 0.8, 0.05, 1.05);

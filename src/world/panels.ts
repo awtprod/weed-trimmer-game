@@ -31,6 +31,7 @@ const SPEC: Partial<Record<Tex, [hold: number, kgPerM2: number, stuff: Stuff]>> 
   [Tex.Clapboard]: [2.4, 135, 'wood'],
   [Tex.BarnWood]: [2, 95, 'wood'],
   [Tex.Bark]: [3, 90, 'wood'],
+  [Tex.Pole]: [3, 90, 'wood'],
   [Tex.Corrugated]: [1.7, 62, 'metal'],
   [Tex.Rust]: [1.6, 40, 'metal'],
   [Tex.GarageDoor]: [1.1, 24, 'metal'],

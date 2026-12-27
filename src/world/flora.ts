@@ -166,7 +166,7 @@ vTip = vec3(aT.x, t, pic + rep * 0.2);`);
 if (vTip.y < 0.13 * fract(sin(floor(bq * 26.0) * 12.9898) * 43758.5453)) discard;
 vec4 bx = texture2D(uBlades, bu, uLod); float bd = length(vViewPosition);
 if (bx.a < mix(0.42, 0.16, smoothstep(8.0, 60.0, bd))) discard;
-diffuseColor.rgb = mix(vCol, vTop, smoothstep(0.0, 0.65, vTip.y)) * mix(vec3(dot(bx.rgb * bx.rgb, vec3(0.6, 1.1, 0.3))), 2.0 * bx.rgb * bx.rgb, mix(0.5, 0.15, smoothstep(20.0, 80.0, bd)));`)
+diffuseColor.rgb = mix(vCol, vTop, smoothstep(0.0, 0.65, vTip.y)) * mix(vec3(dot(bx.rgb * bx.rgb, vec3(0.6, 1.1, 0.3))), 2.0 * bx.rgb * bx.rgb, mix(0.85, 0.2, smoothstep(20.0, 80.0, bd)));`)
         .replace('#include <dithering_fragment>', '#include <dithering_fragment>\ngl_FragColor.a = told();')
         .replace('#include <normal_fragment_begin>', 'vec3 normal = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz); vec3 nonPerturbedNormal = normal; float faceDirection = 1.0;');
     };
@@ -238,6 +238,20 @@ const TINT: [number, number, number][] = [
 ];
 const BARK = (leaf: number): [number, number, number] =>
   leaf < 0 ? [0.25, 0.225, 0.195] : leaf === 5 ? [0.21, 0.135, 0.095] : [0.15, 0.128, 0.105];
+/**
+ * How light each spray of leaves is beside its neighbours: new growth at the tips, shade by the wood, no two sprays the same, and whole boughs that are paler or darker. Goes into the
+ * shade that comes with the model, once, so that drawing it costs nothing and the pictures for far off have it too. Leaves come after the wood, four points to a spray.
+ */
+function tone(pos: Float32Array, uv: Float32Array, leaf: Float32Array) {
+  const n = leaf.length / 2, { sin, floor } = Math;
+  let w = 0;
+  while (w < n && leaf[w * 2] < 0.5) w++;
+  for (let q = w; q + 4 <= n; q += 4) {
+    const mid = (a: Float32Array, k: number, e: number) => (a[q * k + e] + a[(q + 1) * k + e] + a[(q + 2) * k + e] + a[(q + 3) * k + e]) / 4, x = mid(pos, 3, 0), y = mid(pos, 3, 1), z = mid(pos, 3, 2);
+    const own = (floor(mid(uv, 2, 0) * 4) * 0.382 + floor(mid(uv, 2, 1) * 3) * 0.734) % 1, bough = 1 + 0.24 * sin(x * 1.9 + 1.7 * sin(y * 1.3 + z)) * sin(z * 2.1 + 1.5 * sin(y * 1.7 - x));
+    for (let i = q; i < q + 4; i++) leaf[i * 2 + 1] *= (0.78 + 0.34 * clamp(leaf[i * 2] * 2.3 - 1.3, 0, 1)) * (0.86 + 0.28 * own) * bough;
+  }
+}
 const VIEWS = 8;
 const CELL = 256;
 /** Leaves of a fallen tree that would be under the road or the field are pressed flat on top of it, a hand's breadth deep. */
@@ -343,6 +357,7 @@ export class Forest {
         uv[i * 2] = d.getUint16(i * 16 + 12, true) / 65535;
         uv[i * 2 + 1] = d.getUint16(i * 16 + 14, true) / 65535;
       }
+      tone(pos, uv, leaf);
       g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
       g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
       g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
@@ -462,7 +477,7 @@ ${state === 'stub' ? '' : ` vec2 w = stormWind(ip); float sp = length(w), hs = l
       if (down) { s.uniforms.uHeight = { value: this.ground }; s.uniforms.uLand = { value: null }; }
       s.fragmentShader = s.fragmentShader
         .replace('#include <shadowmap_pars_fragment>', THIN_SHADOW)
-        .replace('#include <common>', '#include <common>\n' + TELL_FRAGMENT + TELL_DOTS + '\nuniform float uLod; uniform vec3 uTint; uniform vec3 uBarkCol; uniform float uBarkScale; centroid varying vec3 vLeaf; varying vec3 vTp; flat varying float vFade; float trans; uniform sampler2D uTwigN; uniform sampler2D uBark;\n' + (torn ? `flat varying vec4 vCut;\n${GLSL_BREAK}` : '') + DITHER)
+        .replace('#include <common>', '#include <common>\n' + TELL_FRAGMENT + TELL_DOTS + '\nuniform float uLod; uniform vec3 uTint; uniform vec3 uBarkCol; uniform float uBarkScale; centroid varying vec3 vLeaf; varying vec3 vTp; flat varying float vFade; float trans; float ridge = 0.0; uniform sampler2D uTwigN; uniform sampler2D uBark;\n' + (torn ? `flat varying vec4 vCut;\n${GLSL_BREAK}` : '') + DITHER)
         .replace('#include <map_fragment>', `
 if (vFade > 0.0 && spk() < vFade) discard;
 trans = 0.0;
@@ -476,7 +491,7 @@ if (vLeaf.x > 0.5) {
   trans = 0.6 * vLeaf.y;
 } else {
   vec3 bk = texture2D(uBark, vec2(vMapUv.x * uBarkScale, vTp.y * 0.55), uLod).rgb;
-  diffuseColor.rgb = 2.0 * bk * bk * uBarkCol * vLeaf.y;
+  diffuseColor.rgb = 2.0 * bk * bk * uBarkCol * vLeaf.y; ridge = bk.g;
 ${torn ? `  float left = barkLeft(vTp, vCut, ${side}); if (left < 0.0) discard;
   // The bark has peeled further than the wood has torn, and inside there is only wood.
   float an = atan(vTp.z - vCut.y, vTp.x - vCut.x) * 2.55, col = floor(an), pk = bh(col + vCut.w * 5.0), q = left / vCut.z;
@@ -491,6 +506,8 @@ if (vLeaf.x > 0.5 && length(vViewPosition) < 70.0) {
   vec3 px = dFdx(-vViewPosition), py = dFdy(-vViewPosition); vec2 ux = dFdx(vMapUv), uy = dFdy(vMapUv); vec3 T = normalize(px * uy.y - py * ux.y + 1e-7), B = normalize(py * ux.x - px * uy.x + 1e-7);
   float dt = sign(ux.x * uy.y - ux.y * uy.x); vec3 tn = texture2D(uTwigN, vMapUv).rgb * 2.0 - 1.0; normal = normalize(normal + (T * tn.x + B * tn.y) * dt * 0.75 * (1.0 - smoothstep(35.0, 70.0, length(vViewPosition))));
 }
+// Ridges of bark, told from how its picture changes from dot to dot.
+if (vLeaf.x <= 0.5 && length(vViewPosition) < 30.0) { vec3 px = dFdx(-vViewPosition), py = dFdy(-vViewPosition), r1 = cross(py, normal), r2 = cross(normal, px); float det = dot(px, r1); normal = normalize(abs(det) * normal - sign(det) * (clamp(dFdx(ridge), -0.25, 0.25) * r1 + clamp(dFdy(ridge), -0.25, 0.25) * r2) * 0.05 * smoothstep(30.0, 12.0, length(vViewPosition))); }
 vec3 nonPerturbedNormal = normal; float faceDirection = 1.0;`)
         .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
 #if NUM_DIR_LIGHTS > 0
