@@ -40,7 +40,7 @@ export class Grass {
   /** Fresh holes in the ground close by, where nothing grows: x, z and the square of how wide. */
   readonly holes = { value: Array.from({ length: 4 }, () => new THREE.Vector3()) };
 
-  constructor(land: Land, density: number) {
+  constructor(land: Land, density: number, private low = false) {
     this.land = land;
     if (density <= 0) return;
     this.layer(land, Math.round(58000 * density), 74, 6, 1);
@@ -77,7 +77,7 @@ export class Grass {
     g.addEventListener('dispose', () => luck.dispose());
     const m = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide });
     // Both rings are written by the same lines below with other numbers in them, which on its own looks like one and the same shader.
-    m.customProgramCacheKey = () => `grass-${span}`;
+    m.customProgramCacheKey = () => `grass-${span}-${this.low ? 1 : 0}`;
     m.onBeforeCompile = (s) => {
       linkStorm(s);
       s.uniforms.uHeight = { value: land.heightTex };
@@ -89,7 +89,7 @@ export class Grass {
       s.uniforms.uLuck = { value: luck };
       s.uniforms.uBlades = { value: blades };
       if (!far) s.uniforms.uHole = this.holes;
-      if (!far) shadeByCorner(s);
+      if (!far && !this.low) shadeByCorner(s);
       s.vertexShader = s.vertexShader
         .replace('#include <common>', `#include <common>\n${GLSL_LAND}\n${GLSL_STORM}\n${TELL_VERTEX}\nuniform highp sampler2D uLuck; ${far ? 'uniform vec2 uMid;' : 'uniform vec3 uHole[4];'} uniform int uPer; uniform vec2 uTile[${n * n}]; attribute vec2 aT; uniform vec2 uCam; uniform vec3 uPal[23]; uniform float uGrow[6]; uniform vec4 uVeg; centroid varying vec3 vCol; varying vec3 vTip; centroid varying vec3 vTop;`)
         .replace('#include <begin_vertex>', `
@@ -172,7 +172,7 @@ diffuseColor.rgb = mix(vCol, vTop, smoothstep(0.0, 0.65, vTip.y)) * mix(vec3(dot
     };
     const mesh = new THREE.Mesh(g, m);
     mesh.frustumCulled = false;
-    mesh.receiveShadow = !far;
+    mesh.receiveShadow = !far && !this.low;
     this.group.add(mesh);
     this.layers.push({ span, n, tileSize, perTile, geo: g, mesh, uCam, uTile, uPer });
   }
@@ -300,7 +300,7 @@ const PATCH = 500;
 /** A whole tree, one that has come down, or what is left standing of it. */
 type State = 'whole' | 'down' | 'stub';
 
-let pictures: { col: THREE.Texture; nrm: THREE.Texture } | null = null;
+let pictures: { col: THREE.Texture; nrm: THREE.Texture; cell: number } | null = null;
 /** Trees at three levels of detail: full mesh, thin mesh, and pictures of the full mesh from eight sides. Each turns into the next bit by bit. */
 export class Forest {
   readonly group = new THREE.Group();
@@ -339,7 +339,8 @@ export class Forest {
     return 34 * this.detail * (isBush(k) ? 0.6 : 1);
   }
 
-  constructor(private detail: number, private ground: THREE.Texture) {
+  constructor(private detail: number, private ground: THREE.Texture, private low = false) {
+    if (leaves && bark && blades) leaves.anisotropy = bark.anisotropy = blades.anisotropy = low ? 2 : 4;
     const len = new DataView(file!).getUint32(0, true);
     this.models = JSON.parse(new TextDecoder().decode(new Uint8Array(file!, 4, len))).models;
     const base = 4 + len;
@@ -501,21 +502,21 @@ ${torn ? `  float left = barkLeft(vTp, vCut, ${side}); if (left < 0.0) discard;
         .replace('#include <dithering_fragment>', '#include <dithering_fragment>\ngl_FragColor.a = vFade > 0.0 ? dots(vFade) : told();')
         // Leaves are lit from both sides, with light glowing through from behind.
         .replace('#include <normal_fragment_begin>', `vec3 normal = dot(vNormal, vNormal) > 1e-8 ? normalize(vNormal) : vec3(0.0, 0.0, 1.0);
-if (vLeaf.x > 0.5 && length(vViewPosition) < 70.0) {
+${this.low ? '' : `if (vLeaf.x > 0.5 && length(vViewPosition) < 70.0) {
   // Each leaf on the card tilts its own way. The card's own axes come from how its picture runs across the screen.
   vec3 px = dFdx(-vViewPosition), py = dFdy(-vViewPosition); vec2 ux = dFdx(vMapUv), uy = dFdy(vMapUv); vec3 T = normalize(px * uy.y - py * ux.y + 1e-7), B = normalize(py * ux.x - px * uy.x + 1e-7);
   float dt = sign(ux.x * uy.y - ux.y * uy.x); vec3 tn = texture2D(uTwigN, vMapUv).rgb * 2.0 - 1.0; normal = normalize(normal + (T * tn.x + B * tn.y) * dt * 0.75 * (1.0 - smoothstep(35.0, 70.0, length(vViewPosition))));
 }
 // Ridges of bark, told from how its picture changes from dot to dot.
 if (vLeaf.x <= 0.5 && length(vViewPosition) < 30.0) { vec3 px = dFdx(-vViewPosition), py = dFdy(-vViewPosition), r1 = cross(py, normal), r2 = cross(normal, px); float det = dot(px, r1); normal = normalize(abs(det) * normal - sign(det) * (clamp(dFdx(ridge), -0.25, 0.25) * r1 + clamp(dFdy(ridge), -0.25, 0.25) * r2) * 0.05 * smoothstep(30.0, 12.0, length(vViewPosition))); }
-vec3 nonPerturbedNormal = normal; float faceDirection = 1.0;`)
+`}vec3 nonPerturbedNormal = normal; float faceDirection = 1.0;`)
         .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
 #if NUM_DIR_LIGHTS > 0
  if (trans > 0.0) { vec3 ld = directionalLights[0].direction; float bk = pow(clamp(dot(normalize(vViewPosition), -ld), 0.0, 1.0), 3.0) + 0.25 * clamp(-dot(normal, ld), 0.0, 1.0);
   reflectedLight.directDiffuse += directionalLights[0].color * diffuseColor.rgb * vec3(1.15, 1.25, 0.6) * bk * trans * 0.45; }
 #endif`);
     };
-    m.customProgramCacheKey = () => `tree-leaf-${state}-${md.leaf === 5}`;
+    m.customProgramCacheKey = () => `tree-leaf-${state}-${md.leaf === 5}-${this.low ? 1 : 0}`;
     return m;
   }
 
@@ -529,11 +530,13 @@ vec3 nonPerturbedNormal = normal; float faceDirection = 1.0;`)
 
   /** Photographs every model from eight sides, so far trees cost two triangles each. */
   private bake(r: THREE.WebGLRenderer) {
+    const cell = this.low ? 128 : CELL;
     // The trees are the same everywhere, so once is enough.
-    if (pictures) return pictures;
+    if (pictures && pictures.cell === cell) return pictures;
+    if (pictures) { pictures.col.dispose(); pictures.nrm.dispose(); pictures = null; }
     const N = this.models.length;
     const mk = () => {
-      const rt = new THREE.WebGLArrayRenderTarget(CELL * 4, CELL * 2, N, { depthBuffer: true });
+      const rt = new THREE.WebGLArrayRenderTarget(cell * 4, cell * 2, N, { depthBuffer: true });
       const t = rt.texture;
       t.generateMipmaps = true;
       t.minFilter = THREE.LinearMipmapLinearFilter;
@@ -584,14 +587,14 @@ vec3 nonPerturbedNormal = normal; float faceDirection = 1.0;`)
         uBg.value.set(mode ? 0x80c080 : bg).convertLinearToSRGB();
         r.setClearColor(0, 0);
         rt.scissorTest = false;
-        rt.viewport.set(0, 0, CELL * 4, CELL * 2);
+        rt.viewport.set(0, 0, cell * 4, cell * 2);
         r.setRenderTarget(rt, k);
         r.clear();
         for (let v = 0; v < VIEWS; v++) {
           const a = (v / VIEWS) * Math.PI * 2;
           cam.position.set(Math.sin(a), 0, Math.cos(a));
           cam.lookAt(0, 0, 0);
-          rt.viewport.set((v % 4) * CELL, Math.floor(v / 4) * CELL, CELL, CELL);
+          rt.viewport.set((v % 4) * cell, Math.floor(v / 4) * cell, cell, cell);
           r.setRenderTarget(rt, k);
           r.render(sc, cam);
         }
@@ -604,7 +607,7 @@ vec3 nonPerturbedNormal = normal; float faceDirection = 1.0;`)
     r.setRenderTarget(null);
     r.setClearColor(old, oa);
     r.autoClear = ac;
-    return (pictures = { col: col.texture, nrm: nrm.texture });
+    return (pictures = { col: col.texture, nrm: nrm.texture, cell });
   }
 
   private depth(state: State, k = 0) {
@@ -760,9 +763,10 @@ vec3 normal = normalize((viewMatrix * vec4(cr * on.x + sr * on.z, on.y, -sr * on
     this.litFrom.copy(lit.from);
     const { ns } = this, N = this.models.length;
     for (let i = 0; i < N; i++) ns[i] = 0;
-    this.hash.query(lit.at.x, lit.at.z, SUN_R / Math.max(0.3, lit.from.y) + 12, (t) => {
+    const rad = (this.low ? SUN_R * 0.72 : SUN_R) / Math.max(0.3, lit.from.y) + 12;
+    this.hash.query(lit.at.x, lit.at.z, rad, (t) => {
       const k = t.model, md = this.models[k];
-      if (!t.alive || !inSun(lit, t.x, t.y, t.z, md.r * t.s, md.h * t.s)) return;
+      if (!t.alive || (this.low && isBush(k)) || !inSun(lit, t.x, t.y, t.z, md.r * t.s, md.h * t.s)) return;
       this.shade[k].setMatrixAt(ns[k]++, _fm.compose(_fp.set(t.x, t.y, t.z), _fq.setFromAxisAngle(_fUp, t.rot), _fs.set(t.s, t.s, t.s)));
     });
     for (let i = 0; i < N; i++) this.put(this.shade[i], ns[i]);

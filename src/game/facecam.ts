@@ -22,7 +22,7 @@ export class FaceCam {
   private rim = new THREE.DirectionalLight('#fff', 1);
   private aim = new THREE.Vector3();
 
-  constructor() {
+  constructor(private low = false) {
     const o = new THREE.Group();
     o.position.y = 5000;
     this.scene.add(o);
@@ -35,11 +35,13 @@ float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 void main(){
   vec3 d = normalize(vD); vec2 q = vec2(atan(d.x, -d.z) * 0.85, d.y / length(d.xz)); vec2 g = q * vec2(26.0, 15.0); g.y += floor(h(vec2(floor(g.x), 1.0)) * 7.0) + uTime * 0.35 * (0.3 + h(vec2(floor(g.x), 2.0))); vec2 f = fract(g) - 0.5, c = vec2(h(floor(g)), h(floor(g) + 9.0)) * 0.6 - 0.3;
   float r = length((f - c) * vec2(1.0, 0.8)), on = step(h(floor(g) + 3.0), uRain * 0.6) * smoothstep(0.2, 0.05, r); q -= (f - c) * on * 0.35;
-  vec2 u = q / uTan; u.x = (u.x + uSlide) * uFlip; u.x = abs(mod(u.x + 1.0, 4.0) - 2.0) - 1.0; vec3 s = vec3(0.0);
-  for (int i = 0; i < 4; i++){ float a = float(i) * 1.5708 + 0.4, k = 0.024; vec2 v = clamp((u + vec2(cos(a), sin(a) * 1.6) * k) * 0.5 + 0.5, 0.01, 0.99); s += min(texture2D(uBack, v).rgb, vec3(3.0)); }
-  s = mix(s * 0.25, mix(uHor, uZen, 0.45), smoothstep(0.75, 1.5, u.y)) * (1.0 + 0.35 * on) + uFlash * 0.4; gl_FragColor = vec4(s * 0.95, 1.0); }`,
+  vec2 u = q / uTan; u.x = (u.x + uSlide) * uFlip; u.x = abs(mod(u.x + 1.0, 4.0) - 2.0) - 1.0;
+  ${low
+    ? 'vec3 s = min(texture2D(uBack, clamp(u * 0.5 + 0.5, 0.01, 0.99)).rgb, vec3(3.0));'
+    : 'vec3 s = vec3(0.0); for (int i = 0; i < 4; i++){ float a = float(i) * 1.5708 + 0.4, k = 0.024; vec2 v = clamp((u + vec2(cos(a), sin(a) * 1.6) * k) * 0.5 + 0.5, 0.01, 0.99); s += min(texture2D(uBack, v).rgb, vec3(3.0)); } s *= 0.25;'}
+  s = mix(s, mix(uHor, uZen, 0.45), smoothstep(0.75, 1.5, u.y)) * (1.0 + 0.35 * on) + uFlash * 0.4; gl_FragColor = vec4(s * 0.95, 1.0); }`,
     });
-    o.add(new THREE.Mesh(new THREE.SphereGeometry(40, 20, 12), this.sky));
+    o.add(new THREE.Mesh(new THREE.SphereGeometry(40, low ? 12 : 20, low ? 8 : 12), this.sky));
     // The same cabin the truck has, so the seats, pillars and windows behind him are the real ones.
     this.weed.setDetail('face');
     this.weed.root.position.set(-CAB.seat.x, CAB.seat.y, CAB.seat.z);
@@ -86,14 +88,21 @@ void main(){
   private gear(o: THREE.Group) {
     const box = (x: number, y: number, z: number, w: number, h: number, d: number, m: THREE.Material, rx = 0, ry = 0, p: THREE.Object3D = o) => { const q = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); q.position.set(x, y, z); q.rotation.set(rx, ry, 0); p.add(q); return q; };
     const std = (c: string, roughness = 0.6, metalness = 0) => new THREE.MeshStandardMaterial({ color: c, roughness, metalness });
-    const black = std('#17191b', 0.5), grey = std('#4b5052', 0.45, 0.4), tan = std('#9b845c', 0.95), orange = std('#c4641f', 0.7), paper = std('#cfcab8', 0.95);
-    const led = (x: number, y: number, z: number, c: string, s = 0.007) => { const m = new THREE.MeshBasicMaterial({ color: c }); this.leds.push(m); box(x, y, z, s, s, 0.004, m); };
+    const black = std('#17191b', 0.5), grey = std('#4b5052', 0.45, 0.4), paper = std('#cfcab8', 0.95);
     // Equipment rack between the back seats.
     box(0.28, 0.75, -1.0, 0.4, 0.34, 0.3, black);
-    for (let i = 0; i < 2; i++) {
-      box(0.28, 0.66 + i * 0.145, -0.845, 0.37, 0.125, 0.02, i % 2 ? grey : std('#2a2e31', 0.4, 0.3));
-      for (let k = 0; k < 6; k++) led(0.14 + k * 0.028, 0.69 + i * 0.145, -0.832, ['#59ff7a', '#ffb23c', '#59ff7a', '#5cc8ff', '#ff4b3a', '#59ff7a'][(i * 5 + k * 3) % 6]);
-      for (let k = 0; k < 2; k++) { const q = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.016, 0.02, 14), black); q.rotation.x = Math.PI / 2; q.position.set(0.36 + k * 0.045, 0.65 + i * 0.145, -0.828); o.add(q); }
+    if (!this.low) {
+      const tan = std('#9b845c', 0.95), orange = std('#c4641f', 0.7);
+      const led = (x: number, y: number, z: number, c: string, s = 0.007) => { const m = new THREE.MeshBasicMaterial({ color: c }); this.leds.push(m); box(x, y, z, s, s, 0.004, m); };
+      for (let i = 0; i < 2; i++) {
+        box(0.28, 0.66 + i * 0.145, -0.845, 0.37, 0.125, 0.02, i % 2 ? grey : std('#2a2e31', 0.4, 0.3));
+        for (let k = 0; k < 6; k++) led(0.14 + k * 0.028, 0.69 + i * 0.145, -0.832, ['#59ff7a', '#ffb23c', '#59ff7a', '#5cc8ff', '#ff4b3a', '#59ff7a'][(i * 5 + k * 3) % 6]);
+        for (let k = 0; k < 2; k++) { const q = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.016, 0.02, 14), black); q.rotation.x = Math.PI / 2; q.position.set(0.36 + k * 0.045, 0.65 + i * 0.145, -0.828); o.add(q); }
+      }
+      // Hard cases, a rolled jacket, a coil of cable and a road atlas on the shelf behind.
+      box(-0.52, 0.72, -1.25, 0.5, 0.34, 0.34, orange); box(-0.52, 0.9, -1.25, 0.52, 0.03, 0.36, black); box(-0.52, 0.72, -1.07, 0.07, 0.06, 0.03, grey);
+      box(-0.09, 0.56, -1.3, 0.3, 0.3, 0.3, tan); box(-0.09, 0.56, -1.148, 0.06, 0.3, 0.004, paper); box(-0.09, 0.725, -1.28, 0.26, 0.02, 0.2, paper, 0, 0.3);
+      for (let i = 0; i < 3; i++) { const q = new THREE.Mesh(new THREE.TorusGeometry(0.11 - i * 0.008, 0.011, 8, 26), i === 1 ? orange : black); q.position.set(0.0, 0.98 + i * 0.012, -1.1); q.rotation.set(0.25, 0.4 + i * 0.1, 0); o.add(q); }
     }
     // The radar, on a laptop strapped on top of it.
     box(0.28, 0.93, -0.9, 0.34, 0.015, 0.22, grey);
@@ -101,10 +110,6 @@ void main(){
     const face = new THREE.Mesh(new THREE.PlaneGeometry(0.315, 0.197), this.radar);
     face.position.z = 0.0075;
     scr.add(face);
-    // Hard cases, a rolled jacket, a coil of cable and a road atlas on the shelf behind.
-    box(-0.52, 0.72, -1.25, 0.5, 0.34, 0.34, orange); box(-0.52, 0.9, -1.25, 0.52, 0.03, 0.36, black); box(-0.52, 0.72, -1.07, 0.07, 0.06, 0.03, grey);
-    box(-0.09, 0.56, -1.3, 0.3, 0.3, 0.3, tan); box(-0.09, 0.56, -1.148, 0.06, 0.3, 0.004, paper); box(-0.09, 0.725, -1.28, 0.26, 0.02, 0.2, paper, 0, 0.3);
-    for (let i = 0; i < 3; i++) { const q = new THREE.Mesh(new THREE.TorusGeometry(0.11 - i * 0.008, 0.011, 8, 26), i === 1 ? orange : black); q.position.set(0.0, 0.98 + i * 0.012, -1.1); q.rotation.set(0.25, 0.4 + i * 0.1, 0); o.add(q); }
     // Hanging off the mirror, close to the lens.
     const sh = new THREE.Shape([[0, 0.06], [0.022, 0.03], [0.012, 0.03], [0.03, 0], [0.017, 0], [0.038, -0.034], [0.006, -0.034], [0.006, -0.05], [-0.006, -0.05], [-0.006, -0.034], [-0.038, -0.034], [-0.017, 0], [-0.03, 0], [-0.012, 0.03], [-0.022, 0.03]].map(([a, b]) => new THREE.Vector2(a, b)));
     const card = new THREE.Mesh(new THREE.ShapeGeometry(sh), new THREE.MeshStandardMaterial({ color: '#1f7a3a', roughness: 0.9, side: THREE.DoubleSide }));
@@ -144,7 +149,7 @@ void main(){
     const pass = 0.75 + 0.25 * Math.sin(time * speed * 0.55) * Math.sin(time * speed * 0.21 + 1);
     this.rim.color.copy(U.uHorizon.value);
     this.rim.intensity = (2.4 * (1 - night * 0.8)) * (speed > 2 ? pass : 1) + U.uFlash.value * 2;
-    this.leds.forEach((m, i) => m.color.multiplyScalar(0).add(LED[i % 6]).multiplyScalar(Math.sin(time * (2 + (i % 5) * 1.7) + i * 2.1) > -0.45 ? 1.5 : 0.12));
+    for (let i = 0; i < this.leds.length; i++) this.leds[i].color.copy(LED[i % 6]).multiplyScalar(Math.sin(time * (2 + (i % 5) * 1.7) + i * 2.1) > -0.45 ? 1.5 : 0.12);
     const swing = 0.12 * Math.sin(time * 5.1) + 0.05 * Math.sin(time * 8.3 + 1) + panic * 0.16 * Math.sin(time * 7);
     this.tree.rotation.set(0.1 * Math.sin(time * 4.3), 0.6 * Math.sin(time * 1.3), swing * (0.35 + Math.min(1, speed / 22)));
   }

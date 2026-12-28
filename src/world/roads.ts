@@ -346,24 +346,42 @@ export class RoadNet {
     return clamp(((y(i - 9) + y(i + 9)) / 2 - y(i)) / 0.45, 0, 1);
   }
 
+  private qx = 0;
+  private qz = 0;
+  private qr2 = 0;
+  private qOnly: Road | undefined;
+  private qBest: RoadSample | null = null;
+  private qBd = 0;
+  private qPri = 1e9;
+  private readonly qNear = (s: RoadSample) => {
+    if (this.qOnly && s.road !== this.qOnly) return;
+    const dx = s.x - this.qx, dz = s.z - this.qz, d = dx * dx + dz * dz;
+    if (d >= this.qr2) return;
+    const dist = Math.sqrt(d);
+    // On overlaps prefer the road drawn on top.
+    const pri = dist - (s.road.half > dist ? 2 : 0);
+    if (pri < this.qPri) {
+      this.qBd = d;
+      this.qPri = pri;
+      this.qBest = s;
+    }
+  };
+
   /** Closest road within `reach` metres. */
   nearest(x: number, z: number, reach = 24, only?: Road): RoadHit | null {
-    let best: RoadSample | null = null;
-    let bd = reach * reach;
-    let bestPri = 1e9;
-    this.hash.query(x, z, reach, (s) => {
-      if (only && s.road !== only) return;
-      const d = (s.x - x) ** 2 + (s.z - z) ** 2;
-      // On overlaps prefer the road drawn on top.
-      const pri = Math.sqrt(d) - (s.road.half > Math.sqrt(d) ? 2 : 0);
-      if (d < reach * reach && pri < bestPri) {
-        bd = d;
-        bestPri = pri;
-        best = s;
-      }
-    });
+    this.qx = x;
+    this.qz = z;
+    this.qr2 = reach * reach;
+    this.qOnly = only;
+    this.qBest = null;
+    this.qBd = this.qr2;
+    this.qPri = 1e9;
+    this.hash.query(x, z, reach, this.qNear);
+    const best = this.qBest;
+    this.qOnly = undefined;
+    this.qBest = null;
     if (!best) return null;
-    return this.project(best, x, z, Math.sqrt(bd));
+    return this.project(best, x, z, Math.sqrt(this.qBd));
   }
 
   private project(b: RoadSample, x: number, z: number, fallback: number): RoadHit {
@@ -410,10 +428,18 @@ export class RoadNet {
 
   /** Signed curvature (1/m) at s, positive curving toward the right of the tangent. */
   curvature(road: Road, s: number) {
-    const a = this.at(road, s - 14);
-    const b = this.at(road, s + 14);
-    const la = hypot(a.tx, a.tz) || 1;
-    const lb = hypot(b.tx, b.tz) || 1;
-    return Math.asin(clamp((a.tx * b.tz - a.tz * b.tx) / (la * lb), -1, 1)) / 28;
+    const ss = road.samples, n = ss.length - 1, len = road.length;
+    let sa = s - 14, sb = s + 14;
+    if (road.closed) {
+      sa = ((sa % len) + len) % len;
+      sb = ((sb % len) + len) % len;
+    }
+    const fa = clamp((sa / len) * n, 0, n - 1e-4), ia = fa | 0, ta = fa - ia;
+    const fb = clamp((sb / len) * n, 0, n - 1e-4), ib = fb | 0, tb = fb - ib;
+    const atx = lerp(ss[ia].tx, ss[ia + 1].tx, ta), atz = lerp(ss[ia].tz, ss[ia + 1].tz, ta);
+    const btx = lerp(ss[ib].tx, ss[ib + 1].tx, tb), btz = lerp(ss[ib].tz, ss[ib + 1].tz, tb);
+    const la = hypot(atx, atz) || 1;
+    const lb = hypot(btx, btz) || 1;
+    return Math.asin(clamp((atx * btz - atz * btx) / (la * lb), -1, 1)) / 28;
   }
 }

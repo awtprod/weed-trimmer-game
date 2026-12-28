@@ -32,6 +32,7 @@ const PACE = 0.61803;
 /** How high each point of a wire comes to rest here. */
 const _g = new Float32Array(17);
 const _mid = new Float32Array(6);
+const _was = new Float32Array(64);
 
 /** What in `s` is within `r` of a point. */
 const around = (s: Structure, x: number, y: number, z: number, r: number) => s.parts.filter((p) => {
@@ -339,7 +340,7 @@ void main(){ vec3 pa = aA, pb = aB; vGo = vec2(0.0);
         if (!l || l.still > 0.6) continue;
         const k = Math.min(3, Math.ceil(dt * 61));
         // What still holds it sways, and takes that end along.
-        for (const e of [0, 1]) if (l.held[e] && !(e && r.stays)) {
+        for (let e = 0; e < 2; e++) if (l.held[e] && !(e && r.stays)) {
           const s = e ? r.b : r.a, o = e ? (w.n - 1) * N + 3 : 0, i = e ? w.n * 3 : 0;
           this.sway.at(s, l.was[o + 1], _s);
           l.p[i] = l.was[o] + _s.x;
@@ -382,7 +383,9 @@ void main(){ vec3 pa = aA, pb = aB; vGo = vec2(0.0);
 
   /** A moment of falling: the wind on it, its weight, the ground, and no piece longer than it was. */
   private fall(l: Loose, dt: number) {
-    const { p, v, long, held } = l, n = long.length, m = (n >> 1) * 3, was = p.slice();
+    const { p, v, long, held } = l, n = long.length, m = (n >> 1) * 3;
+    const was = p.length <= _was.length ? _was : new Float32Array(p.length);
+    was.set(p);
     windAt(p[m], p[m + 1], p[m + 2], _w);
     const fixed = (i: number) => (i === 0 && held[0]) || (i === n && held[1]);
     for (let i = 0; i <= n; i++) {

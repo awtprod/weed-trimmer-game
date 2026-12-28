@@ -224,7 +224,7 @@ export class Hero {
   /** The lid of the laptop, from its hinge up. */
   private readonly lid = new THREE.Group();
   /** Armour steel. Vertex red is body paint, green is trim, the rest is literal; alpha is baked occlusion. */
-  readonly paintMat: THREE.MeshPhysicalMaterial;
+  readonly paintMat: THREE.MeshStandardMaterial;
   private uDirt = { value: 0.25 };
   private uPits = { value: 0 };
   /** Hail dents in the upper sides, 0..1. */
@@ -237,32 +237,41 @@ export class Hero {
   private swingV = new THREE.Vector2();
   readonly glass: THREE.MeshStandardMaterial;
 
-  constructor(private truck: Truck, scene: THREE.Scene) {
+  constructor(private truck: Truck, scene: THREE.Scene, low = false) {
     scene.add(this.root);
     this.root.add(this.body);
     this.wreck = new Wreck(this.body, scene);
     const uni = { uPits: this.uPits, uDirt: this.uDirt, uBody: this.uBody, uTrim: this.uTrim, uCow: this.uCow, uNoise3: U.uNoise3, uWet: U.uWet };
-    const weather = (m: THREE.MeshPhysicalMaterial, key: string, color: string) => {
+    const weather = <T extends THREE.MeshStandardMaterial>(m: T, key: string, color: string): T => {
       m.onBeforeCompile = (s) => {
         Object.assign(s.uniforms, uni);
         s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vL; attribute float aHurt; varying float vHurt;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvL = position; vHurt = aHurt;');
-        s.fragmentShader = s.fragmentShader
+        let frag = s.fragmentShader
           .replace('#include <common>', '#include <common>\nprecision highp sampler3D; uniform sampler3D uNoise3; uniform float uPits; uniform float uDirt; uniform float uWet; uniform float uCow; uniform vec3 uBody; uniform vec3 uTrim; uniform mat3 normalMatrix; varying vec3 vL; varying float vHurt; float gD; float gBare; float gOpen = 1.0;')
           .replace('#include <color_fragment>', `gBare = 0.0; ${COW}${color}${HURT}${GRIME}`)
-          .replace('#include <normal_fragment_maps>', CRUMPLE)
           .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
 #ifdef USE_ROUGHNESSMAP
 // The maps came with how deep in a corner each spot is. Mud stays in the seams, and nothing shines down there.
 { gOpen = texelRoughness.r; float in1 = (1.0 - smoothstep(0.25, 0.85, gOpen)) * smoothstep(0.30, 0.55, n2 * 0.6 + n1 * 0.4) * (0.35 + 0.65 * uDirt); gD = max(gD, in1 * 0.8); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.105, 0.068) * (0.55 + n2 * 0.5 + n3 * 0.5), in1 * 0.75); }
 #endif
 ` + 'roughnessFactor = mix(max(0.3, mix(roughnessFactor, 0.2, uWet * 0.5)), 0.95, gD);')
-          .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, 0.85, gBare) * (1.0 - gD);')
-          .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.clearcoat *= (1.0 - gD) * (1.0 - gBare) * gOpen; material.specularColor *= 0.25 + 0.75 * gOpen;');
+          .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, 0.85, gBare) * (1.0 - gD);');
+        if (!low) {
+          frag = frag
+            .replace('#include <normal_fragment_maps>', CRUMPLE)
+            .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.clearcoat *= (1.0 - gD) * (1.0 - gBare) * gOpen; material.specularColor *= 0.25 + 0.75 * gOpen;');
+        }
+        s.fragmentShader = frag;
       };
-      m.customProgramCacheKey = () => key;
+      m.customProgramCacheKey = () => (low ? `${key}-low` : key);
       return m;
     };
-    this.paintMat = weather(new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.46, metalness: 0.3, clearcoat: 0.35, clearcoatRoughness: 0.3, envMapIntensity: 1.5 }), 'steel', `
+    this.paintMat = weather(
+      low
+        ? new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.46, metalness: 0.3, envMapIntensity: 1.5 })
+        : new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.46, metalness: 0.3, clearcoat: 0.35, clearcoatRoughness: 0.3, envMapIntensity: 1.5 }),
+      'steel',
+      `
 vec4 vc = vec4(vColor);
 float isB = step(0.9, vc.r) * step(vc.g, 0.1), isT = step(0.9, vc.g) * step(vc.r, 0.1);
 vec3 base = mix(mix(vc.rgb, body, isB), uTrim, isT);
@@ -270,7 +279,8 @@ float sc = texture(uNoise3, vec3(vL.z * 0.7, vL.y * 6.0, vL.x)).r, chip = textur
 gBare = (smoothstep(0.70, 0.76, sc) * 0.6 + smoothstep(0.66, 0.70, chip)) * (isB + isT) * 0.8;
 base = mix(base, vec3(0.34, 0.33, 0.31), gBare);
 base = mix(base, vec3(0.20, 0.085, 0.035), smoothstep(0.60, 0.68, chip) * (1.0 - smoothstep(0.68, 0.72, chip)) * (isB + isT) * 0.55);
-base *= 0.4 + 0.6 * vc.a;`);
+base *= 0.4 + 0.6 * vc.a;`,
+    );
     const put = (p: NonNullable<ReturnType<typeof part>>, m: THREE.Material, shadow = false) => {
       const q = new THREE.Mesh(p.geo, m);
       q.castShadow = shadow;
@@ -280,8 +290,14 @@ base *= 0.4 + 0.6 * vc.a;`);
     };
     const hullPart = part('hero', 'hull')!;
     const hs = hullPart.mat;
-    const hullMat = crisp(weather(new THREE.MeshPhysicalMaterial({ map: hs.map, roughnessMap: hs.roughnessMap, metalnessMap: hs.metalnessMap, metalness: 1, roughness: 1, clearcoat: 0.4, clearcoatRoughness: 0.25, envMapIntensity: 1.5 }), 'hull', `
-vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`));
+    const hullMat = crisp(weather(
+      low
+        ? new THREE.MeshStandardMaterial({ map: hs.map, roughnessMap: hs.roughnessMap, metalnessMap: hs.metalnessMap, metalness: 1, roughness: 1, envMapIntensity: 1.5 })
+        : new THREE.MeshPhysicalMaterial({ map: hs.map, roughnessMap: hs.roughnessMap, metalnessMap: hs.metalnessMap, metalness: 1, roughness: 1, clearcoat: 0.4, clearcoatRoughness: 0.25, envMapIntensity: 1.5 }),
+      'hull',
+      `
+vec3 base = diffuseColor.rgb * mix(vec3(1.0), body * 1.1, diffuseColor.a);`,
+    ));
     const hull = put(hullPart, hullMat);
     const armour = put(part('hero', 'armour')!, this.paintMat);
     const framePart = part('hero', 'frame')!;
@@ -747,10 +763,10 @@ puff = vec3(0.0); { float lay = clamp(floor((vL.y - 1.62) / 0.13 + 0.001), 0.0, 
     // What the truck does to its passengers. Smoothed, or every pebble would rattle them.
     if (dt > 0) {
       _a.copy(t.v).sub(this.wasV).divideScalar(dt).clampLength(0, 40).applyQuaternion(_t.copy(t.q).invert());
-      for (const p of [this.weed, this.driver]) {
-        p.push.x = damp(p.push.x, _a.x, 12, dt);
-        p.push.z = damp(p.push.z, _a.z, 12, dt);
-      }
+      this.weed.push.x = damp(this.weed.push.x, _a.x, 12, dt);
+      this.weed.push.z = damp(this.weed.push.z, _a.z, 12, dt);
+      this.driver.push.x = damp(this.driver.push.x, _a.x, 12, dt);
+      this.driver.push.z = damp(this.driver.push.z, _a.z, 12, dt);
     }
     this.wasV.copy(t.v);
   }

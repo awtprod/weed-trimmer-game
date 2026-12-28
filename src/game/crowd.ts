@@ -218,7 +218,7 @@ export class Crowd {
     this.arrive();
     let n = 0;
     for (const f of this.folk) if (f.on) { if (hypot(f.p.x - at.x, f.p.z - at.z) > 330) this.drop(f); else n++; }
-    const most = town ? 38 : 18, l = hypot(dx, dz) || 1, ux = dx / l, uz = dz / l;
+    const most = this.low ? (town ? 18 : 10) : (town ? 38 : 18), l = hypot(dx, dz) || 1, ux = dx / l, uz = dz / l;
     cam.getWorldDirection(_e);
     // Kept apart: placing somebody makes use of _e.
     const ex = _e.x, ez = _e.z;

@@ -59,6 +59,15 @@ const _air = new THREE.Vector3();
 const _go = new THREE.Vector3();
 const _turn = new THREE.Quaternion();
 const _spot = { x: 0, z: 0 };
+const driftTake = (v: THREE.Vector2, x: number, z: number, dt: number, most = 1e9) => {
+  const k = Math.min(1, most / (hypot(x, z) + 0.01)) * dt;
+  v.x += x * k;
+  v.y += z * k;
+};
+const setCount = (m: THREE.Mesh, amt: number) => {
+  const g = m.geometry as THREE.InstancedBufferGeometry;
+  if ((m.visible = amt > 0.01)) g.instanceCount = Math.ceil(g.attributes.aRnd.count * Math.min(1, amt * 1.002));
+};
 
 /** Rain, hail, what the wind blows along (blown.ts), orbiting debris, soft particles and lightning. Drawn after the volumetrics. */
 export class Weather {
@@ -566,21 +575,20 @@ void main(){ if (vZ < sceneZ()) discard; float d = length(vec2(vP.x, vP.y - clam
     this.uRainAmt.value += (this.rainAmount - this.uRainAmt.value) * Math.min(1, dt * 0.8);
     this.uHailAmt.value += (this.hailAmount - this.uHailAmt.value) * Math.min(1, dt * 1.2);
     this.uHailCm.value = this.hailCm;
-    const air = windAt(cam.x, U.uTPos.value.y + 4, cam.z, _air), W = U.uWind.value, G = U.uGust.value, D = this.uDrift.value, take = (v: THREE.Vector2, x: number, z: number, most = 1e9) => { const k = Math.min(1, most / (hypot(x, z) + 0.01)) * dt; v.x += x * k; v.y += z * k; };
-    take(D[0], air.x, air.z, 34);
-    take(D[1], air.x, air.z, 45);
-    take(D[2], W.x + G.x * 1.5, W.y + G.y * 1.5);
-    take(D[3], W.x * 1.2, W.y * 1.2);
+    const air = windAt(cam.x, U.uTPos.value.y + 4, cam.z, _air), W = U.uWind.value, G = U.uGust.value, D = this.uDrift.value;
+    driftTake(D[0], air.x, air.z, dt, 34);
+    driftTake(D[1], air.x, air.z, dt, 45);
+    driftTake(D[2], W.x + G.x * 1.5, W.y + G.y * 1.5, dt);
+    driftTake(D[3], W.x * 1.2, W.y * 1.2, dt);
     this.uFell.value += 8.39 * this.hailCm ** 0.67 * dt;
     this.blown.update(dt, cam);
     this.arcs.update(dt);
     this.sheets.visible = this.uRainAmt.value > 0.26;
     this.land(dt, cam, vel, this.pf);
     { const k = Math.min(1, 34 / (hypot(air.x, air.z) + 0.01)); this.uBlow.value.set(air.x * k, air.z * k); }
-    const some = (m: THREE.Mesh, amt: number) => { const g = m.geometry as THREE.InstancedBufferGeometry; if ((m.visible = amt > 0.01)) g.instanceCount = Math.ceil(g.attributes.aRnd.count * Math.min(1, amt * 1.002)); };
-    some(this.rain, (U.uPour.value = this.uRainAmt.value));
+    setCount(this.rain, (U.uPour.value = this.uRainAmt.value));
     this.rainFar.visible = this.rain.visible;
-    some(this.hail, this.uHailAmt.value);
+    setCount(this.hail, this.uHailAmt.value);
     this.orbit.visible = U.uTR.value.w > 0.05;
     // Inside the finale's eye there is only clear air.
     this.inflow.visible = this.ribbons.visible = this.scud.visible = this.orbit.visible && U.uEye.value < 0.05;
@@ -599,7 +607,11 @@ void main(){ if (vZ < sceneZ()) discard; float d = length(vec2(vP.x, vP.y - clam
       const t = this.boltT;
       // Return strokes down the same channel, the last one often glowing on.
       let f = 0;
-      this.strokes.forEach((at, i) => { if (t >= at) f = Math.max(f, Math.exp(-(t - at) * (i === this.strokes.length - 1 && this.boltSeq > 0.7 ? 7 : 20)) * (i ? 0.75 : 1)); });
+      const last = this.strokes.length - 1;
+      for (let i = 0; i <= last; i++) {
+        const at = this.strokes[i];
+        if (t >= at) f = Math.max(f, Math.exp(-(t - at) * (i === last && this.boltSeq > 0.7 ? 7 : 20)) * (i ? 0.75 : 1));
+      }
       // The light of it comes up over two or three pictures. All at once it is a slap in the face, at night most of all.
       U.uFlash.value = damp(U.uFlash.value, f, 38, dt);
       this.bolt.visible = f > 0.12;

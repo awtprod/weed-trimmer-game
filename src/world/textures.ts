@@ -67,13 +67,36 @@ export const TEX_METAL = [0, 0, 0, 0, 0.35, 0, 0, 0.3, 0, 0, 0, 0, 0.1, 0, 0.1, 
 export interface Surfaces { col: THREE.Texture; nrm: THREE.Texture }
 const images = new Map<string, ImageBitmap>();
 /** Downloads the photo surfaces. */
-export async function loadSurfaces(onEach: () => void) {
+export async function loadSurfaces(onEach: () => void, phone = false) {
   const l = new THREE.ImageBitmapLoader();
-  await Promise.all(Object.values(PHOTO).flatMap((n) => [n, `${n}_n`]).map(async (n) => {
+  const get = async (n: string) => {
     const url = `tex/${n}.webp`;
-    images.set(n, await l.loadAsync(url).catch(() => l.loadAsync(url)));
+    let img = await l.loadAsync(url).catch(() => l.loadAsync(url));
+    if (phone) {
+      // Shrunk as soon as it is read, so that the full-size pictures are never all in a phone's memory together.
+      const k = Math.min(1, (n.endsWith('_n') ? 512 : 256) / Math.max(img.width, img.height));
+      if (k < 1) {
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(img.width * k)); c.height = Math.max(1, Math.round(img.height * k));
+        try {
+          const x = c.getContext('2d');
+          if (x) {
+            x.drawImage(img, 0, 0, c.width, c.height);
+            const small = await createImageBitmap(c);
+            img.close();
+            img = small;
+          }
+        } finally {
+          c.width = c.height = 1;
+        }
+      }
+    }
+    images.set(n, img);
     onEach();
-  }));
+  };
+  const names = Object.values(PHOTO).flatMap((n) => [n, `${n}_n`]);
+  if (phone) for (const n of names) await get(n);
+  else await Promise.all(names.map(get));
 }
 export const SURFACE_FILES = Object.keys(PHOTO).length * 2;
 
@@ -168,6 +191,7 @@ void main(){
 }`;
 
 export function bakeSurfaces(r: THREE.WebGLRenderer, size: number): Surfaces {
+  const low = size <= 512;
   const target = (n: number) => {
     const rt = new THREE.WebGLArrayRenderTarget(n, n, TEX_COUNT, { depthBuffer: false });
     const t = rt.texture;
@@ -175,10 +199,10 @@ export function bakeSurfaces(r: THREE.WebGLRenderer, size: number): Surfaces {
     t.minFilter = THREE.LinearMipmapLinearFilter;
     t.magFilter = THREE.LinearFilter;
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    t.anisotropy = Math.min(8, r.capabilities.getMaxAnisotropy());
+    t.anisotropy = Math.min(low ? 2 : 8, r.capabilities.getMaxAnisotropy());
     return rt;
   };
-  const col = target(size), nrm = target(Math.min(size, 512));
+  const col = target(size), nrm = target(low ? 256 : Math.min(size, 512));
   const m = new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3, uniforms: { uL: { value: 0 }, uMode: { value: 0 }, uImg: { value: null } }, fragmentShader: FRAG, depthTest: false,
     vertexShader: 'out vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',

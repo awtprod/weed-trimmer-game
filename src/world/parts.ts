@@ -53,8 +53,10 @@ const ROUND: Partial<Record<Prim, THREE.BufferGeometry>> = {
 export const WIRE_VIEW = { value: new THREE.Vector2(1280, 720) };
 
 /** Surface material shared by every static and flying piece. UVs are in metres, so any size of part tiles correctly. */
-export function partMaterial(tex: Surfaces) {
+export function partMaterial(tex: Surfaces, low = false) {
   const m = new THREE.MeshStandardMaterial({ roughness: 0.8, metalness: 0 });
+  const normFar = low ? '85.0' : '165.0';
+  const normFade = low ? '75.0' : '140.0';
   m.onBeforeCompile = (s) => {
     linkStorm(s);
     s.uniforms.uSurf = { value: tex.col };
@@ -150,7 +152,7 @@ diffuseColor.rgb *= 1.0 - (glass ? 0.0 : 0.3 * uWet);`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
 vec3 inside = vec3(0.0);
 { float pdist = length(vViewPosition);
-  if (glass || pdist < 165.0) {
+  if (glass || pdist < ${normFar}) {
     vec3 q0 = dFdx(-vViewPosition), q1 = dFdy(-vViewPosition); vec2 st0 = dFdx(vSuv), st1 = dFdy(vSuv);
     vec3 q1p = cross(q1, normal), q0p = cross(normal, q0);
     vec3 T = q1p * st0.x + q0p * st1.x, B = q1p * st0.y + q0p * st1.y; float dt = max(dot(T, T), dot(B, B));
@@ -162,7 +164,7 @@ vec3 inside = vec3(0.0);
         if (!shop) { float k = fract(vPane.z * 7.0); float down = k < 0.45 ? 0.25 + 1.2 * k : 0.12; vec2 w = vSuv;
           if (w.y > 1.0 - down) { float sl = fract(w.y * vPane.y * 18.0); inside = vec3(0.30, 0.29, 0.26) * (0.55 + 0.45 * sl); roomLit = inside * 1.6; }
           else if (k > 0.6 && abs(w.x - 0.5) > 0.3) { inside = mix(vec3(0.30, 0.27, 0.22), vec3(0.2, 0.26, 0.3), step(0.8, k)) * (0.65 + 0.35 * sin(w.x * 90.0)); roomLit = inside * 1.5; } }
-      } else { float s1 = inversesqrt(dt) * clamp(1.15 - pdist / 140.0, 0.0, 1.0) * (li == 13 || li == 15 ? 0.8 : 1.0);
+      } else { float s1 = inversesqrt(dt) * clamp(1.15 - pdist / ${normFade}, 0.0, 1.0) * (li == 13 || li == 15 ? 0.8 : 1.0);
         vec3 face0 = normal; normal = normalize(T * (sn.x * s1) + B * (sn.y * s1) + normal * sqrt(max(0.0, 1.0 - min(1.0, dot(sn.xy, sn.xy)))));
         // The far side of a rib is out of sight. Lit as if it could be seen, it would shine like a mirror.
         normal = normalize(mix(face0, normal, smoothstep(0.0, 0.3, dot(normal, normalize(vViewPosition))))); }
@@ -179,6 +181,7 @@ else if (vEmis > 0.0 && li != 12 && li != 14) totalEmissiveRadiance += diffuseCo
       .replace('#include <opaque_fragment>', 'outgoingLight = min(outgoingLight, vec3(2.6));\n#include <opaque_fragment>')
       .replace('#include <dithering_fragment>', '#include <dithering_fragment>\nif (vGo != vec2(0.0)) gl_FragColor.a = told();');
   };
+  m.customProgramCacheKey = () => (low ? 'parts-low' : 'parts');
   return m;
 }
 /** For their shadows, which give with them. */
@@ -230,12 +233,13 @@ export class PartField {
   readonly meshes: THREE.InstancedMesh[] = [];
   /** Middle, radius and reach of each batch. */
   private spots = new Float32Array(0);
-  constructor(readonly mat: THREE.Material) {}
+  constructor(readonly mat: THREE.Material, private low = false) {}
 
   add(p: Part) {
     // Wire and small fittings go in batches of their own, which stop being drawn where they could no longer be seen.
     const { x, y, z } = p.size, big = Math.max(x, y, z), mid = x + y + z - big - Math.min(x, y, z), reach = mid < 0.045 ? 260 : big < 1.8 ? 650 : 0;
-    const k = `${p.prim}|${Math.floor((p.pos.x + HALF) / REGION)}|${Math.floor((p.pos.z + HALF) / REGION)}|${reach}|${Math.max(x, z) > 0.9 && p.prim in ROUND ? 1 : 0}`;
+    const round = !this.low && Math.max(x, z) > 0.9 && p.prim in ROUND ? 1 : 0;
+    const k = `${p.prim}|${Math.floor((p.pos.x + HALF) / REGION)}|${Math.floor((p.pos.z + HALF) / REGION)}|${reach}|${round}`;
     const a = this.pending.get(k);
     if (a) a.push(p);
     else this.pending.set(k, [p]);
@@ -271,7 +275,7 @@ export class PartField {
       mesh.boundingSphere.radius += 14;
       mesh.castShadow = mesh.receiveShadow = true;
       mesh.matrixAutoUpdate = false;
-      mesh.userData.reach = +reach || 1e9;
+      mesh.userData.reach = +reach ? (this.low ? Math.round(+reach * 0.65) : +reach) : 1e9;
       mesh.matrixWorldAutoUpdate = false;
       this.meshes.push(mesh);
     }
@@ -302,14 +306,17 @@ export class PartField {
     _v.copy(edge).applyQuaternion(p.quat).add(p.pos).sub(_w.copy(edge).applyQuaternion(_q));
     this.put(p, _m.compose(_v, _q, p.size));
   }
-  cull(cam: THREE.Vector3, max: number) {
+  cull(cam: THREE.Vector3, max: number, frustum?: THREE.Frustum) {
     const near = this.group.children, S = this.spots, { x, z } = cam;
     near.length = 0;
     for (let i = 0, k = 0; i < this.meshes.length; i++, k += 4) {
       const dx = S[k] - x, dz = S[k + 1] - z, reach = Math.min(max, S[k + 3]) + S[k + 2], d2 = dx * dx + dz * dz;
       if (d2 >= reach * reach) continue;
       const o = this.meshes[i];
-      o.castShadow = d2 < (90 + S[k + 2]) ** 2;
+      const shR = 72 + S[k + 2];
+      const shadow = d2 < shR * shR;
+      if (!shadow && frustum && !frustum.intersectsSphere(o.boundingSphere!)) continue;
+      o.castShadow = shadow && (!this.low || S[k + 3] > 300);
       near.push(o);
     }
   }

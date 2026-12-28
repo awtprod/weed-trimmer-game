@@ -26,7 +26,7 @@ const CHUNK = `<div class="keys">
 <kbd>E</kbd><span>Drop a probe, launch the rocket</span><kbd>F</kbd><span>Hold to drop the spikes</span><kbd>H</kbd><span>Horn</span><kbd>M</kbd><span>Radio station</span><kbd>R</kbd><span>Restart</span><kbd>T</kbd><span>Take a picture</span><kbd>Esc</kbd><span>Pause</span></div>`;
 
 const BASICS = `<div class="keys"><kbd>S or Down</kbd><span>Hold to speed up, let go to slow down</span><kbd>A D or Left Right</kbd><span>Steer</span><kbd>W or Up</kbd><span>Brake. Keep holding to drive forward</span><kbd>Space</kbd><span>Scream boost</span><kbd>Q</kbd><span>Hold to look where you are going</span><kbd>Mouse</kbd><span>Look around</span><kbd>V</kbd><span>Look straight again</span><kbd>C</kbd><span>Change camera</span></div>`;
-const TOUCH = '<p class="say">Hold Back up with your right thumb to speed up and let go to slow down. Steer with your left. The truck follows the road when you let go of the wheel. Hold Brake to stop, and keep holding to pull forward. Scream is a speed boost. Drag the picture to look around, and tap it twice to look straight again. Turn the phone sideways for a wider view.</p>';
+const TOUCH = '<p class="say">Hold Back up to speed up; release to slow down. Steer with your left thumb. Hold Brake to stop or keep holding to drive forward. Scream gives a speed boost. Drag the picture to look around; double-tap to look straight again. Turn sideways for a wider view.</p>';
 
 export interface MenuHost {
   save: Save;
@@ -135,7 +135,7 @@ export class Menu {
       this.h.play(m);
       return;
     }
-    this.show('help', `<div class="screen over"><div class="sign"><h2 style="font-size:46px">How to back up</h2><p class="say">You face the storm and drive away from it. The mirror at the top shows where you are going. Left is always left on your screen, and the truck follows the road when you let go of the wheel.</p>${matchMedia('(pointer: coarse)').matches ? TOUCH : BASICS}<div class="row" style="margin-top:24px"><button class="go" data-do="go" data-first>Start backing up</button></div></div></div>`, () => this.title(), {
+    this.show('help', `<div class="screen over help"><div class="sign"><h2>How to back up</h2><div class="help-copy"><p class="say">Face the storm and drive away from it. The mirror shows where you are going. Left stays left on your screen; the truck follows the road when you let go.</p>${matchMedia('(pointer: coarse)').matches ? TOUCH : BASICS}</div><div class="row help-actions"><button class="go" data-do="go" data-first>Start backing up</button></div></div></div>`, () => this.title(), {
       go: () => {
         this.h.save.seenHelp = true;
         store(this.h.save);

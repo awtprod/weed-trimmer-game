@@ -111,16 +111,21 @@ export class Pace {
   }
 
   private look() {
-    const goal = this.period * this.every, cpu = mid(this.cpu, N, 0.75, this.tmp), wait = mid(this.raw, N, 0.6, this.tmp);
+    const goal = this.period * this.every, cpu = mid(this.cpu, N, 0.75, this.tmp), wait = mid(this.raw, N, 0.6, this.tmp), raw75 = mid(this.raw, N, 0.75, this.tmp);
     let late = 0;
     for (const v of this.raw) if (v > goal * 1.5) late++;
     late /= N;
-    // Without a clock on the card: if frames are late and it was not the processor, it was the card.
-    const gpu = this.g >= N ? mid(this.gpu, N, 0.75, this.tmp) : late > 0.3 && cpu < goal * 0.7 ? wait : Math.min(goal * 0.6, wait * 0.6);
+    // Without a clock on the card (e.g. iOS Safari / mobile WebGL2): if frames slip past the refresh budget and it was not the processor, it was the card.
+    const gpu = this.g >= N
+      ? mid(this.gpu, N, 0.75, this.tmp)
+      : (late > 0.12 || raw75 > goal * 1.15) && cpu < goal * 0.75
+        ? Math.max(wait, raw75)
+        : Math.min(goal * 0.6, wait * 0.6);
     this.seen = { cpu, gpu, late };
     this.looks++;
-    if (this.locked || this.looks < 2) return;
-    const fast = this.period < 12, heavy = Math.max(cpu, gpu);
+    const heavy = Math.max(cpu, gpu);
+    if (this.locked || (this.looks < 2 && !(late > 0.28 || heavy > goal * 1.35))) return;
+    const fast = this.period < 12;
     const was = `${this.scale} ${this.trim} ${this.every}`;
     if ((late > 0.08 && heavy > goal * 0.8) || heavy > goal * 0.95) {
       this.good = 0;

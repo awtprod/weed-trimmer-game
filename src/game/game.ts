@@ -233,12 +233,13 @@ export class Game {
   constructor(
     readonly world: World, readonly light: Lighting, readonly wx: Weather, readonly snd: Sound, readonly music: Music, readonly voice: Voice, readonly input: Input, readonly ui: Hud, readonly face: FaceCam, readonly save: Save, msaa = false,
   ) {
+    const low = save.quality === 'low';
     this.truck = new Truck(world);
-    this.hero = new Hero(this.truck, world.scene);
+    this.hero = new Hero(this.truck, world.scene, low);
     face.radar.map = this.hero.screenTex;
     this.shield = new Windshield(this.hero, wx.scene);
     this.tornado = new Tornado(world);
-    this.traffic = new Traffic(world);
+    this.traffic = new Traffic(world, low);
     wx.scene.add(this.traffic.ghosts);
     this.cattle = new Cattle(world);
     this.crowd = new Crowd(world, this.traffic, save.quality === 'low', msaa);
@@ -1944,7 +1945,7 @@ export class Game {
     if (this.popT > 0) return;
     this.popT = 0.5;
     const b = this.truck.forward(_v).multiplyScalar(-1);
-    if (this.mission.kind !== 'cows') this.cattle.populate(this.truck.p, b.x, b.z, 9);
+    if (this.mission.kind !== 'cows') this.cattle.populate(this.truck.p, b.x, b.z, this.save.quality === 'low' ? 5 : 9);
     const town = Math.max(Math.abs(this.truck.p.x), Math.abs(this.truck.p.z)) < 380;
     this.crowd.populate(this.truck.p, b.x, b.z, this.cam, town || this.mission.kind === 'convoy', this.newcomers);
     this.newcomers = false;
@@ -2341,7 +2342,7 @@ export class Game {
     if (t.strength > 0.3 && t.layers.fun < 0.3) return 'Touching down';
     return weather.zone === 'wrap' ? 'Rain-wrapped' : n;
   }
-  private odd = false;
+  private odd = 0;
   /** Where the tornado will be over the next 20 seconds. */
   private readonly track = Array.from({ length: 8 }, () => ({ x: 0, z: 0 }));
   private readouts(dt: number, gap: number, storm: boolean, near: ReturnType<World['land']['roads']['nearest']>) {
@@ -2370,19 +2371,25 @@ export class Game {
       this.ui.marks(list);
     }
     this.acc += dt;
-    if (this.acc > 0.066) {
+    if (this.acc > (this.save.quality === 'low' ? 0.125 : 0.066)) {
       this.acc = 0;
       const m = this.mission;
       let goal: { x: number; z: number } | null = null;
       if (this.finish.visible) goal = this.finish.position;
       else if (this.drops[0]) goal = this.drops[0];
       const t = this.tornado, fun = t.layers.fun * t.strength;
-      for (const [i, w] of this.track.entries()) t.forecast((i + 1) * 2.5, w);
-      this.ui.radar(this.world, tr.p.x, tr.p.z, this.facing, this.ahead, { x: t.x, z: t.z, k: t.strength, r: t.core, fun, way: this.track }, this.traffic.cars.filter((c) => c.on && !c.farm).map((c) => ({ x: c.p.x, z: c.p.z, c: c.kind === 'police' ? '#7db4ff' : '#ff8a5c' })).concat(this.probes.filter((p) => !p.done).map((p) => ({ x: p.x, z: p.z, c: '#ffd21f' }))), m.kind === 'free' ? this.world.places.gas : goal, this.time);
-      // Seen from outside it is only on the small screen in the back of the driver's picture.
-      if (this.inCab || (this.odd = !this.odd)) this.hero.drawRadar(this.time, tr.p, { x: t.x, z: t.z, k: t.strength, fun });
+      for (let i = 0; i < this.track.length; i++) t.forecast((i + 1) * 2.5, this.track[i]);
+      this.blips.length = 0;
+      for (const c of this.traffic.cars) if (c.on && !c.farm) this.blips.push({ x: c.p.x, z: c.p.z, c: c.kind === 'police' ? '#7db4ff' : '#ff8a5c' });
+      for (const p of this.probes) if (!p.done) this.blips.push({ x: p.x, z: p.z, c: '#ffd21f' });
+      this.ui.radar(this.world, tr.p.x, tr.p.z, this.facing, this.ahead, { x: t.x, z: t.z, k: t.strength, r: t.core, fun, way: this.track }, this.blips, m.kind === 'free' ? this.world.places.gas : goal, this.time);
+      // Seen from outside it is only on the small screen in the back of the driver's picture, which a phone draws less often still.
+      if (this.inCab || ++this.odd % (this.save.quality === 'low' ? 8 : 2) === 0) this.hero.drawRadar(this.time, tr.p, { x: t.x, z: t.z, k: t.strength, fun });
     }
   }
+  private readonly blips: { x: number; z: number; c: string }[] = [];
+  private photoOut = false;
+  private faceInited = false;
 
   initActors() {
     if (this._actorsReady) return;
@@ -2404,15 +2411,25 @@ export class Game {
     this.hero.update(dt, this.time, night, tr.long < -0.3 || this.input.back > 0, this.input.brake > 0);
     // From the driver's seat you see the driver's own arms, and nothing of the head you are looking out of.
     const cab = this.inCab, near = cab ? 'full' : 'far';
+    if (this.save.quality === 'low') {
+      const showCab = cab || this.photoOut || this.phase === 'title';
+      this.hero.cabin.visible = this.hero.weed.root.visible = this.hero.driver.root.visible = showCab;
+      this.hero.glass.opacity = showCab ? 0.34 : 0.78;
+    }
     this.hero.driver.headless(cab);
     this.hero.weed.setDetail(near);
     this.hero.driver.setDetail(near);
     this.hero.root.updateMatrixWorld(true);
     this.shine();
     this.shield.update(dt, this.wx.rainAmount);
-    this.hero.weed.update(dt, this.time);
-    this.hero.driver.update(dt, this.time);
-    this.face.update(dt, this.time, -tr.long, this.voice.level, panic, this.save.rattle ? this.trauma : 0, night);
+    if (this.hero.weed.root.visible) {
+      this.hero.weed.update(dt, this.time);
+      this.hero.driver.update(dt, this.time);
+    }
+    if (!this.faceInited || (!this.cine && this.phase !== 'title')) {
+      this.faceInited = true;
+      this.face.update(dt, this.time, -tr.long, this.voice.level, panic, this.save.rattle ? this.trauma : 0, night);
+    }
     this.wx.update(dt, this.cam, tr.v, this.phase === 'title' ? this.tornadoBearing() : Math.atan2(this.tornado.x - this.cam.position.x, this.tornado.z - this.cam.position.z));
     this.light.update(_v.copy(tr.p).addScaledVector(_u.set(this.cam.getWorldDirection(_u).x, 0, _u.z), 26), dt);
     this.music.intensity = damp(this.music.intensity, this.tornado.strength * sat(1.15 - gap / 330), 0.8, dt);
@@ -2420,22 +2437,36 @@ export class Game {
     this.voice.update(dt);
     this.snd.talking = !!this.voice.speaking;
     if (this.phase !== 'title') {
-      const slip = Math.max(...tr.wheels.map((w) => w.slip)), air = windAt(tr.p.x, tr.p.y + 3, tr.p.z, _v), W = U.uWave.value;
+      let slip = 0, airborne = true;
+      for (let i = 0; i < tr.wheels.length; i++) {
+        const w = tr.wheels[i];
+        if (w.slip > slip) slip = w.slip;
+        if (w.contact) airborne = false;
+      }
+      const air = windAt(tr.p.x, tr.p.y + 3, tr.p.z, _v), W = U.uWave.value;
       // The same gusts that run through the grass.
       this.blowing = hypot(air.x, air.z) * (1 + 0.22 * Math.sin((tr.p.x * W.x + tr.p.z * W.y) * 0.05 - this.time * 2.1) + 0.1 * Math.sin(this.time * 5.3));
-      const pol = Math.min(999, ...this.traffic.cars.map((c) => (c.on && c.kind === 'police' ? c.p.distanceTo(tr.p) : 999)));
+      let pol = 999;
+      for (const c of this.traffic.cars) if (c.on && c.kind === 'police') { const d = c.p.distanceTo(tr.p); if (d < pol) pol = d; }
       this.snd.update(dt, {
         speed: tr.speed, long: tr.long, throttle: this.phase === 'play' ? Math.max(this.input.back, this.input.brake * 0.3) : 0, rpmLoad: 0, boost: tr.boosting, tornadoGap: Math.max(0, gap), tornadoPower: this.tornado.strength, wind: this.blowing, rain: this.wx.rainAmount,
-        hail: this.wx.hailAmount, hailCm: this.wx.hailCm, slip, surface: tr.wheels[2].surface, airborne: tr.wheels.every((w) => !w.contact), sirenDist: this.tornado.strength > 0.3 ? hypot(tr.p.x, tr.p.z) : 9999, inside: this.stage === 2 && this.insideT > 13 ? 1 : 0, policeDist: pol,
+        hail: this.wx.hailAmount, hailCm: this.wx.hailCm, slip, surface: tr.wheels[2].surface, airborne, sirenDist: this.tornado.strength > 0.3 ? hypot(tr.p.x, tr.p.z) : 9999, inside: this.stage === 2 && this.insideT > 13 ? 1 : 0, policeDist: pol,
       });
     }
   }
   /** Puts everything back that the view from inside the cab hides, so the truck can be looked at from outside, or undoes that. */
   outside(on: boolean) {
+    this.photoOut = on;
     const cab = this.inCab, close = this.save.quality === 'low' ? 'far' : 'full';
     if (on) this.traffic.solid();
+    if (this.save.quality === 'low') {
+      const showCab = cab || on || this.phase === 'title';
+      this.hero.cabin.visible = this.hero.weed.root.visible = this.hero.driver.root.visible = showCab;
+      this.hero.glass.opacity = showCab ? 0.34 : 0.78;
+    }
     // A lens can come right up to the windows, so both get their real skin for the picture.
-    for (const p of [this.hero.weed, this.hero.driver]) p.setDetail(on ? close : cab ? 'full' : 'far');
+    this.hero.weed.setDetail(on ? close : cab ? 'full' : 'far');
+    this.hero.driver.setDetail(on ? close : cab ? 'full' : 'far');
     this.hero.driver.headless(cab && !on);
     if (on || !cab) this.hero.driver.fade(0);
   }
