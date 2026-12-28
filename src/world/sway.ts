@@ -103,9 +103,19 @@ export class Sway {
   private now!: THREE.DataTexture;
   private data = new Float32Array(0);
   /** Those that are out of true at the moment. */
-  private readonly on = new Set<number>();
-  private rows = new Set<number>();
+  private onMask = new Uint8Array(0);
+  private onList = new Int32Array(0);
+  private onPos = new Int32Array(0);
+  private onCount = 0;
+  private rowMask = new Uint8Array(0);
+  private rowDirty = false;
+  private qDt = 0;
+  private qX = 0;
+  private qZ = 0;
   private whirlers: number[] = [];
+  private readonly visitNear = (s: Structure) => {
+    if (this.list[s.id] && s.alive && hypot(s.x - this.qX, s.z - this.qZ) < REACH) this.step(s, this.qDt);
+  };
 
   build(all: Structure[]) {
     const n = all.reduce((m, s) => Math.max(m, s.id + 1), 1), rows = Math.ceil(n / ACROSS), size = ACROSS * 2 * rows * 4, foot = new Float32Array(size);
@@ -119,6 +129,12 @@ export class Sway {
     }
     for (const k of ['x', 'z', 'vx', 'vz', 'a', 'va', 'calm', 'gust', 'nx', 'nz'] as const) this[k] = new Float32Array(n);
     this.seen = new Uint32Array(n);
+    this.onMask = new Uint8Array(n);
+    this.onList = new Int32Array(n);
+    this.onPos = new Int32Array(n);
+    this.onCount = 0;
+    this.rowMask = new Uint8Array(rows);
+    this.rowDirty = false;
     const mk = (d: Float32Array) => { const t = new THREE.DataTexture(d, ACROSS * 2, rows, THREE.RGBAFormat, THREE.FloatType); t.needsUpdate = true; return t; };
     this.now = mk(this.data);
     SWAY.uSway.value = this.now;
@@ -127,39 +143,66 @@ export class Sway {
     return [this.now, SWAY.uFoot.value];
   }
 
+  private markRow(i: number) {
+    this.rowMask[(i / ACROSS) | 0] = 1;
+    this.rowDirty = true;
+  }
+
   /** One step for everything near the camera that stands in a wind. Once a picture. */
   update(dt: number, cam: THREE.Vector3, near: SpatialHash<Structure>) {
     this.t += dt;
     this.turn++;
-    const D = this.data;
+    const D = this.data, list = this.onList;
     // What was now is the last picture from here on.
-    for (const i of this.on) { const o = i * 8; for (let k = 0; k < 4; k++) D[o + 4 + k] = D[o + k]; this.rows.add(Math.floor(i / ACROSS)); }
-    if (dt > 0) {
-      near.query(cam.x, cam.z, REACH, (s) => {
-        if (this.list[s.id] && s.alive && hypot(s.x - cam.x, s.z - cam.z) < REACH) this.step(s, dt);
-      });
-      // Big rotors turn in any wind and are seen from much farther off.
-      for (const i of this.whirlers) if (this.seen[i] !== this.turn && this.list[i]!.alive && hypot(this.list[i]!.x - cam.x, this.list[i]!.z - cam.z) < 1500) this.step(this.list[i]!, dt);
-      for (const i of this.on) if (this.seen[i] !== this.turn) this.rest(i);
+    for (let k = 0; k < this.onCount; k++) {
+      const i = list[k], o = i * 8;
+      D[o + 4] = D[o]; D[o + 5] = D[o + 1]; D[o + 6] = D[o + 2]; D[o + 7] = D[o + 3];
+      this.markRow(i);
     }
-    SWAY.uBlow.value = this.on.size ? 1 : 0;
-    if (!this.rows.size) return;
+    if (dt > 0) {
+      this.qDt = dt; this.qX = cam.x; this.qZ = cam.z;
+      near.query(cam.x, cam.z, REACH, this.visitNear);
+      // Big rotors turn in any wind and are seen from much farther off.
+      for (let k = 0; k < this.whirlers.length; k++) {
+        const i = this.whirlers[k], s = this.list[i]!;
+        if (this.seen[i] !== this.turn && s.alive && hypot(s.x - cam.x, s.z - cam.z) < 1500) this.step(s, dt);
+      }
+      for (let k = this.onCount - 1; k >= 0; k--) {
+        const i = list[k];
+        if (this.seen[i] !== this.turn) this.rest(i);
+      }
+    }
+    SWAY.uBlow.value = this.onCount ? 1 : 0;
+    if (!this.rowDirty) return;
     this.now.clearUpdateRanges();
-    for (const r of this.rows) this.now.addUpdateRange(r * ACROSS * 8, ACROSS * 8);
+    const rm = this.rowMask, rl = rm.length;
+    // Row by row: three.js sends a stretch as one line, so one that runs on into the next row is refused and nothing in it moves.
+    for (let r = 0; r < rl; r++) {
+      if (!rm[r]) continue;
+      rm[r] = 0;
+      this.now.addUpdateRange(r * ACROSS * 8, ACROSS * 8);
+    }
+    this.rowDirty = false;
     this.now.needsUpdate = true;
-    this.rows.clear();
   }
 
   private rest(i: number) {
-    this.on.delete(i);
+    if (this.onMask[i]) {
+      this.onMask[i] = 0;
+      const pos = this.onPos[i], last = this.onList[--this.onCount];
+      if (pos < this.onCount) {
+        this.onList[pos] = last;
+        this.onPos[last] = pos;
+      }
+    }
     this.x[i] = this.z[i] = this.vx[i] = this.vz[i] = this.va[i] = 0;
     if (!GIVE[this.list[i]!.gives].hub) this.a[i] = 0;
     this.data.fill(0, i * 8, i * 8 + 8);
-    this.rows.add(Math.floor(i / ACROSS));
+    this.markRow(i);
   }
 
   private step(s: Structure, dt: number) {
-    const g = GIVE[s.gives], i = s.id, was = this.on.has(i);
+    const g = GIVE[s.gives], i = s.id, was = this.onMask[i] !== 0;
     if (((this.turn + i) & 3) === 0) {
       windAt(s.x, s.y + Math.min(g.tall * 0.7, 30), s.z, _w);
       const l = (this.calm[i] = hypot(_w.x, _w.z));
@@ -171,7 +214,7 @@ export class Sway {
     if (v0 < CALM && !was && !g.hub) return;
     this.seen[i] = this.turn;
     // Pushed with the square of the wind, and shaken at its own rate by all the small gusts in it. Worked out exactly for the step, so that no rate and no step is too much.
-    const q = Math.min(2.4, (v / 45) ** 2), w = g.hz * 6.2832, c = g.damp * w, wd = w * Math.sqrt(1 - g.damp * g.damp), e = Math.exp(-c * dt), cs = e * Math.cos(wd * dt), sn = (e * Math.sin(wd * dt)) / wd, push = g.tip * q, shake = 0.34 * push * Math.sqrt(4 * g.damp * w * w * w * dt);
+    const vr = v / 45, q = Math.min(2.4, vr * vr), w = g.hz * 6.2832, c = g.damp * w, wd = w * Math.sqrt(1 - g.damp * g.damp), e = Math.exp(-c * dt), cs = e * Math.cos(wd * dt), sn = (e * Math.sin(wd * dt)) / wd, push = g.tip * q, shake = 0.34 * push * Math.sqrt(4 * g.damp * w * w * w * dt);
     const along = bell() * shake, over = bell() * shake * 0.6, x = this.x[i] - nx * push, z = this.z[i] - nz * push, vx = this.vx[i] + nx * along - nz * over, vz = this.vz[i] + nz * along + nx * over;
     this.x[i] = nx * push + x * (cs + c * sn) + vx * sn;
     this.z[i] = nz * push + z * (cs + c * sn) + vz * sn;
@@ -186,22 +229,27 @@ export class Sway {
     // Calm again and as good as still.
     if (v0 < CALM && !g.hub && hypot(this.x[i], this.z[i]) < 0.002 && hypot(this.vx[i], this.vz[i]) < 0.02) return this.rest(i);
     D[o] = this.x[i]; D[o + 1] = this.z[i]; D[o + 2] = Math.max(v, 0.01); D[o + 3] = this.a[i];
-    if (!was) { this.on.add(i); for (let k = 0; k < 4; k++) D[o + 4 + k] = D[o + k]; }
-    this.rows.add(Math.floor(i / ACROSS));
+    if (!was) {
+      this.onMask[i] = 1;
+      this.onPos[i] = this.onCount;
+      this.onList[this.onCount++] = i;
+      D[o + 4] = D[o]; D[o + 5] = D[o + 1]; D[o + 6] = D[o + 2]; D[o + 7] = D[o + 3];
+    }
+    this.markRow(i);
   }
 
   /** A shove from something that hit it, m/s at the top. */
   knock(s: Structure, vx: number, vz: number) {
-    if (!this.list[s.id] || !this.on.has(s.id)) return;
+    if (!this.list[s.id] || !this.onMask[s.id]) return;
     this.vx[s.id] += vx;
     this.vz[s.id] += vz;
   }
   /** How far a point of it at height `y` is from where it was built. */
   at(s: Structure, y: number, out = _d) {
-    const g = GIVE[s.gives], k = g && this.on.has(s.id) ? clamp((y - s.y) / g.tall, 0, 1.6) ** g.bend : 0;
+    const g = GIVE[s.gives], k = g && this.onMask[s.id] ? clamp((y - s.y) / g.tall, 0, 1.6) ** g.bend : 0;
     return out.set(this.x[s.id] * k, 0, this.z[s.id] * k);
   }
   clear() {
-    for (const i of [...this.on]) this.rest(i);
+    for (let k = this.onCount - 1; k >= 0; k--) this.rest(this.onList[k]);
   }
 }

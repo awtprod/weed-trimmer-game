@@ -147,12 +147,19 @@ export class Eye {
   private crosses(k: Pick<Collider, 'x' | 'z' | 'y1' | 'hx' | 'hz' | 'c' | 's'>, dx: number, dy: number, dz: number) {
     const p = this.cam.position, ox = p.x - k.x, oz = p.z - k.z;
     let t0 = 0, t1 = 1;
-    for (const [o, v, h] of [[ox * k.c - oz * k.s, dx * k.c - dz * k.s, k.hx], [ox * k.s + oz * k.c, dx * k.s + dz * k.c, k.hz]]) {
-      if (Math.abs(v) < 1e-6) {
-        if (Math.abs(o) > h) return false;
-        continue;
-      }
-      const a = (-h - o) / v, b = (h - o) / v;
+    const o0 = ox * k.c - oz * k.s, v0 = dx * k.c - dz * k.s, h0 = k.hx;
+    if (Math.abs(v0) < 1e-6) {
+      if (Math.abs(o0) > h0) return false;
+    } else {
+      const a = (-h0 - o0) / v0, b = (h0 - o0) / v0;
+      t0 = Math.max(t0, Math.min(a, b));
+      t1 = Math.min(t1, Math.max(a, b));
+    }
+    const o1 = ox * k.s + oz * k.c, v1 = dx * k.s + dz * k.c, h1 = k.hz;
+    if (Math.abs(v1) < 1e-6) {
+      if (Math.abs(o1) > h1) return false;
+    } else {
+      const a = (-h1 - o1) / v1, b = (h1 - o1) / v1;
       t0 = Math.max(t0, Math.min(a, b));
       t1 = Math.min(t1, Math.max(a, b));
     }
@@ -163,16 +170,12 @@ export class Eye {
     _iq.copy(q.quat).invert();
     const o = _w.copy(this.cam.position).sub(q.pos).applyQuaternion(_iq), v = _q.set(dx, dy, dz).applyQuaternion(_iq);
     let t0 = 0, t1 = 1;
-    for (const k of ['x', 'y', 'z'] as const) {
-      const h = q.size[k] / 2;
-      if (Math.abs(v[k]) < 1e-6) {
-        if (Math.abs(o[k]) > h) return false;
-        continue;
-      }
-      const a = (-h - o[k]) / v[k], b = (h - o[k]) / v[k];
-      t0 = Math.max(t0, Math.min(a, b));
-      t1 = Math.min(t1, Math.max(a, b));
-    }
+    const hx = q.size.x * 0.5;
+    if (Math.abs(v.x) < 1e-6) { if (Math.abs(o.x) > hx) return false; } else { const a = (-hx - o.x) / v.x, b = (hx - o.x) / v.x; t0 = Math.max(t0, Math.min(a, b)); t1 = Math.min(t1, Math.max(a, b)); }
+    const hy = q.size.y * 0.5;
+    if (Math.abs(v.y) < 1e-6) { if (Math.abs(o.y) > hy) return false; } else { const a = (-hy - o.y) / v.y, b = (hy - o.y) / v.y; t0 = Math.max(t0, Math.min(a, b)); t1 = Math.min(t1, Math.max(a, b)); }
+    const hz = q.size.z * 0.5;
+    if (Math.abs(v.z) < 1e-6) { if (Math.abs(o.z) > hz) return false; } else { const a = (-hz - o.z) / v.z, b = (hz - o.z) / v.z; t0 = Math.max(t0, Math.min(a, b)); t1 = Math.min(t1, Math.max(a, b)); }
     return t0 < t1;
   }
   /** How many pixels of a picture 1080 high something of this size covers there. */

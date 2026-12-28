@@ -108,9 +108,12 @@ export class World {
   /** Gas station on Highway 9 where the first mission ends, and other named places. */
   places: Record<string, { x: number; z: number }> = {};
 
+  private readonly low: boolean;
+
   constructor(private renderer: THREE.WebGLRenderer, private grassDensity: number, texSize: number, private detail: number, first: PlaceId = 'mulch') {
+    this.low = texSize <= 512;
     this.surf = bakeSurfaces(renderer, texSize);
-    this.mat = partMaterial(this.surf);
+    this.mat = partMaterial(this.surf, this.low);
     this.orbit = new Orbit(this.surf, detail);
     this.scene.add(this.orbit.group);
     this.load(first);
@@ -145,8 +148,8 @@ export class World {
     this.wires = new Wires(this.land, this.sway);
     this.wires.onArc = (...a) => this.onArc(...a);
     this.wires.due = (...a) => this.arcDue(...a);
-    this.forest = new Forest(this.detail, this.land.heightTex);
-    this.field = new PartField(this.mat);
+    this.forest = new Forest(this.detail, this.land.heightTex, this.low);
+    this.field = new PartField(this.mat, this.low);
     this.town();
     this.farms();
     this.landmarks();
@@ -162,8 +165,8 @@ export class World {
     this.forest.build(this.renderer);
     this.signs.build();
     this.wires.build();
-    this.terrain = new TerrainMesh(this.land, this.surf);
-    this.grass = new Grass(this.land, this.grassDensity);
+    this.terrain = new TerrainMesh(this.land, this.surf, this.low);
+    this.grass = new Grass(this.land, this.grassDensity, this.low);
     this.verge = new Verge(this.land, Math.min(1.4, this.grassDensity));
     this.debris = new Debris(this.land, this.mat);
     this.timber = new Timber(this.land, this.forest, this.surf, { tree: (x, z, r, f) => this.treeHash.query(x, z, r, (t) => t.alive && f(t)), block: (x, z, r, f) => this.blocksNear(x, z, r, f) });
@@ -173,7 +176,7 @@ export class World {
     U.uVeg.value.set(...this.place.veg);
     if (this.old) this.scene.remove(this.old);
     this.all = new THREE.Group();
-    this.all.add(this.terrain.group, buildRoads(this.land, this.surf), buildRiver(this.land), this.field.group, this.forest.group, this.signs.mesh, this.belt.mesh, this.grass.group, this.verge.group, this.debris.group, this.timber.group, this.wires.mesh);
+    this.all.add(this.terrain.group, buildRoads(this.land, this.surf, this.low), buildRiver(this.land), this.field.group, this.forest.group, this.signs.mesh, this.belt.mesh, this.grass.group, this.verge.group, this.debris.group, this.timber.group, this.wires.mesh);
     // None of it moves as a whole: pieces are written straight into the batches. Only the ground's rings follow the camera.
     for (const o of this.all.children) if (o !== this.terrain.group) settle(o);
     this.scene.add(this.all);
@@ -1311,7 +1314,7 @@ export class World {
     this.grass.update(cam, dir, frustum);
     this.verge.update(cam);
     this.orbit.update(frustum);
-    this.field.cull(cam, viewDist);
+    this.field.cull(cam, viewDist, frustum);
     this.forest.update(cam, viewDist, this.lit);
   }
 
@@ -1320,15 +1323,15 @@ export class World {
     this.terrain.update(cam, frustum);
     pose(this.terrain.group);
     if (viewDist !== undefined) {
-      this.field.cull(cam, viewDist);
+      this.field.cull(cam, viewDist, frustum);
       this.forest.reach(cam, viewDist);
     }
   }
   setPipDetail(on: boolean) {
     this.grass.group.visible = this.verge.group.visible = this.orbit.group.visible = on;
   }
-  cullParts(cam: THREE.Vector3, viewDist: number) {
-    this.field.cull(cam, viewDist);
+  cullParts(cam: THREE.Vector3, viewDist: number, frustum?: THREE.Frustum) {
+    this.field.cull(cam, viewDist, frustum);
     this.forest.reach(cam, viewDist);
   }
 

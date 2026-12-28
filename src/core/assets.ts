@@ -17,29 +17,32 @@ let corePromise: Promise<void> | null = null;
 let actorPromise: Promise<void> | null = null;
 export let actorsLoaded = false;
 
-async function fetchModels(names: readonly string[], onProgress?: (k: number) => void) {
+/** `single`: one after the other. A phone that unpacks them all at once can run out of memory and reload the page. */
+async function fetchModels(names: readonly string[], onProgress?: (k: number) => void, single = false) {
   let n = 0;
-  await Promise.all(names.map(async (name) => {
+  const get = async (name: string) => {
     if (!store.has(name)) {
       const url = `models/${name}.glb`;
       const g = await loader.loadAsync(url).catch(() => loader.loadAsync(url));
       store.set(name, g.scene);
     }
     onProgress?.(++n / names.length);
-  }));
+  };
+  if (single) for (const name of names) await get(name);
+  else await Promise.all(names.map(get));
 }
 
 /** Fetches the hero truck and cab characters needed for the title screen. */
-export function loadCoreAssets(onProgress?: (k: number) => void) {
-  if (!corePromise) corePromise = fetchModels(CORE_NAMES, onProgress);
+export function loadCoreAssets(onProgress?: (k: number) => void, single = false) {
+  if (!corePromise) corePromise = fetchModels(CORE_NAMES, onProgress, single);
   return corePromise;
 }
 
 /** Fetches traffic, cattle, bystanders and motion clips in the background. */
-export function loadActorAssets(onProgress?: (k: number) => void) {
+export function loadActorAssets(onProgress?: (k: number) => void, single = false) {
   if (!actorPromise) {
     const moves = async () => { const r = await fetch('models/clips.bin'); if (!r.ok) throw new Error('models/clips.bin'); readMoves(await r.arrayBuffer()); };
-    actorPromise = Promise.all([moves().catch(moves), fetchModels(ACTOR_NAMES, onProgress)]).then(() => { actorsLoaded = true; });
+    actorPromise = Promise.all([moves().catch(moves), fetchModels(ACTOR_NAMES, onProgress, single)]).then(() => { actorsLoaded = true; });
   }
   return actorPromise;
 }

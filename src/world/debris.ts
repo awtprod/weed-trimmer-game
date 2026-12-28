@@ -85,6 +85,7 @@ export class Debris {
   readonly group = new THREE.Group();
   readonly pieces: Piece[] = [];
   private pools = {} as Record<Form, Pool[]>;
+  private readonly poolList: Pool[] = [];
   private turnOf = 0;
   private activeCount = 0;
 
@@ -117,7 +118,9 @@ export class Debris {
         mesh.setColorAt(i, new THREE.Color(1, 1, 1));
       }
       this.pieces.push(...list);
-      (this.pools[form] ??= []).push({ mesh, list, next: 0, used: 0, surf, go, spin: turn });
+      const pool: Pool = { mesh, list, next: 0, used: 0, surf, go, spin: turn };
+      (this.pools[form] ??= []).push(pool);
+      this.poolList.push(pool);
       this.group.add(mesh);
     }
   }
@@ -175,7 +178,8 @@ export class Debris {
   clear() {
     this.activeCount = 0;
     for (const d of this.pieces) d.on = false;
-    for (const pool of Object.values(this.pools).flat()) {
+    for (let i = 0; i < this.poolList.length; i++) {
+      const pool = this.poolList[i];
       pool.next = pool.used = 0;
       pool.mesh.count = 0;
       pool.mesh.visible = false;
@@ -260,18 +264,19 @@ export class Debris {
 
   private flush() {
     const bx = this.body.x, bz = this.body.z;
-    const write = ({ mesh, list, used, go, spin }: Pool, shadow: boolean) => {
+    for (let p = 0; p < this.poolList.length; p++) {
+      const { mesh, list, used, go, spin } = this.poolList[p];
       mesh.count = used;
       mesh.visible = used > 0;
       if (used === 0) {
-        if (shadow) mesh.castShadow = false;
-        return;
+        mesh.castShadow = false;
+        continue;
       }
       let dirty = false, near = false;
       for (let i = 0; i < used; i++) {
         const d = list[i];
         if (!d.on) continue;
-        if (shadow && !near) {
+        if (!near) {
           const dx = d.p.x - bx, dz = d.p.z - bz;
           if (dx * dx + dz * dz < 95 * 95) near = true;
         }
@@ -282,13 +287,13 @@ export class Debris {
         else { const k = Math.min(1, 14 / (d.w.length() + 1e-6)); go.setXYZ(d.slot, d.v.x || 1e-9, d.v.y, d.v.z); spin.setXYZ(d.slot, d.w.x * k, d.w.y * k, d.w.z * k); }
         dirty = true;
       }
-      if (shadow) mesh.castShadow = near;
-      if (dirty) for (const [a, size] of [[mesh.instanceMatrix, 16], [go, 3], [spin, 3]] as const) {
-        a.clearUpdateRanges();
-        a.addUpdateRange(0, used * size);
-        a.needsUpdate = true;
+      mesh.castShadow = near;
+      if (dirty) {
+        const im = mesh.instanceMatrix;
+        im.clearUpdateRanges(); im.addUpdateRange(0, used * 16); im.needsUpdate = true;
+        go.clearUpdateRanges(); go.addUpdateRange(0, used * 3); go.needsUpdate = true;
+        spin.clearUpdateRanges(); spin.addUpdateRange(0, used * 3); spin.needsUpdate = true;
       }
-    };
-    for (const pool of Object.values(this.pools).flat()) write(pool, true);
+    }
   }
 }

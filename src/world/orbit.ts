@@ -51,14 +51,15 @@ const limb = (a: V3, b: V3, r0: number, r1: number) => {
 };
 
 /** Each thing about two metres long before scaling, how many there are, how big, and how high it can be carried, 0..1. */
-function things(): { geo: THREE.BufferGeometry; n: number; size: [number, number]; lift: number }[] {
+function things(low = false): { geo: THREE.BufferGeometry; n: number; size: [number, number]; lift: number }[] {
   const r = new Rng(404), B = BROKEN, wood = ['#a58a68', '#8a7660', '#b39a78', '#6f6254'];
   const branch = (leaves: boolean) => {
     const g = [limb([-1, 0, 0], [0.1, 0.12, 0.05], 0.055, 0.04), limb([0.1, 0.12, 0.05], [1, 0, 0.12], 0.04, 0.012)];
-    for (let i = 0; i < 7; i++) {
-      const x = -0.55 + i * 0.22, up = (i % 2 ? 1 : -1) * r.range(0.3, 0.55), tip: V3 = [x + 0.38, up, r.range(-0.4, 0.4)];
+    const limbs = low ? 3 : 7, leafCount = low ? 3 : 5;
+    for (let i = 0; i < limbs; i++) {
+      const x = -0.55 + i * (low ? 0.55 : 0.22), up = (i % 2 ? 1 : -1) * r.range(0.3, 0.55), tip: V3 = [x + 0.38, up, r.range(-0.4, 0.4)];
       g.push(limb([x, 0.06, 0.02], tip, 0.022, 0.006));
-      if (leaves) g.push(leafy(tip, r.range(0.2, 0.34), r, r.pick(['#4d6630', '#5b7238', '#3f562a']), 5));
+      if (leaves) g.push(leafy(tip, r.range(0.2, 0.34), r, r.pick(['#4d6630', '#5b7238', '#3f562a']), leafCount));
     }
     return mergeGeometries(g);
   };
@@ -67,7 +68,7 @@ function things(): { geo: THREE.BufferGeometry; n: number; size: [number, number
     // The studs it was nailed to, sticking out past the break.
     ...[-0.7, -0.15, 0.42, 0.8].map((x, i) => part(B.board(seed + i), [r.range(1.3, 2), 0.1, 0.045], [x, r.range(-0.15, 0.15), -0.07], [0, 0, 1.57 + r.range(-0.05, 0.05)], wood[i % 4], Tex.BarnWood)),
   ]);
-  const straw = () => { const g: THREE.BufferGeometry[] = []; for (let i = 0; i < 9; i++) g.push(part(new THREE.BoxGeometry(1, 1, 1), [r.range(0.9, 1.8), 0.035, 0.012], [r.range(-0.2, 0.2), r.range(-0.14, 0.14), r.range(-0.14, 0.14)], [r.range(-0.5, 0.5), r.range(-0.6, 0.6), r.range(-0.6, 0.6)], '#c2a566', Tex.Plain)); return mergeGeometries(g); };
+  const straw = () => { const g: THREE.BufferGeometry[] = []; const n = low ? 4 : 9; for (let i = 0; i < n; i++) g.push(part(new THREE.BoxGeometry(1, 1, 1), [r.range(0.9, 1.8), 0.035, 0.012], [r.range(-0.2, 0.2), r.range(-0.14, 0.14), r.range(-0.14, 0.14)], [r.range(-0.5, 0.5), r.range(-0.6, 0.6), r.range(-0.6, 0.6)], '#c2a566', Tex.Plain)); return mergeGeometries(g); };
   return [
     { geo: part(B.board(1), [2, 0.15, 0.045], [0, 0, 0], [0, 0, 0], wood[0], Tex.BarnWood), n: 95, size: [0.35, 1.5], lift: 0.9 },
     { geo: part(B.board(2), [2, 0.1, 0.09], [0, 0, 0], [0, 0, 0], wood[1], Tex.BarnWood), n: 70, size: [0.3, 1.3], lift: 0.8 },
@@ -135,7 +136,7 @@ vGo = vec2(0.0); if (uStep.x > 0.0 && sz > 0.0) { float r0, h0, l0; vec2 c0; vec
     };
     mat.customProgramCacheKey = () => 'orbit';
     const r = new Rng(77);
-    for (const t of things()) {
+    for (const t of things(density <= 0.45)) {
       const n = Math.max(3, Math.round(t.n * Math.min(1.4, density))), g = new THREE.InstancedBufferGeometry(), rnd = new Float32Array(n * 4), how = new Float32Array(n * 4);
       for (const k of ['position', 'normal', 'aTint', 'aUv']) g.setAttribute(k, t.geo.getAttribute(k));
       for (let i = 0; i < n; i++) {

@@ -25,19 +25,23 @@ const N = 96, SLICES = 48;
 /** Half the width of the middle of the finest grid, which is always drawn, in cells. */
 const CORE = 14;
 const _c = new THREE.Vector3();
+const _corners = new Float64Array(8);
+const _aheadOut: [number, number] = [0, SLICES];
 /** Nested grids that follow the camera, each ring twice as coarse, with heights read from a texture. */
 export class TerrainMesh {
   readonly group = new THREE.Group();
   private rings: { mesh: THREE.Mesh; cell: number; /** Where each slice starts among the triangles, twice round. */ from: number[] }[] = [];
 
-  constructor(land: Land, surf: Surfaces) {
+  constructor(land: Land, surf: Surfaces, low = false) {
     const levels = 6;
+    const gridN = low ? 64 : N;
+    const core = low ? 10 : CORE;
     for (let l = 0; l < levels; l++) {
       const cell = CELL * 2 ** l;
-      const mat = this.material(land, surf, cell, N);
+      const mat = this.material(land, surf, cell, gridN, low);
       const from: number[] = [];
-      const m = new THREE.Mesh(TerrainMesh.ring(l > 0, from), mat);
-      if (!l) m.add(new THREE.Mesh(TerrainMesh.ring(false), mat));
+      const m = new THREE.Mesh(TerrainMesh.ring(l > 0, gridN, core, from), mat);
+      if (!l) m.add(new THREE.Mesh(TerrainMesh.ring(false, gridN, core), mat));
       for (const o of [m, ...(m.children as THREE.Mesh[])]) {
         o.frustumCulled = false;
         o.receiveShadow = true;
@@ -50,25 +54,25 @@ export class TerrainMesh {
   }
 
   /** One grid, cut into slices like a cake if `from` is given, so that only the slices ahead need drawing. Otherwise only its middle, where the camera is and slices are no use. */
-  private static ring(hole: boolean, from?: number[]) {
-    const pos = new Float32Array((N + 1) * (N + 1) * 3);
-    const nor = new Float32Array((N + 1) * (N + 1) * 3);
+  private static ring(hole: boolean, gridN: number, core: number, from?: number[]) {
+    const pos = new Float32Array((gridN + 1) * (gridN + 1) * 3);
+    const nor = new Float32Array((gridN + 1) * (gridN + 1) * 3);
     let k = 0;
-    for (let j = 0; j <= N; j++)
-      for (let i = 0; i <= N; i++) {
-        pos[k] = i - N / 2;
-        pos[k + 2] = j - N / 2;
+    for (let j = 0; j <= gridN; j++)
+      for (let i = 0; i <= gridN; i++) {
+        pos[k] = i - gridN / 2;
+        pos[k + 2] = j - gridN / 2;
         nor[k + 1] = 1;
         k += 3;
       }
     const slices: number[][] = Array.from({ length: SLICES }, () => []);
-    const q = hole ? N / 4 : N / 2 - CORE;
-    for (let j = 0; j < N; j++)
-      for (let i = 0; i < N; i++) {
-        const inside = hole ? i >= q + 1 && i < N - q - 1 && j >= q + 1 && j < N - q - 1 : i >= q && i < N - q && j >= q && j < N - q;
+    const q = hole ? gridN / 4 : gridN / 2 - core;
+    for (let j = 0; j < gridN; j++)
+      for (let i = 0; i < gridN; i++) {
+        const inside = hole ? i >= q + 1 && i < gridN - q - 1 && j >= q + 1 && j < gridN - q - 1 : i >= q && i < gridN - q && j >= q && j < gridN - q;
         if (inside === !!from) continue;
-        const a = j * (N + 1) + i, turn = Math.atan2(j + 0.5 - N / 2, i + 0.5 - N / 2) / (Math.PI * 2);
-        slices[Math.floor((turn < 0 ? turn + 1 : turn) * SLICES) % SLICES].push(a, a + N + 1, a + 1, a + 1, a + N + 1, a + N + 2);
+        const a = j * (gridN + 1) + i, turn = Math.atan2(j + 0.5 - gridN / 2, i + 0.5 - gridN / 2) / (Math.PI * 2);
+        slices[Math.floor((turn < 0 ? turn + 1 : turn) * SLICES) % SLICES].push(a, a + gridN + 1, a + 1, a + 1, a + gridN + 1, a + gridN + 2);
       }
     const idx: number[] = [];
     // Twice round, so that whatever is ahead is always in one piece.
@@ -84,7 +88,7 @@ export class TerrainMesh {
     return g;
   }
 
-  private material(land: Land, surf: Surfaces, cell: number, N: number) {
+  private material(land: Land, surf: Surfaces, cell: number, gridN: number, low: boolean) {
     const m = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 });
     m.onBeforeCompile = (s) => {
       linkStorm(s);
@@ -104,7 +108,7 @@ float smoothed(vec2 p, float c, float h){
   return s / 9.0; }`)
         .replace('#include <beginnormal_vertex>', `vec3 objectNormal = vec3(0.0, 1.0, 0.0);`)
         .replace('#include <begin_vertex>', `
-vec2 gp = position.xz; vec2 e = abs(gp) / ${(N / 2).toFixed(1)};
+vec2 gp = position.xz; vec2 e = abs(gp) / ${(gridN / 2).toFixed(1)};
 float mk = smoothstep(0.78, 0.96, max(e.x, e.y));
 gp -= fract(gp * 0.5) * 2.0 * mk;
 vec2 wp = gp * uCell + modelMatrix[3].xz;
@@ -155,10 +159,10 @@ vec3 col = fieldCol(ty, p, ld.a, n, n2, mix(0.5, fine, 0.35), dist);
 // Photo ground under the crop colour: a main layer, and bare earth or weeds showing through by height.
 float LA = ty == 1 || ty == 3 || ty == 4 ? ${Tex.Soil}.0 : ty == 2 ? ${Tex.Dirt}.0 : ty == 0 ? ${Tex.Weeds}.0 : ${Tex.Grass}.0;
 float LB = ty == 1 || ty == 4 ? ${Tex.Dirt}.0 : ty == 3 ? ${Tex.Dirt}.0 : ty == 0 ? ${Tex.Grass}.0 : ${Tex.Weeds}.0;
-gdx = dFdx(p); gdy = dFdy(p); bool det = dist < 140.0; bool dual = dist < 65.0;
+gdx = dFdx(p); gdy = dFdy(p); bool det = dist < ${low ? '80.0' : '140.0'}; bool dual = ${low ? 'false' : 'dist < 65.0'};
 float k1 = dual ? grainN(p, 0.047, 0.22).r : 0.5;
 vec3 pc = vec3(1.0), t3; vec4 pn = vec4(0.0, 0.0, 0.6, 0.5), t4;
-if (det) { lay(p, LA, 2.7, k1, dual, pc, pn); float m0 = fine * 0.55 + n * 0.45; if (m0 > 0.36) { lay(p + 7.3, LB, 2.3, k1, dual, t3, t4); float mb = smoothstep(0.42, 0.6, m0 + (t4.w - pn.w) * 0.22); pc = mix(pc, t3, mb); pn = mix(pn, t4, mb); } float df = smoothstep(95.0, 140.0, dist); pc = mix(pc, vec3(1.0), df); }
+if (det) { lay(p, LA, 2.7, k1, dual, pc, pn); float m0 = fine * 0.55 + n * 0.45; if (m0 > 0.36) { lay(p + 7.3, LB, 2.3, k1, dual, t3, t4); float mb = smoothstep(0.42, 0.6, m0 + (t4.w - pn.w) * 0.22); pc = mix(pc, t3, mb); pn = mix(pn, t4, mb); } float df = smoothstep(${low ? '52.0, 80.0' : '95.0, 140.0'}, dist); pc = mix(pc, vec3(1.0), df); }
 // No two fields are quite the same colour, even with the same thing growing in them.
 if (ty != 5) col *= mix(vec3(0.76, 0.84, 0.78), vec3(1.2, 1.08, 0.96), mod(ld.a * 255.0, 128.0) / 120.0);
 // Wheels have gone the same way through the wheat every time it was sprayed.
@@ -214,40 +218,61 @@ diffuseColor.rgb = col;`)
         .replace('#include <normal_fragment_begin>', `
 vec2 sl = heightAt4(vW.xz).zw;
 vec3 wn = normalize(vec3(sl.x, 1.0, sl.y));
-float bf = clamp(1.0 - dist / 110.0, 0.0, 1.0) * (1.0 - puddle);
+float bf = clamp(1.0 - dist / ${low ? '65.0' : '110.0'}, 0.0, 1.0) * (1.0 - puddle);
 wn = normalize(wn + gN * 1.15 * bf + vec3(-gFar.x, 0.0, -gFar.y) * 0.7);
 vec3 normal = normalize((viewMatrix * vec4(wn, 0.0)).xyz); vec3 nonPerturbedNormal = normal;`)
         .replace('#include <normal_fragment_maps>', '')
         .replace('#include <dithering_fragment>', '#include <dithering_fragment>\ngl_FragColor.a = 1.0 + gPud * 0.3;');
     };
-    m.customProgramCacheKey = () => 'terrain';
+    m.customProgramCacheKey = () => (low ? 'terrain-low' : 'terrain');
     return m;
   }
 
   update(cam: THREE.Vector3, frustum?: THREE.Frustum) {
     const ahead = frustum && this.ahead(frustum);
-    for (const r of this.rings) {
-      const s = r.cell * 2;
+    const i = ahead ? ahead[0] : 0, n = ahead ? ahead[1] : SLICES;
+    for (let k = 0; k < this.rings.length; k++) {
+      const r = this.rings[k], s = r.cell * 2;
       r.mesh.position.set(Math.round(cam.x / s) * s, 0, Math.round(cam.z / s) * s);
-      const [i, n] = ahead || [0, SLICES];
       r.mesh.geometry.setDrawRange(r.from[i], r.from[i + n] - r.from[i]);
     }
   }
   /** Which slices can be in view: the first one and how many. Nothing if the ground right below or the sky right above is in view, because then it is all of them. */
   private ahead({ planes: p }: THREE.Frustum): [number, number] | undefined {
-    if ([1, -1].some((up) => p.slice(0, 4).every((q) => q.normal.y * up >= 0))) return;
+    let allPos = true, allNeg = true;
+    for (let i = 0; i < 4; i++) {
+      const y = p[i].normal.y;
+      if (y < 0) allPos = false;
+      if (y > 0) allNeg = false;
+    }
+    if (allPos || allNeg) return;
     // The four corners of the view, by the compass. The right side is 0, the left 1, the bottom 2 and the top 3.
-    const corners = [0, 1].flatMap((a) => [2, 3].map((b) => { _c.crossVectors(p[a].normal, p[b].normal); return _c.dot(p[1 - a].normal) < 0 ? [-_c.x, -_c.z] : [_c.x, _c.z]; }));
-    const mid = Math.atan2(corners.reduce((s, c) => s + c[1] / hypot(c[0], c[1]), 0), corners.reduce((s, c) => s + c[0] / hypot(c[0], c[1]), 0));
+    let sx = 0, sz = 0, ci = 0;
+    for (let a = 0; a < 2; a++) {
+      for (let b = 2; b < 4; b++) {
+        _c.crossVectors(p[a].normal, p[b].normal);
+        const flip = _c.dot(p[1 - a].normal) < 0 ? -1 : 1;
+        const x = _c.x * flip, z = _c.z * flip, inv = 1 / (hypot(x, z) || 1);
+        _corners[ci++] = x;
+        _corners[ci++] = z;
+        sx += x * inv;
+        sz += z * inv;
+      }
+    }
+    const mid = Math.atan2(sz, sx);
     let lo = 0, hi = 0;
-    for (const [x, z] of corners) {
-      const d = Math.atan2(Math.sin(Math.atan2(z, x) - mid), Math.cos(Math.atan2(z, x) - mid));
-      lo = Math.min(lo, d);
-      hi = Math.max(hi, d);
+    for (let k = 0; k < 8; k += 2) {
+      const ang = Math.atan2(_corners[k + 1], _corners[k]) - mid;
+      const d = Math.atan2(Math.sin(ang), Math.cos(ang));
+      if (d < lo) lo = d;
+      if (d > hi) hi = d;
     }
     // The camera is up to a cell and a half off the middle, and points slide over by a cell where one ring hands over to the next: at the hole's edge that is 9 degrees.
     const step = (Math.PI * 2) / SLICES, a = Math.floor((mid + lo - 0.16) / step), n = Math.ceil((mid + hi + 0.16) / step) - a;
-    return n >= SLICES ? undefined : [((a % SLICES) + SLICES) % SLICES, n];
+    if (n >= SLICES) return;
+    _aheadOut[0] = ((a % SLICES) + SLICES) % SLICES;
+    _aheadOut[1] = n;
+    return _aheadOut;
   }
 }
 
@@ -282,9 +307,10 @@ float relief(vec2 q, float bad, out float bare, out float hole){
 `;
 
 /** Road ribbons with painted lines, cracks, patches, tyre polish and puddles in the shader. */
-export function buildRoads(land: Land, surf: Surfaces) {
+export function buildRoads(land: Land, surf: Surfaces, low = false) {
   const group = new THREE.Group();
   const mat = new THREE.MeshStandardMaterial({ roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
+  mat.customProgramCacheKey = () => (low ? 'road-low' : 'road');
   mat.onBeforeCompile = (s) => {
     linkStorm(s);
     s.uniforms.uSunDir = U.uSunDir;
@@ -323,19 +349,19 @@ if (edge < 0.5) discard;
 float rdist = length(vViewPosition);
 float n = grainN(p, 0.021, 0.2).r, g = grainN(p, 1.9, 0.6).g;
 vec3 col; float L0 = kind == 1 ? ${Tex.Dirt}.0 : ${Tex.Asphalt}.0; float ts = kind == 1 ? 2.9 : 2.3;
-vec2 q2 = mat2(0.79, 0.61, -0.61, 0.79) * p / (ts * 1.41); float tw = smoothstep(0.4, 0.6, m);
+${low ? `vec3 tc = sCol(p / ts, L0); vec4 tn = sNrm(p / ts, L0);` : `vec2 q2 = mat2(0.79, 0.61, -0.61, 0.79) * p / (ts * 1.41); float tw = smoothstep(0.4, 0.6, m);
 // Two pictures at unrelated scales, but only where both show.
 vec3 tc = vec3(0.0); vec4 tn = vec4(0.0); { vec2 a = dFdx(p) / ts, b = dFdy(p) / ts; const mat2 M = mat2(0.79, 0.61, -0.61, 0.79);
   if (tw < 0.99) { tc += sColG(p / ts, L0, a, b) * (1.0 - tw); tn += sNrmG(p / ts, L0, a, b) * (1.0 - tw); }
-  if (tw > 0.01) { vec2 c = M * a / 1.41, d = M * b / 1.41; tc += sColG(q2, L0, c, d) * tw; tn += sNrmG(q2, L0, c, d) * tw; } } gNx = tn.xy * (kind == 1 ? 1.0 : 0.7);
+  if (tw > 0.01) { vec2 c = M * a / 1.41, d = M * b / 1.41; tc += sColG(q2, L0, c, d) * tw; tn += sNrmG(q2, L0, c, d) * tw; } }`} gNx = tn.xy * (kind == 1 ? 1.0 : 0.7);
 float low = 0.0, ruts = 0.0;
 if (kind == 1) {
   float big = grainN(p, 0.0083, 0.37).r, mid = grainN(p, 0.055, 0.66).r, bad = smoothstep(0.42, 0.6, big + (mid - 0.5) * 0.4), bare, hole, t2 = abs(x - trackAt(s));
   float crown = exp(-sq(t2 * 1.9)), bank = exp(-sq((abs(x) - 3.25) * 1.7));
   // How loose it is: thick in the middle and at the sides, scattered elsewhere, swept clean by tyres.
-  float close = smoothstep(50.0, 10.0, rdist), h0 = 0.0; bare = exp(-sq((t2 - 0.95) * 2.7)); hole = 0.0;
+  float close = smoothstep(${low ? '22.0, 6.0' : '50.0, 10.0'}, rdist), h0 = 0.0; bare = exp(-sq((t2 - 0.95) * 2.7)); hole = 0.0;
   vec2 slopeW = vec2(0.0);
-  if (rdist < 50.0){
+  if (rdist < ${low ? '22.0' : '50.0'}){
     h0 = relief(vec2(x, s), bad, bare, hole);
     vec2 dpx = dFdx(p), dpy = dFdy(p); float det = dpx.x * dpy.y - dpx.y * dpy.x;
     if (abs(det) > 1e-6) {
@@ -348,8 +374,8 @@ if (kind == 1) {
   // Red clay, darker where it stays damp, paler and smoother where it is packed.
   vec3 clay = mix(uPal[13] * 1.13, uPal[14] * 1.23, clamp(big * 0.9 + mid * 0.5 - 0.2, 0.0, 1.0));
   col = clay * mix(tc, vec3(dot(tc, vec3(0.33))), 0.3) * mix(1.0, 1.22, bare * smoothstep(0.3, 0.6, mid));
-  vec2 gp = p / 1.55, gq = mat2(0.6, 0.8, -0.8, 0.6) * p / 0.83; vec3 gv = sCol(gp, ${Tex.Gravel}.0); vec4 gn = sNrm(gp, ${Tex.Gravel}.0);
-  if (rdist < 45.0){ float k = 0.5 * smoothstep(45.0, 20.0, rdist); vec4 g2 = sNrm(gq, ${Tex.Gravel}.0); gv = mix(gv, sCol(gq, ${Tex.Gravel}.0), k); gn = mix(gn, g2, k); }
+  vec2 gp = p / 1.55${low ? '' : ', gq = mat2(0.6, 0.8, -0.8, 0.6) * p / 0.83'}; vec3 gv = sCol(gp, ${Tex.Gravel}.0); vec4 gn = sNrm(gp, ${Tex.Gravel}.0);
+  ${low ? '' : `if (rdist < 45.0){ float k = 0.5 * smoothstep(45.0, 20.0, rdist); vec4 g2 = sNrm(gq, ${Tex.Gravel}.0); gv = mix(gv, sCol(gq, ${Tex.Gravel}.0), k); gn = mix(gn, g2, k); }`}
   // Stones sit proud of the dirt, so they show first where they are tallest.
   float st = smoothstep(0.0, 0.22, grit * 1.15 - (1.0 - gn.w) * 0.95); 
   col = mix(col, mix(vec3(0.33, 0.27, 0.22), clay * 1.2, 0.35) * gv, st * 0.9); gNx = mix(gNx, gn.xy * 1.7 + gNx * 0.6, st);
@@ -371,12 +397,12 @@ if (kind == 1) {
   float ck = 0.0, tar = 0.0, fx = fwidth(x) + 0.004; ruts = worn;
   // Some stretches have had their cracks poured shut: wide black smooth lines that wander over the road.
   float poured = smoothstep(0.50, 0.53, grainN(p, 0.0067, 0.81).r);
-  if (rdist < 50.0) {
+  if (rdist < ${low ? '20.0' : '50.0'}) {
     vec2 wp = p + (vec2(m, grainN(p, 0.16, 0.4).r) - 0.5) * 1.6;
     float bad = smoothstep(0.52, 0.66, grainN(p, 0.012, 0.55).r + (m - 0.5) * 0.25);
     float w1 = smoothstep(0.25, 0.8, worn) * bad * 0.7;
     if (w1 > 0.01) ck += crk(wp * 2.1, 0.012) * w1;
-    if (n >= 0.45 || poured > 0.0) { float e = crkE(wp * 0.13), fe = fwidth(e) + 0.002; ck += (1.0 - smoothstep(0.004, 0.014 + fe, e)) * (1.0 - poured) * step(0.45, n); tar = (1.0 - smoothstep(0.006 + 0.007 * g, 0.009 + 0.007 * g + fe, e)) * poured * smoothstep(50.0, 36.0, rdist); }
+    if (n >= 0.45 || poured > 0.0) { float e = crkE(wp * 0.13), fe = fwidth(e) + 0.002; ck += (1.0 - smoothstep(0.004, 0.014 + fe, e)) * (1.0 - poured) * step(0.45, n); tar = (1.0 - smoothstep(0.006 + 0.007 * g, 0.009 + 0.007 * g + fe, e)) * poured * smoothstep(${low ? '20.0, 12.0' : '50.0, 36.0'}, rdist); }
   }
   float jt = abs(fract(s / 13.7 + 0.012 * sin(x * 2.3 + s)) - 0.5) * 13.7, jd = abs(jt - 6.8), jw = fwidth(s) + 0.4 * fwidth(x) + 0.018; // thinner than a pixel from a few cars' lengths on, and then its share of one
   ck = max(ck, bar(jd, 0.021, jw));

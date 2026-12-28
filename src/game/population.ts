@@ -144,7 +144,7 @@ export class Traffic {
 
   private ready = false;
 
-  constructor(private world: World) {}
+  constructor(private world: World, private low = false) {}
 
   init() {
     if (this.ready) return;
@@ -561,7 +561,7 @@ export class Traffic {
       const dx = truck.p.x - c.p.x;
       const dz = truck.p.z - c.p.z;
       const d = hypot(dx, dz);
-      if (d > 620) {
+      if (d > (this.low ? 420 : 620)) {
         c.on = false;
         c.group.visible = false;
         continue;
@@ -639,8 +639,8 @@ export class Traffic {
         c.passed = true;
         this.onNearMiss(c);
       }
-      this.rock(c, dt, d < 170);
-      const sh = d < 95;
+      this.rock(c, dt, d < (this.low ? 90 : 170));
+      const sh = d < (this.low ? 55 : 95);
       if (sh !== c.shadow) {
         c.shadow = sh;
         for (const m of c.casters) m.castShadow = sh;

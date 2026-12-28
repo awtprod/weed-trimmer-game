@@ -92,7 +92,11 @@ void main(){
     skyAt(s + vec2(px.x, 0.0), 1.28, q, qw); skyAt(s - vec2(px.x, 0.0), 1.28, q, qw); skyAt(s + vec2(0.0, px.y), 1.28, q, qw); skyAt(s - vec2(0.0, px.y), 1.28, q, qw);
     // A chink between leaves too small for the sky to have been drawn there at all. The nearest there is will do, however far off: a storm is much darker than clear air.
     if (qw < 0.1 && d >= 1.0){
+      #ifdef LOW
+      for (int i = 0; i < 8 && qw < 1.5; i++){ float a = float(i) * 2.4 + 0.4; skyAt(s + vec2(cos(a), sin(a)) * px * 2.5 * exp2(float(i / 2)), 1.0, q, qw); }
+      #else
       for (int i = 0; i < 20 && qw < 1.5; i++){ float a = float(i) * 2.4 + 0.4; skyAt(s + vec2(cos(a), sin(a)) * px * 2.5 * exp2(float(i / 4)), 1.0, q, qw); }
+      #endif
       if (qw < 0.1){ vec4 p = uInvViewProj * vec4(vUv * 2.0 - 1.0, 1.0, 1.0); q = vec4(haze(normalize(p.xyz / p.w - uCam)), 0.0); qw = 1.0; }
     }
     if (qw > 0.0){
@@ -132,12 +136,18 @@ void main(){
       if (arcs()) for (int i = 0; i < 3; i++){ vec3 l = uArc[i].xyz - P; float q = length(l); c += uArcCol[i] * uArc[i].w * 0.0022 * wet * (0.25 + F) * pow(max(0.0, dot(normalize(rr), l / q)), 160.0) * smoothstep(420.0, 120.0, q); }
     }
     // In heavy rain the road dances. Each drop throws up a little crown, and further off they run together into a pale skin.
+    #ifndef LOW
     if (wet > 0.02 && uPour > 0.3){
       vec2 P = uCam.xz + v.xz; float px = max(length(dFdx(P)), length(dFdy(P)));
       float hit = min(1.0, falls(P * 6.3, uTime * 6.0, px * 6.3) + falls(mat2(0.79, 0.61, -0.61, 0.79) * P * 9.1, uTime * 7.3 + 0.4, px * 9.1));
       c = mix(c, uHorizon * 0.62 + uCloudLight * 0.35, wet * smoothstep(0.3, 1.0, uPour) * mix(0.8 * hit, 0.15, smoothstep(6.0, 26.0, t)) * smoothstep(1.0, 4.0, t));
     }
+    #endif
+    #ifdef LOW
+    if (uDusty > 0.5 && t < 95.0){ vec4 q = dusted(uCam + v, rd, t); c = mix(c, q.rgb, q.a); }
+    #else
     if (uDusty > 0.5 && t < 165.0){ vec4 q = dusted(uCam + v, rd, t); c = mix(c, q.rgb, q.a); }
+    #endif
     // By the light of a power flash. What colour a thing is follows from how bright it looks in the light there is.
     if (arcs()){ vec3 n = normalize(cross(dFdx(v), dFdy(v)) + 1e-9); c += min(c / uLit, vec3(0.8)) * arcLight(uCam + v, dot(n, rd) > 0.0 ? -n : n, 0.35); }
     float fog = 1.0 - exp(-pow(t * uFog * (1.0 + uRain * 1.4), 1.25));
@@ -408,7 +418,7 @@ export const gradeBy = (u: Pass['u'], l: Look) => {
   u.uCool.value.set(...l.cool);
   u.uWarm.value.set(...l.warm);
 };
-export interface ViewOpts { direct?: boolean; /** Gathers the picture over several frames, see steady.ts. */ steady?: boolean; ao?: number; ssr?: boolean; samples: number; skySteps: number; funnelSteps: number; atmosScale: number; /** The storm is drawn at this share of its size each frame, each way, and filled in over several. */ rays?: number; bloomLevels: number }
+export interface ViewOpts { direct?: boolean; /** Gathers the picture over several frames, see steady.ts. */ steady?: boolean; ao?: number; ssr?: boolean; samples: number; skySteps: number; funnelSteps: number; atmosScale: number; /** The storm is drawn at this share of its size each frame, each way, and filled in over several. */ rays?: number; bloomLevels: number; low?: boolean }
 
 const haze = () => ({
   uSunDir: U.uSunDir, uSunCol: U.uSunCol, uSunOut: U.uSunOut, uCore: U.uCore, uHorizon: U.uHorizon, uZenith: U.uZenith, uCloudDark: U.uCloudDark, uCloudLight: U.uCloudLight,
@@ -471,7 +481,7 @@ export class View {
     });
     this.ring = new Pass(`#define RING\n${ATMOS_FRAG}`, this.one.u);
     this.twin = new Pass(`#define RING\n#define TWIN\n${ATMOS_FRAG}`, this.one.u);
-    this.pComp = new Pass(COMP, {
+    this.pComp = new Pass((opts.low ? '#define LOW\n' : '') + COMP, {
       ...haze(), uScene: { value: null }, uDepth: { value: null }, uAtmos: { value: null }, uAtmosSize: { value: new THREE.Vector2() },
       uInvViewProj: { value: this.invJ }, uCam: { value: this.pos }, uFar: { value: 1 }, uNear: { value: 1 }, uSpot: { value: new THREE.Vector2() },
     });
@@ -562,7 +572,14 @@ export class View {
     t.dispose();
   }
   /** Draws with each of them once, so that nothing is left to do during play. */
-  prime() { if (this.atmos) for (const p of [this.one, this.ring, this.twin]) p.draw(this.r, this.atmos); }
+  prime() {
+    if (this.atmos) for (const p of [this.one, this.ring, this.twin]) p.draw(this.r, this.atmos);
+    if (this.hist.length >= 2) {
+      this.pCopy ??= new Pass(COPY, { uTex: { value: null } });
+      this.pCopy.u.uTex.value = this.hist[1].texture;
+      this.pCopy.draw(this.r, this.hist[0]);
+    }
+  }
   /** Draws the storm, as set for the last picture. */
   get air() { return this.w && !this.opts.direct ? this.pAtmos : null; }
   /** What the effects scene is drawn into. */
