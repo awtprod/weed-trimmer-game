@@ -5,7 +5,7 @@ const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args
 const p = await b.newPage({ viewport: { width: 1280, height: 720 } });
 p.on('pageerror', (e) => console.log('[pageerror]', e.stack?.slice(0, 500)));
 await p.addInitScript(() => localStorage.setItem('back-up-save', JSON.stringify({ v: 1, seenHelp: true, quality: 'high' })));
-await p.goto('http://127.0.0.1:5199/?manual');
+await p.goto((process.env.URL || 'http://127.0.0.1:5199/') + '?manual');
 await p.waitForFunction(() => window.bu, null, { timeout: 60000 });
 await p.evaluate(() => {
   const g = bu.game, i = bu.input; bu.world.scene.updateMatrixWorld(true);

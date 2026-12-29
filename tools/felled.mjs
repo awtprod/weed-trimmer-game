@@ -4,7 +4,7 @@ const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args
 const p = await b.newPage({ viewport: { width: 960, height: 540 } }); const bad = [];
 p.on('pageerror', (e) => bad.push('page error ' + e.message)); p.on('console', (m) => /error|warn/i.test(m.type()) && !/GL Driver|GPU stall|favicon|404/.test(m.text()) && console.log('  console:', m.text().slice(0, 500)));
 await p.addInitScript(() => localStorage.setItem('back-up-save', JSON.stringify({ v: 1, seenHelp: true, quality: 'high' })));
-await p.goto((process.argv[2] ?? 'http://127.0.0.1:5199/') + '?manual'); await p.waitForFunction(() => window.bu, null, { timeout: 90000 });
+await p.goto((process.argv[2] || process.env.URL || 'http://127.0.0.1:5199/') + '?manual'); await p.waitForFunction(() => window.bu, null, { timeout: 90000 });
 const shots = [];
 const rows = await p.evaluate(async () => {
   const g = bu.game, w = bu.world, T = bu.THREE; bu.menu.h.play(bu.missions[0]); await new Promise((d) => setTimeout(d, 300));
