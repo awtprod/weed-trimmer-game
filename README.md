@@ -117,6 +117,7 @@ These drive the real game in Chrome with a GPU. Start the dev server first.
     node tools/tour.mjs                         # picking a place and a storm, the drive there, the opening card
     node tools/loft.mjs                         # the tornado taking the truck and the radar trailer, in pictures
     node tools/radar.mjs                        # the radar pictures of four storms; --agree checks them against what falls on the truck, --cost times them
+    node tools/radar.mjs --steady               # nothing on the radar may come or go all at once, and the hook is always joined to the storm; --film shows a run
     node tools/close.mjs name door cow cliff    # pictures from close up of one thing each, to compare surfaces before and after a change
     node tools/tow.mjs full,some,off            # radar trailer: straight line, speed, folding, and whether clumsy drivers get it there
     node tools/spin.mjs                         # which way the tornado and the cloud above it turn; they must match

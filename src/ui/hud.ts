@@ -227,7 +227,10 @@ export class Hud {
   }
 
   /** Rain, hail and debris as the radar has them. */
-  private readonly echo = new Echo(1010, 57, 5);
+  private readonly echo = new Echo(1010, 57, 2);
+  private seen = -9;
+  /** Where the outline of the forecast is drawn first. */
+  private readonly hem = Object.assign(document.createElement('canvas'), { width: 300, height: 300 });
   /** Radar turned to match the main view, so left on the radar is left on the screen. `t` is the tornado: where, how strong, how wide, how far its funnel is down, and its forecast track. */
   radar(world: World, x: number, z: number, facing: number, backwards: boolean, t: { x: number; z: number; k: number; r: number; fun: number; way: { x: number; z: number }[] }, dots: { x: number; z: number; c: string }[], goal: { x: number; z: number } | null, time: number) {
     const g = this.rad;
@@ -242,8 +245,14 @@ export class Hud {
       return [R - (dx * c - dz * s) * scale, R + oy - (dx * s + dz * c) * scale] as const;
     };
     // Round the middle of the map, which is not where the truck is.
-    this.echo.update(x + (s * oy) / scale, z + (c * oy) / scale, t.fun, 4);
-    this.echo.flip();
+    const mx = x + (s * oy) / scale, mz = z + (c * oy) / scale;
+    // In another place or after a break there is nothing to go on from.
+    if (this.echo.lost || hypot(mx - this.echo.at.x, mz - this.echo.at.z) > 500 || time < this.seen || time - this.seen > 1) this.echo.whole(mx, mz, t.fun);
+    else {
+      this.echo.update(mx, mz, t.fun, 15); // a new picture every fourth time, or what moves would be seen to tick
+      this.echo.flip();
+    }
+    this.seen = time;
     g.clearRect(0, 0, 300, 300);
     g.save();
     g.beginPath();
@@ -251,21 +260,28 @@ export class Hud {
     g.clip();
     g.fillStyle = 'rgba(10,20,18,.78)';
     g.fillRect(0, 0, 300, 300);
-    g.globalAlpha = 0.72;
+    g.globalAlpha = 0.82;
     this.echo.draw(g, x, z, R, R + oy, scale, facing);
     g.globalAlpha = 1;
     // The forecast: where it goes if it carries on, less sure the further ahead. It lies under the roads.
     if (t.k > 0.05) {
       const p = [to(t.x, t.z), ...t.way.map((q) => to(q.x, q.z))], e = p[p.length - 1], n = p.length - 1;
       if (hypot(e[0] - p[0][0], e[1] - p[0][1]) > 14) {
-        g.beginPath();
-        for (let i = 0; i <= n * 4; i++) {
-          const j = Math.min(n - 1, i >> 2), k = i / 4 - j, x = p[j][0] + (p[j + 1][0] - p[j][0]) * k, y = p[j][1] + (p[j + 1][1] - p[j][1]) * k, r = Math.max(6, t.r * scale) + 1 + (i / (n * 4)) * 25;
-          g.moveTo(x + r, y);
-          g.arc(x, y, r, 0, 7);
+        // Only its outline, like the box of a warning, or it would paint over the rain.
+        const h = this.hem.getContext('2d')!;
+        h.clearRect(0, 0, 300, 300);
+        h.fillStyle = '#f7a5f0';
+        for (const rim of [0, 3]) {
+          h.globalCompositeOperation = rim ? 'destination-out' : 'source-over';
+          h.beginPath();
+          for (let i = 0; i <= n * 4; i++) {
+            const j = Math.min(n - 1, i >> 2), k = i / 4 - j, x = p[j][0] + (p[j + 1][0] - p[j][0]) * k, y = p[j][1] + (p[j + 1][1] - p[j][1]) * k, r = Math.max(6, t.r * scale) + 1 + (i / (n * 4)) * 25 - rim;
+            h.moveTo(x + r, y);
+            h.arc(x, y, r, 0, 7);
+          }
+          h.fill();
         }
-        g.fillStyle = 'rgba(240,107,230,.3)';
-        g.fill();
+        g.drawImage(this.hem, 0, 0);
         g.setLineDash([10, 7]);
         g.strokeStyle = '#f7a5f0';
         g.lineWidth = 4;

@@ -780,12 +780,14 @@ puff = vec3(0.0); { float lay = clamp(floor((vL.y - 1.62) / 0.13 + 0.001), 0.0, 
   private swept = 0;
   private drawn = -9;
   private anew = false;
+  /** Which way was up when the picture was made: the one being made, the one on show and the one before it. They all have the storm the same way round, though it turns a little as it goes. */
+  private readonly ups = [0, 0, 0];
   /**
    * The radar picture on the laptops, turned so that the rain side of the storm is up and it always lies the way it does in the textbooks: the wing at the top, the hook at its lower left and the truck ahead of the storm at the bottom. `fun` is how far the funnel is down. The beam goes round clockwise and what it has passed is new, so it takes a turn to
    * put a whole new picture up, as on a real one.
    */
   drawRadar(time: number, at: { x: number; z: number }, t: { x: number; z: number; k: number; fun: number }) {
-    const g = this.screen.getContext('2d')!, W = this.screen.width, H = this.screen.height, X = W * 0.5, Y = H * 0.74, up = Math.atan2(U.uRainDir.value.x, U.uRainDir.value.y) + 0.42, su = Math.sin(up), cu = Math.cos(up), mid = (Y - H / 2) / 0.043, mx = at.x + su * mid, mz = at.z + cu * mid, scale = 0.043, a = (time * 2.2) % 6.2832;
+    const g = this.screen.getContext('2d')!, W = this.screen.width, H = this.screen.height, X = W * 0.5, Y = H * 0.74, now = Math.atan2(U.uRainDir.value.x, U.uRainDir.value.y) + 0.42, su = Math.sin(now), cu = Math.cos(now), Q = this.ups, mid = (Y - H / 2) / 0.043, mx = at.x + su * mid, mz = at.z + cu * mid, scale = 0.043, a = (time * 2.2) % 6.2832;
     if (this.print.width !== W) {
       this.print.width = W;
       this.print.height = H;
@@ -801,16 +803,18 @@ puff = vec3(0.0); { float lay = clamp(floor((vL.y - 1.62) / 0.13 + 0.001), 0.0, 
       scaleBar(q, W - 9, 33, 6, H - 66);
     }
     // The next turn's picture is worked out during this one. After a new start there is nothing to go on from.
-    if (time < this.drawn || time - this.drawn > 4) { this.echo.whole(mx, mz, t.fun); this.anew = false; }
+    const late = time - this.drawn;
+    if (late < 0 || late > 4 || this.echo.lost) { this.echo.whole(mx, mz, t.fun); this.anew = false; Q.fill(now); }
     else {
-      if (a < this.swept) this.anew = this.echo.flip();
-      if (a > 2) this.echo.update(mx, mz, t.fun, 8);
+      if (a < this.swept && (this.anew = this.echo.flip())) { Q[2] = Q[1]; Q[1] = Q[0]; }
+      // Where it is seldom drawn it does more at a time, or the picture would fall minutes behind the storm.
+      if (a > 2 || late > 0.3) { if (this.echo.idle) Q[0] = now; this.echo.update(mx, mz, t.fun, clamp(Math.ceil(late * 60), 4, 28)); }
     }
     this.drawn = time;
     this.swept = a;
     g.fillStyle = '#06100d';
     g.fillRect(0, 0, W, H);
-    this.echo.draw(g, at.x, at.z, X, Y, scale, up, this.anew);
+    this.echo.draw(g, at.x, at.z, X, Y, scale, this.anew ? Q[2] : Q[1], this.anew);
     if (this.anew) {
       g.save();
       g.beginPath();
@@ -818,12 +822,12 @@ puff = vec3(0.0); { float lay = clamp(floor((vL.y - 1.62) / 0.13 + 0.001), 0.0, 
       g.arc(X, Y, W, 0, a);
       g.clip();
       g.fillRect(0, 0, W, H);
-      this.echo.draw(g, at.x, at.z, X, Y, scale, up);
+      this.echo.draw(g, at.x, at.z, X, Y, scale, Q[1]);
       g.restore();
     }
     g.drawImage(this.print, 0, 0);
     if (t.k > 0.05) {
-      const dx = (t.x - at.x) * scale, dz = (t.z - at.z) * scale, x = X - (dx * cu - dz * su), y = Y - (dx * su + dz * cu);
+      const dx = (t.x - at.x) * scale, dz = (t.z - at.z) * scale, c1 = Math.cos(Q[1]), s1 = Math.sin(Q[1]), x = X - (dx * c1 - dz * s1), y = Y - (dx * s1 + dz * c1);
       g.beginPath();
       g.moveTo(x - 8, y - 7);
       g.lineTo(x + 8, y - 7);

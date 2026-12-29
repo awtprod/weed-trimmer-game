@@ -1,4 +1,4 @@
-import { clamp, damp, hypot, lerp, TAU } from '../core/math';
+import { clamp, damp, hypot, lerp, TAU, wrapAngle } from '../core/math';
 import type { Road } from '../world/roads';
 import { Field } from '../world/land';
 import type { World } from '../world/world';
@@ -116,6 +116,8 @@ export class Tornado {
   /** Where the truck is, and the smoothed direction from it to the storm. */
   seen = { x: 0, z: 1 };
   private away = { x: 0, z: -1 };
+  /** Which way the rain lies from the storm, as an angle. */
+  private lie = 0;
 
   constructor(private world: World) {}
 
@@ -445,7 +447,10 @@ export class Tornado {
     U.uTTop.value.x = dt ? damp(U.uTTop.value.x, tx, 0.7, dt) : tx;
     U.uTTop.value.y = dt ? damp(U.uTTop.value.y, tz, 0.7, dt) : tz;
     // Rain falls to the right of the storm as the truck sees it, leaving a bright slot behind the funnel.
-    U.uRainDir.value.set(ax * 0.2 - az * 0.98, az * 0.2 + ax * 0.98).normalize();
+    // A storm is miles across: with the truck close by or going past, it comes round slowly and never swings from one side to the other.
+    const lie = Math.atan2(az * 0.2 + ax * 0.98, ax * 0.2 - az * 0.98);
+    this.lie = dt ? this.lie + clamp(wrapAngle(lie - this.lie) * 0.9, -0.16, 0.16) * dt : lie;
+    U.uRainDir.value.set(Math.cos(this.lie), Math.sin(this.lie));
     this.stir(dt);
     const L = this.layers, big = 0.72 + 0.28 * this.soil.much, bare = 1 - L.fun; // with no funnel over it yet, a wide loose whirl of dust is all there is
     U.uTShape.value.set(s.rope * (1 + 0.2 * Math.sin(t * 0.13)) * (1 + 0.8 * this.gone), t * 0.45, Math.max(s.debris, 46 * bare) * big * (0.45 + 0.55 * L.dust) * (1 + 0.08 * Math.sin(t * 0.31)), Math.max(s.dh, 52 * bare) * big * big * (0.3 + 0.7 * L.dust) * (1 + 0.12 * Math.sin(t * 0.23 + 1)));
